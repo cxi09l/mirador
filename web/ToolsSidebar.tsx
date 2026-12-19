@@ -2,7 +2,7 @@ import { useRef, type Dispatch, type KeyboardEvent as ReactKeyboardEvent, type M
 import { BarMenu, type BarMenuEntry } from "./BarMenu.tsx";
 import { useDragToReorder } from "./drag-to-reorder.ts";
 import { t } from "./i18n/index.ts";
-import { openPluginWindow, useCanOpenItemWindows } from "./item-window.ts";
+import { openMediaWindow, openPluginWindow, useCanOpenItemWindows } from "./item-window.ts";
 import { looksOfPlugins } from "./plugin-settings.ts";
 import { PluginIcon } from "./PluginIcon.tsx";
 import type { AppAction } from "./state.ts";
@@ -23,10 +23,14 @@ const openRowOnKey = (open: () => void) => (event: ReactKeyboardEvent) => {
 export function ToolsSection({
   pluginWindows,
   selectedToolPlugin,
+  selectedMediaStudio = false,
+  onOpenMediaStudio,
   dispatch,
 }: {
   pluginWindows: Record<string, string>;
   selectedToolPlugin: string | null;
+  selectedMediaStudio?: boolean;
+  onOpenMediaStudio?: () => void;
   dispatch: Dispatch<AppAction>;
 }) {
   const canPopOut = useCanOpenItemWindows();
@@ -44,9 +48,10 @@ export function ToolsSection({
     );
   });
 
-  if (visibleTools.length === 0) return null;
+  if (visibleTools.length === 0 && !onOpenMediaStudio) return null;
 
   const words = t.shell.sidebar;
+  const mediaTitle = t.media.studio.title;
   const looks = looksOfPlugins();
 
   const removeFromTools = (plugin: string) => {
@@ -103,6 +108,35 @@ export function ToolsSection({
       </header>
       {!folded && (
         <ul ref={listRef}>
+          {onOpenMediaStudio && (
+            <li
+              data-tool-builtin="media-studio"
+              className={["tool-row", selectedMediaStudio && "selected"].filter(Boolean).join(" ")}
+              tabIndex={0}
+              onClick={onOpenMediaStudio}
+              onKeyDown={openRowOnKey(onOpenMediaStudio)}
+            >
+              <span className="tool-row-icon media-studio-tool-icon" aria-hidden="true">✦</span>
+              <span className="tool-row-title">{mediaTitle}</span>
+              <span className="tool-row-actions">
+                {canPopOut && (
+                  <button
+                    type="button"
+                    className="icon tool-row-action"
+                    aria-label={t.media.studio.popOut}
+                    data-hint={t.media.studio.popOut}
+                    onPointerDown={(event) => event.stopPropagation()}
+                    onClick={(event) => {
+                      event.stopPropagation();
+                      openMediaWindow();
+                    }}
+                  >
+                    ↗
+                  </button>
+                )}
+              </span>
+            </li>
+          )}
           {visibleTools.map(({ plugin, title }, index) => {
             const open = () => dispatch({ type: "select-tool", plugin });
             return (

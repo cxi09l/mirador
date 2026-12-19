@@ -69,6 +69,7 @@ export const labels = {
     files: "Files and links",
     host: "Host",
     voice: "Voice",
+    media: "Media",
     terminal: "Terminal",
     canvas: "Canvas",
     layout: "Layout",

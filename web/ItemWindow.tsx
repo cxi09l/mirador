@@ -1,7 +1,7 @@
 import { OpensIn } from "./opens-in.ts";
 import { useEffect, useReducer } from "react";
 import type { ItemWindowRoute } from "../shared/item-window.ts";
-import type { PluginCanvasItem } from "../shared/model.ts";
+import type { MediaCanvasItem, PluginCanvasItem } from "../shared/model.ts";
 import { HostBanner, useConnectionStatus } from "./App.tsx";
 import { isTabItem } from "./Checklist.tsx";
 import { connection, type ConnectionStatus } from "./connection.ts";
@@ -9,6 +9,7 @@ import { JoinMachine } from "./Devices.tsx";
 import { HintLayer } from "./Hint.tsx";
 import { t } from "./i18n/index.ts";
 import { followTitleInDesktopApp, showItemWindowTitle } from "./item-window.ts";
+import { MediaCanvasView } from "./MediaCanvasView.tsx";
 import { PluginItemView } from "./PluginItemView.tsx";
 import { useEffectiveOpensIn, useRemoteOpenInEditor } from "./remote-open-in-editor.ts";
 import { ShownFileView } from "./ShownFileView.tsx";
@@ -23,15 +24,37 @@ function useConversationSubscribed(status: ConnectionStatus, conversationId: str
   }, [status, conversationId]);
 }
 
-function shownItem(state: AppState, itemId: string): PluginCanvasItem | null | undefined {
+function shownItem(state: AppState, itemId: string): PluginCanvasItem | MediaCanvasItem | null | undefined {
   const open = selectedOpen(state);
   if (!open) return null;
   if (!open.loaded) return undefined;
   const item = open.canvas.find(({ id }) => id === itemId);
-  return item?.kind === "plugin" && !item.dismissed ? item : null;
+  if (item?.kind === "plugin") return item.dismissed ? null : item;
+  return item?.kind === "media" ? item : null;
 }
 
-function ItemView({ item, state, opensIn }: { item: PluginCanvasItem; state: AppState; opensIn: string | null }) {
+function ItemView({
+  item,
+  state,
+  opensIn,
+  conversationId,
+}: {
+  item: PluginCanvasItem | MediaCanvasItem;
+  state: AppState;
+  opensIn: string | null;
+  conversationId: string;
+}) {
+  if (item.kind === "media") {
+    const workspaceId = state.conversations.find(({ id }) => id === conversationId)?.workspaceId;
+    return (
+      <MediaCanvasView
+        item={item}
+        livePreview={state.mediaPreviews[item.generationId]}
+        conversationId={conversationId}
+        workspaceId={workspaceId}
+      />
+    );
+  }
   const view = <PluginItemView item={item} viewPath={state.canvasViews[item.plugin]} assetsOrigin={state.canvasAssetsOrigin} fitsContent={isTabItem(item)} />;
   return <OpensIn.Provider value={opensIn}>{isTabItem(item) ? <div className="checklist">{view}</div> : view}</OpensIn.Provider>;
 }
@@ -70,7 +93,7 @@ export function ItemWindow({ route }: { route: ItemWindowRoute }) {
         {item === null && <div className="empty-state item-gone">{t.canvas.itemWindow.gone}</div>}
         {item && (
           <div className="item-under-file" hidden={shownFile !== undefined}>
-            <ItemView item={item} state={state} opensIn={effectiveOpensIn} />
+            <ItemView item={item} state={state} opensIn={effectiveOpensIn} conversationId={route.conversationId} />
           </div>
         )}
         {shownFile && <ShownFileView file={shownFile} assetsOrigin={state.canvasAssetsOrigin} onClose={() => dispatch({ type: "close-shown-file", canvasId: route.conversationId })} />}

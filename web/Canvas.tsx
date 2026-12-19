@@ -4,6 +4,7 @@ import { buildCanvasDocument, canvasHiddenMessage, canvasPageMessage, canvasRoom
 import { appKey, type AppDocumentState, type InstalledApp, type OpenApp } from "../shared/apps.ts";
 import { answerPicking, answersSummary, answerTo, isNoneOfTheOptions, pickedIn, questionsOf, SECRET_ANSWER_SHOWN, type AskPage } from "../shared/ask.ts";
 import type { AskAnswerEntry, AskItem, AskQuestion, CanvasItem, PluginCanvasItem, ShowItem } from "../shared/model.ts";
+import { defaultMediaGenSettings, isMediaGenConfigured, type MediaGeneration, type MediaGenerationMode, type MediaGenSettings, type MediaModelsSnapshot } from "../shared/media-gen.ts";
 import type { ShareCounts } from "../shared/shares.ts";
 import type { ShownFile } from "../shared/shown-file.ts";
 import { nextSelectionAfterSettle, nextSelectionOnArrival, waitingRoomAsks as waitingQuestions, type CanvasItemAuthor } from "../shared/room-canvas.ts";
@@ -24,6 +25,8 @@ import { usePageExport } from "./PageExport.tsx";
 import { useFindOnPageRequests, usePageFind, type FindTarget } from "./PageFind.tsx";
 import { usePageMarks } from "./PageMarks.tsx";
 import { openItemWindow, useCanOpenItemWindows } from "./item-window.ts";
+import { MediaCanvasView } from "./MediaCanvasView.tsx";
+import { MediaStudio, type MediaStudioIntent } from "./MediaStudio.tsx";
 import { PluginItemView } from "./PluginItemView.tsx";
 import { ShownFileView } from "./ShownFileView.tsx";
 import { SettledNoteLine, type SettledNote } from "./SettledNote.tsx";
@@ -751,7 +754,7 @@ function AskView({
   );
 }
 
-const kindIcons: Record<Exclude<CanvasItem["kind"], "plugin">, string> = { show: "▣", ask: "?" };
+const kindIcons: Record<Exclude<CanvasItem["kind"], "plugin">, string> = { show: "▣", ask: "?", media: "✦" };
 
 /** The tab's header with only the agent's plan in it. */
 const PLAN_ICON = "☑";
@@ -1019,6 +1022,8 @@ const NO_QUESTIONS: AskItem[] = [];
 
 /** Each file is brought in front once, when it comes, as the panel may be made anew still holding it. */
 const metFiles = new WeakSet<ShownFile>();
+/** Each request to open Media Studio is met once, not again when the canvas mounts anew still holding it. */
+const metMediaIntents = new WeakSet<MediaStudioIntent>();
 
 /** The agent's change to the tab's item the user last saw, by item: its changes since flash once the tab opens. */
 interface SeenEdit {
@@ -1056,6 +1061,13 @@ export function CanvasPanel({
   onShowInRoom,
   sharedPages,
   onSharePage,
+  mediaGenSettings = defaultMediaGenSettings,
+  mediaModels = null,
+  mediaGenerations = [],
+  mediaPreviews,
+  mediaStudioIntent = null,
+  onOpenMediaInStudio,
+  onOpenMediaSettings,
 }: {
   conversationId: string;
   items: CanvasItem[];
@@ -1106,6 +1118,20 @@ export function CanvasPanel({
   sharedPages?: ReadonlyMap<string, ShareCounts>;
   /** Shares the page shown with people who only read it; none where the owner can't share its pages. */
   onSharePage?: (itemId: string) => void;
+  /** Current media generation settings (determines whether the Media tab shows by default). */
+  mediaGenSettings?: MediaGenSettings;
+  /** Discovered media models snapshot. */
+  mediaModels?: MediaModelsSnapshot | null;
+  /** Media generations gallery shared from App state. */
+  mediaGenerations?: MediaGeneration[];
+  /** Ephemeral SSE live preview data URLs keyed by media generation id. */
+  mediaPreviews?: Record<string, string>;
+  /** One-shot request to switch to the Media tab and preload a mode or reference image. */
+  mediaStudioIntent?: MediaStudioIntent | null;
+  /** Opens a media generation inside Media Studio. */
+  onOpenMediaInStudio?: (generation: MediaGeneration, mode?: MediaGenerationMode) => void;
+  /** Opens Settings > Media. */
+  onOpenMediaSettings?: () => void;
 }) {
   const pages = useMemo<CanvasItem[]>(() => items.filter((item) => !isTabItem(item)), [items]);
   const tabItem = currentTabItem(items);
@@ -1128,15 +1154,19 @@ export function CanvasPanel({
     pluginTabs: workspaceTabs.map(({ plugin }) => plugin),
     checklist: Boolean(tabItem || plan),
     file: Boolean(shownFile),
+    media: !inRoom && (isMediaGenConfigured(mediaGenSettings) || tabLeftOn === "media"),
   };
   const tab = tabInFront(tabLeftOn, tabsThere);
   useEffect(() => {
     if (tabLeftOn !== tab) setTab(tab);
   }, [tabLeftOn, tab]);
   const [tabBeforeQuestions, setTabBeforeQuestions] = useState<CoveringTab>(left?.tabBeforeQuestions ?? null);
+  const [localMediaIntent, setLocalMediaIntent] = useState<MediaStudioIntent | null>(null);
+  const localMediaNonce = useRef(0);
   const changesOpen = tab === "changes";
   const checklistOpen = tab === "checklist";
   const fileOpen = tab === "file";
+  const mediaOpen = tab === "media";
   const toggleTab = (toggled: Exclude<CoveringTab, null>) => setTab((open) => (open === toggled ? null : toggled));
   const shownApp = apps.open.find(({ app }) => tab === appTab(app));
   const shownAppInstalled = shownApp && apps.installed.find(({ name }) => name === shownApp.app);
@@ -1152,7 +1182,8 @@ export function CanvasPanel({
       const waitingQuestionStays = inRoom && waitingAsks.some(({ id }) => id === selectedId);
       if (newestQuestionWaits && !checklistIsLatest && !waitingQuestionStays) setTabBeforeQuestions((before) => before ?? tab);
       setSelectedId((current) => nextSelectionOnArrival(current, pages, onCanvasByDefault, inRoom));
-      setTab((currentTab) => (waitingQuestionStays ? currentTab : tabByDefault));
+      const staysInMediaStudio = !checklistIsLatest && !newestQuestionWaits && newest?.kind === "media" && newest.generation.caller === "studio";
+      setTab((currentTab) => (waitingQuestionStays || (currentTab === "media" && staysInMediaStudio) ? currentTab : tabByDefault));
     }
     keptSinceLeft.current = false;
   }, [latestId]);
@@ -1167,6 +1198,13 @@ export function CanvasPanel({
     setHistoryOpen(false);
     setTab("file");
   }, [shownFile]);
+  useEffect(() => {
+    if (!shown || inRoom || !mediaStudioIntent || metMediaIntents.has(mediaStudioIntent)) return;
+    metMediaIntents.add(mediaStudioIntent);
+    setHistoryOpen(false);
+    setLocalMediaIntent(mediaStudioIntent);
+    setTab("media");
+  }, [shown, inRoom, mediaStudioIntent]);
   useEffect(() => {
     if (checklistOpen || seenEdit.current.tabItemId !== tabItem?.id) seenEdit.current = { tabItemId: tabItem?.id, at: editAt };
   }, [checklistOpen, tabItem?.id, editAt]);
@@ -1237,6 +1275,21 @@ export function CanvasPanel({
     if (tabItem) connection.send({ type: "canvas.dismiss", itemId: tabItem.id });
   };
   const toggleHistory = () => setHistoryOpen((open) => !open);
+  const openGenerationInStudio = (generation: MediaGeneration, mode?: MediaGenerationMode) => {
+    if (onOpenMediaInStudio) {
+      onOpenMediaInStudio(generation, mode);
+      return;
+    }
+    setHistoryOpen(false);
+    localMediaNonce.current += 1;
+    setLocalMediaIntent({
+      nonce: localMediaNonce.current,
+      mode: mode ?? generation.mode,
+      referenceMediaId: mode ? generation.id : undefined,
+      selectedGenerationId: generation.id,
+    });
+    setTab("media");
+  };
   const canOpenWindows = useCanOpenItemWindows();
   const shownPluginItem = checklistOpen ? tabItem : !tab && selected?.kind === "plugin" ? selected : undefined;
   const poppable = !readOnly && canOpenWindows ? shownPluginItem : undefined;
@@ -1273,6 +1326,7 @@ export function CanvasPanel({
         ...(inRoom ? [] : [{ label: words.bar.changes, checked: changesShown, disabled: changesShown && !somethingElseShown, onChoose: () => toggleTab("changes") }]),
         ...(checklistCountText ? [{ label: checklistCountText, checked: checklistOpen, onChoose: () => toggleTab("checklist") }] : []),
         ...(shownFile ? [{ label: shownFile.name, checked: fileOpen, onChoose: () => toggleTab("file") }] : []),
+        ...(tabsThere.media ? [{ label: t.media.studio.canvasTab, checked: mediaOpen, onChoose: () => toggleTab("media") }] : []),
         ...apps.open.map(({ app, title }) => ({ label: title, checked: tab === appTab(app), onChoose: () => toggleTab(appTab(app)) })),
         ...workspaceTabs.map(({ plugin, title }) => ({ label: title, checked: tab === pluginTab(plugin), onChoose: () => toggleTab(pluginTab(plugin)) })),
         ...(checklistOpen && tabItem && canActOnPlugins ? [{ label: words.bar.dismiss, onChoose: dismissChecklist }] : []),
@@ -1433,6 +1487,11 @@ export function CanvasPanel({
             <span className={fileOpen ? "canvas-title" : undefined}>{shownFile.name}</span>
           </button>
         )}
+        {tabsThere.media && (
+          <button type="button" className={`app-toggle media-toggle ${mediaOpen ? "on" : ""}`} aria-pressed={mediaOpen} data-hint={hints.canvasMedia} onClick={() => toggleTab("media")}>
+            <span className={mediaOpen ? "canvas-title" : undefined}>{t.media.studio.canvasTab}</span>
+          </button>
+        )}
         {apps.open.map(({ app, title, file }) => {
           const shown = tab === appTab(app);
           return (
@@ -1558,6 +1617,18 @@ export function CanvasPanel({
         )}
         {changesShown && <ChangesView conversationId={conversationId} refreshPoint={changesRefreshPoint} homeDir={homeDir} />}
         {shownFile && <ShownFileView file={shownFile} shown={fileOpen} assetsOrigin={assetsOrigin} onClose={closeFile} />}
+        {mediaOpen && !inRoom && (
+          <MediaStudio
+            settings={mediaGenSettings}
+            models={mediaModels}
+            generations={mediaGenerations}
+            previews={mediaPreviews ?? {}}
+            workspaceId={workspaceId}
+            conversationId={conversationId}
+            intent={localMediaIntent}
+            onOpenSettings={() => onOpenMediaSettings?.()}
+          />
+        )}
         {checklistOpen && (
           <ChecklistView plan={plan}>
             {tabItem && (
@@ -1621,6 +1692,16 @@ export function CanvasPanel({
           />
         )}
         {pageMarks.opened}
+        {!tab && selected?.kind === "media" && (
+          <MediaCanvasView
+            item={selected}
+            livePreview={mediaPreviews?.[selected.generationId]}
+            conversationId={inRoom ? undefined : conversationId}
+            workspaceId={inRoom ? undefined : workspaceId}
+            readOnly={readOnly}
+            onOpenInStudio={inRoom ? onOpenMediaInStudio : openGenerationInStudio}
+          />
+        )}
         {!tab && selected?.kind === "plugin" && (
           <PluginItemView
             key={selected.id}

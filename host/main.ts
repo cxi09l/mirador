@@ -37,6 +37,7 @@ import { SignInCodes, signInLink } from "./sign-in-codes.ts";
 import { Hub } from "./hub.ts";
 import { DroppedFiles } from "./dropped-files.ts";
 import { ImageStore } from "./images.ts";
+import { MediaGenService } from "./media-gen.ts";
 import { Voice } from "./voice/voice.ts";
 import { engineSources } from "./voice/engine/catalog.ts";
 import { VoiceEngineInstaller } from "./voice/engine/installer.ts";
@@ -618,6 +619,31 @@ const voiceEngine = new VoiceEngine(
 );
 voiceEngineInstaller.load().catch((error) => console.error(`reading how voice is set up on this Mac failed:`, error));
 const voice = new Voice(() => store.voiceSettings(), (profileId) => store.findProfile(profileId), voiceEngine.use);
+const mediaGen = new MediaGenService({
+  store,
+  canvas,
+  hub,
+  images,
+  dataDir: config.dataDir,
+  forbiddenPorts: [config.port, config.canvasAssetsPort, ...(network ? [network.port, network.canvasPort] : [])],
+  onAvailabilityChanged: () => mcp.toolsChangedForAllWorkspaces(),
+  onVideoFinished: (gen) => {
+    if (!gen.conversationId) return;
+    let summary: string;
+    if (gen.state === "failed") {
+      summary = `Your video generation failed (${gen.model}, mediaId ${gen.id}): ${gen.error ?? "unknown error"}.`;
+    } else {
+      const details = [`${gen.model}`, `mediaId ${gen.id}`];
+      if (gen.size) details.push(gen.size);
+      if (gen.seconds !== null) details.push(gen.seconds === "auto" ? "auto length" : `${gen.seconds}s`);
+      const promptPreview = gen.prompt.length > 120 ? `${gen.prompt.slice(0, 120)}…` : gen.prompt;
+      const saved = gen.savedPaths.length > 0 ? ` Saved to: ${gen.savedPaths.join(", ")}.` : "";
+      summary = `Your video generation finished (${details.join(", ")}, prompt: "${promptPreview}").${saved}`;
+    }
+    conversations.send(gen.conversationId, summary, [], { fromScript: true, fromMirador: true, afterTurn: true }).catch(() => {});
+  },
+});
+mcp.setMediaGen(mediaGen);
 const keepAwake = new KeepAwakeHold(store.keepAwake());
 hub.whenRunningTurnsCounted((count) => keepAwake.setRunningTurns(count));
 const settingsImport = new SettingsImport({
@@ -633,7 +659,7 @@ const settingsImport = new SettingsImport({
 });
 const configFile = config.userConfigFile === null ? null : await applyConfigFile(config.userConfigFile, settingsImport, store);
 if (configFile) reportConfigFile(configFile);
-const server = startServer({ config, store, hub, conversations, sandboxes, sandboxEngines: { now: sandboxEnginesNow, askAgain: () => enginesHere.askAgain() }, canvas, mcp, apps, plugins, canvasPlugins, pluginSettings, pluginLooks, catalog, profiles, statusline, terminals, images, droppedFiles, voice, voiceEngine, restart, desktopApp, newerVersion, pullNewerVersion: () => pullCheckout(sourceDir), pluginUpdates, readyPluginUpdates, revokedPluginsRunning, devices, ownerKey: ownersKey, joinRequests, signInCodes, search, relays, watch, tunnels, certificate, keepAwake, p2p, pushes, notifications, rooms, roomGifs, roomImages: roomImageStore, roomEmojis: roomEmojiStore, workspaceSandboxes, sandboxImageFiles, sandboxFolders, sandboxNetworkLog, networkQuestions, roomQuestions, roomReading, broughtAgents, settingsImport, configFile });
+const server = startServer({ config, store, hub, conversations, sandboxes, sandboxEngines: { now: sandboxEnginesNow, askAgain: () => enginesHere.askAgain() }, canvas, mcp, apps, plugins, canvasPlugins, pluginSettings, pluginLooks, catalog, profiles, statusline, terminals, images, droppedFiles, voice, voiceEngine, restart, desktopApp, newerVersion, pullNewerVersion: () => pullCheckout(sourceDir), pluginUpdates, readyPluginUpdates, revokedPluginsRunning, devices, ownerKey: ownersKey, joinRequests, signInCodes, search, relays, watch, tunnels, certificate, keepAwake, p2p, pushes, notifications, rooms, roomGifs, roomImages: roomImageStore, roomEmojis: roomEmojiStore, workspaceSandboxes, sandboxImageFiles, sandboxFolders, sandboxNetworkLog, networkQuestions, roomQuestions, roomReading, broughtAgents, settingsImport, mediaGen, configFile });
 const pageRebuilds = new PageRebuilds({ rebuild: server.rebuildUi, hostRunsOlderCode: () => restart.codeChanged });
 const sourceWatcher = new SourceWatcher(sourceDir, {
   uiEdited: (edited) => {
@@ -650,6 +676,8 @@ if (config.watchesSource) sourceWatcher.start();
 if (config.checksForNewerVersion) newerVersion.start();
 if (config.checksForPluginUpdates) pluginUpdates.start();
 conversations.resumeAfterRestart(takeTurnsStoppedForRestart(config.dataDir));
+mediaGen.resumePendingJobs();
+void mediaGen.refreshModelsIfConfigured().catch((error: unknown) => console.error("discovering media generation models failed:", error));
 void conversations.deleteUnusedPictures().catch((error: unknown) => console.error("deleting unused pictures failed:", error));
 void roomGifStore.deleteUnused((roomId) => store.usedRoomGifIds(roomId), Date.now() - DAY_MS).catch((error: unknown) => console.error("deleting unused room GIFs failed:", error));
 void roomImageStore.deleteUnused((roomId) => store.usedRoomImageIds(roomId), Date.now() - DAY_MS).catch((error: unknown) => console.error("deleting unused room images failed:", error));
@@ -685,6 +713,7 @@ function machineSignedOut(machineId: string) {
 async function stopServices() {
   stopWatchingViews();
   rooms.shutdown();
+  mediaGen.stop();
   const voiceEngineStopped = voiceEngine.stop();
   terminalSessions.stop();
   sourceWatcher.stop();

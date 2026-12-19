@@ -26,9 +26,42 @@ async function realPlaceOf(path: string): Promise<string> {
   return exists ? realpath(path) : realPlaceOf(dirname(path));
 }
 
-async function assertNotLeadingOut(root: string, target: string, name: string) {
+export async function assertNotLeadingOut(root: string, target: string, name: string) {
   const realLocation = await realPlaceOf(target).catch(() => undefined);
   if (realLocation === undefined || !isWithin(root, realLocation)) throw outsideWorkspace(name);
+}
+
+/** Saves raw binary bytes into a workspace path after enforcing containment, symlink, extension, and overwrite rules. */
+export async function saveBytesIntoWorkspace(
+  workspaceRoot: string,
+  path: string,
+  bytes: Uint8Array,
+  { allowedExtensions, replace = false }: { allowedExtensions: readonly string[]; replace?: boolean },
+): Promise<string> {
+  const name = path.trim();
+  if (name === "") throw new SaveRefused({ code: "save-needs-name" });
+  if (isAbsolute(name)) throw new SaveRefused({ code: "save-path-absolute", name });
+
+  const root = await realpath(workspaceRoot);
+  const target = resolve(root, name);
+  if (!isInside(root, target)) throw outsideWorkspace(name);
+  await assertNotLeadingOut(root, target, name);
+
+  const lower = name.toLowerCase();
+  if (!allowedExtensions.some((ext) => lower.endsWith(ext.toLowerCase()))) {
+    throw new Error(`Save the file with one of these extensions: ${allowedExtensions.join(", ")}.`);
+  }
+
+  const existing = await statOf(target);
+  if (existing?.isDirectory()) throw new SaveRefused({ code: "save-path-is-folder", name });
+  const saved = toPosix(relative(root, target));
+  if (existing && !replace) throw new FileAlreadyThere({ code: "save-already-there", path: saved });
+
+  await mkdir(dirname(target), { recursive: true }).catch(() => {
+    throw new SaveRefused({ code: "save-path-part-is-file", name });
+  });
+  await writeFile(target, bytes);
+  return saved;
 }
 
 export async function saveIntoWorkspace(workspaceRoot: string, path: string, content: string | Uint8Array, { replace = false } = {}): Promise<string> {

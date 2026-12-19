@@ -1,6 +1,17 @@
 import { canvasWindowTitle } from "../shared/canvas-window.ts";
 import { DESKTOP_NONCE_EVENT } from "../shared/desktop-menu.ts";
-import { itemWindowName, itemWindowRoute, itemWindowTitle, pluginWindowName, pluginWindowRoute, pluginWindowTitle, type ItemWindowRoute } from "../shared/item-window.ts";
+import {
+  itemWindowName,
+  itemWindowRoute,
+  itemWindowTitle,
+  MEDIA_WINDOW_NAME,
+  MEDIA_WINDOW_ROUTE,
+  MEDIA_WINDOW_TITLE,
+  pluginWindowName,
+  pluginWindowRoute,
+  pluginWindowTitle,
+  type ItemWindowRoute,
+} from "../shared/item-window.ts";
 import { desktopNonce, inDesktopApp, sendToDesktopApp, useInDesktopApp } from "./desktop-bridge.ts";
 
 const ITEM_WINDOW_FEATURES = "popup,width=720,height=820";
@@ -25,6 +36,11 @@ export function openPluginWindow(plugin: string) {
   if (!inDesktopApp()) return openInBrowser(pluginWindowRoute(plugin), pluginWindowName(plugin));
   const nonce = desktopNonce();
   if (nonce) sendToDesktopApp({ type: "desktop-open-plugin-window", nonce, plugin });
+}
+
+/** Opens Media Studio in a window of its own, or brings it forward. */
+export function openMediaWindow() {
+  openInBrowser(MEDIA_WINDOW_ROUTE, MEDIA_WINDOW_NAME);
 }
 
 function openInBrowser(route: string, name: string) {
@@ -54,3 +70,5 @@ export const showItemWindowTitle = (itemTitle: string) => showWindowTitle(itemWi
 export const showPluginWindowTitle = (plugin: string) => showWindowTitle(pluginWindowTitle(plugin));
 
 export const showCanvasWindowTitle = (subject?: string | null) => showWindowTitle(canvasWindowTitle(subject));
+
+export const showMediaWindowTitle = () => showWindowTitle(MEDIA_WINDOW_TITLE);

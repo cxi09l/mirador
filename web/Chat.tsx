@@ -66,7 +66,7 @@ import { openFile } from "./open-file.ts";
 import { EditInEditorButton } from "./EditInEditor.tsx";
 import { useOwnMessageSteps } from "./own-messages.ts";
 import { changeDraftText, joinDrafts, useDraft } from "./drafts.ts";
-import { onWordsForComposer } from "./tab-handoffs.ts";
+import { onWordsForComposer, useImageIdsFromTabs, useImagesFromTabs } from "./tab-handoffs.ts";
 import { useStoppedMessageEdit } from "./edit-stopped.ts";
 import { isLoginCommand, requestLogin, requestSandboxSignIn } from "./login-request.ts";
 import { requestProgram } from "./program-request.ts";
@@ -94,7 +94,16 @@ import { LineIcon } from "./LineIcon.tsx";
 import { usePromptHistory } from "./PromptHistory.ts";
 import { revealPlainBoxText } from "./plain-box-reveal.ts";
 import { TemplateFinder, TemplatePicker } from "./PromptTemplates.tsx";
-import { useSlashCommandMenu } from "./SlashCommandMenu.tsx";
+import { imageSlashCommand, useSlashCommandMenu, videoSlashCommand } from "./SlashCommandMenu.tsx";
+import {
+  defaultMediaGenSettings,
+  isMediaGenConfigured,
+  parseMediaSlashArgs,
+  VIDEO_COMMAND,
+  type MediaGenSettings,
+  type MediaModelsSnapshot,
+} from "../shared/media-gen.ts";
+import { commandNamedIn } from "../shared/slash-commands.ts";
 import { noSuggestions } from "./SuggestionList.tsx";
 import { movedCaretToLineEdge } from "./line-edge-keys.ts";
 import { findsTemplate, keyLabels, shortcutKeys } from "./shortcuts.ts";
@@ -2231,6 +2240,9 @@ function Composer({
   promptTemplates,
   voiceSettings,
   voiceEngine,
+  mediaGenSettings = defaultMediaGenSettings,
+  mediaModels = null,
+  onOpenMediaStudio,
   sandboxAllowed = null,
   workspacePlugins = null,
   onManageTemplates,
@@ -2247,6 +2259,9 @@ function Composer({
   promptTemplates: PromptTemplate[];
   voiceSettings: VoiceSettings;
   voiceEngine: VoiceEngineStatus;
+  mediaGenSettings?: MediaGenSettings;
+  mediaModels?: MediaModelsSnapshot | null;
+  onOpenMediaStudio?: (mode: "generate" | "t2v") => void;
   sandboxAllowed?: readonly string[] | null;
   workspacePlugins?: Record<string, boolean> | null;
   onManageTemplates: () => void;
@@ -2292,6 +2307,15 @@ function Composer({
   const messageArea = useRef<HTMLDivElement>(null);
   const composerHeight = useComposerHeightIn(messageArea, textarea);
   const images = useComposerImages(conversation.id, text, setText, textarea);
+  useImagesFromTabs(conversation.id, (files) => {
+    images.onPicked(files);
+    textarea.current?.focus();
+  });
+  useImageIdsFromTabs(conversation.id, (imageIds) => {
+    images.onUploaded(imageIds);
+    textarea.current?.focus();
+  });
+  const [mediaCommandProblem, setMediaCommandProblem] = useState<string | null>(null);
   const droppedFiles = useDroppedFiles(conversation.id, setText, textarea);
   const attaching = images.uploading || droppedFiles.copying;
   const typingAidAttributes = useTypingAidAttributes();
@@ -2360,6 +2384,53 @@ function Composer({
       setText("");
       return;
     }
+    const mediaCommand = commandNamedIn(message, [imageSlashCommand, videoSlashCommand]);
+    if (mediaCommand) {
+      setMediaCommandProblem(null);
+      if (!isMediaGenConfigured(mediaGenSettings)) {
+        setMediaCommandProblem(t.chat.mediaCommands.notConfigured);
+        return;
+      }
+      const kind = mediaCommand.command.name === VIDEO_COMMAND ? "video" : "image";
+      if (mediaCommand.writtenArguments.trim() === "") {
+        setText("");
+        onOpenMediaStudio?.(kind === "image" ? "generate" : "t2v");
+        return;
+      }
+      const parsed = parseMediaSlashArgs(kind, mediaCommand.writtenArguments);
+      if (!parsed.prompt) {
+        setMediaCommandProblem(t.chat.mediaCommands.emptyPrompt);
+        return;
+      }
+      const referenceImageIds = images.referenced.map(({ imageId }) => imageId);
+      setText("");
+      images.clearAfterSending();
+      connection.send({
+        type: "media.generate",
+        requestId: randomId(),
+        input: {
+          kind,
+          mode: referenceImageIds.length > 0 ? (kind === "image" ? "edit" : "i2v") : undefined,
+          prompt: parsed.prompt,
+          model: parsed.model,
+          size: parsed.size,
+          aspectRatio: parsed.aspectRatio,
+          seconds: parsed.seconds,
+          steps: parsed.steps,
+          guidanceScale: parsed.guidanceScale,
+          seed: parsed.seed,
+          background: parsed.background,
+          negativePrompt: parsed.negativePrompt,
+          referenceImageIds: referenceImageIds.length > 0 ? referenceImageIds : undefined,
+          conversationId: conversation.id,
+          workspaceId: conversation.workspaceId,
+          caller: "slash",
+          resume: false,
+        },
+      });
+      return;
+    }
+    setMediaCommandProblem(null);
     const panelLine = conversation.harness === "claude" ? panelCommandLine(message) : null;
     if (panelLine) {
       requestPanelCommand(conversation.id, panelLine);
@@ -2452,6 +2523,8 @@ function Composer({
     harness: conversation.harness,
     profileId: conversation.profileId,
     pluginsOff: usePluginsOff(profiles, conversation.profileId, sandboxAllowed, workspacePlugins),
+    mediaGenSettings,
+    mediaModels,
     events,
     text,
     setText,
@@ -2560,6 +2633,14 @@ function Composer({
         </div>
       )}
       {pluginCommands.shown}
+      {mediaCommandProblem && (
+        <div className="composer-problem" role="alert">
+          <span>{mediaCommandProblem}</span>
+          <button type="button" className="link" onClick={() => setMediaCommandProblem(null)}>
+            {t.chat.pluginCommand.dismiss}
+          </button>
+        </div>
+      )}
       {stoppedEdit.editing && (
         <div className="editing-stopped" role="status">
           {words.composer.editingStopped}
@@ -2779,6 +2860,9 @@ export function ChatPanel({
   promptTemplates,
   voiceSettings,
   voiceEngine,
+  mediaGenSettings,
+  mediaModels,
+  onOpenMediaStudio,
   userPicture,
   people,
   ownerId,
@@ -2804,6 +2888,9 @@ export function ChatPanel({
   promptTemplates: PromptTemplate[];
   voiceSettings: VoiceSettings;
   voiceEngine: VoiceEngineStatus;
+  mediaGenSettings?: MediaGenSettings;
+  mediaModels?: MediaModelsSnapshot | null;
+  onOpenMediaStudio?: (mode: "generate" | "t2v") => void;
   /** The user's profile picture next to their messages; null leaves the person icon. */
   userPicture: string | null;
   /** Who writes the messages, the owner first. */
@@ -3006,6 +3093,9 @@ export function ChatPanel({
                       promptTemplates={promptTemplates}
                       voiceSettings={voiceSettings}
                       voiceEngine={voiceEngine}
+                      mediaGenSettings={mediaGenSettings}
+                      mediaModels={mediaModels}
+                      onOpenMediaStudio={onOpenMediaStudio}
                       sandboxAllowed={sandbox.sandboxed ? sandbox.sandboxPlugins : null}
                       workspacePlugins={sandbox.sandboxed ? null : (sandbox.workspacePlugins ?? null)}
                       onManageTemplates={onManageTemplates}

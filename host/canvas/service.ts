@@ -9,9 +9,11 @@ import type {
   CanvasItem,
   CanvasItemBase,
   MadeInRoom,
+  MediaCanvasItem,
   PickedSeveral,
   ShowItem,
 } from "../../shared/model.ts";
+import type { MediaGeneration } from "../../shared/media-gen.ts";
 import { worksForARoom } from "../../shared/model.ts";
 import type { ConversationService } from "../conversations.ts";
 import type { Hub } from "../hub.ts";
@@ -95,7 +97,8 @@ export type RoomQuestionListener = (roomId: string, item: AskItem, startsWaiting
 /** Why a tool call stopped waiting for its question's answer, whose answer then goes as the user's next message. */
 export type AnswerWaitGivenUp = "turn-ended" | "time-up" | { pageErrors: string[] };
 
-const hasErrorsForAgent = (item: CanvasItem): item is ShowItem | AskItem => item.kind !== "plugin" && item.status !== "cancelled" && (item.errorsForAgent?.length ?? 0) > 0;
+const hasErrorsForAgent = (item: CanvasItem): item is ShowItem | AskItem =>
+  (item.kind === "show" || item.kind === "ask") && item.status !== "cancelled" && (item.errorsForAgent?.length ?? 0) > 0;
 
 /** Someone other than the owner who confirmed the answer for a room: their role and name there, and which of the answers are in their own words. */
 export interface RoomAnswerer {
@@ -165,6 +168,25 @@ export class CanvasService {
     const render = await this.waitForRenderReport(item);
     if (render === "no-viewer" || render === "no-report") this.awaitFirstView(item.id);
     return { item, render };
+  }
+
+  upsertMedia(conversationId: string, generation: MediaGeneration, title?: string): MediaCanvasItem {
+    const existingId = generation.canvasItemId;
+    const existing = existingId ? this.store.findCanvasItem(existingId) : undefined;
+    const id = existing?.kind === "media" ? existing.id : (existingId ?? crypto.randomUUID());
+    const fallbackTitle = generation.kind === "video" ? "Generated video" : "Generated image";
+    const itemTitle = title?.trim() || (existing?.kind === "media" ? existing.title : generation.prompt.trim().slice(0, 80) || fallbackTitle);
+    const createdAt = existing?.kind === "media" ? existing.createdAt : generation.createdAt;
+    return this.save({
+      id,
+      conversationId,
+      kind: "media",
+      title: itemTitle,
+      status: generation.state === "cancelled" ? "cancelled" : "shown",
+      createdAt,
+      generationId: generation.id,
+      generation,
+    });
   }
 
   openAsk(
@@ -638,7 +660,7 @@ export class CanvasService {
 
   private heardErrorsOf(itemId: string) {
     const latest = this.store.findCanvasItem(itemId);
-    if (!latest || latest.kind === "plugin") return;
+    if (!latest || (latest.kind !== "show" && latest.kind !== "ask")) return;
     const { errorsForAgent = [], ...heard } = latest;
     this.save(heard.kind === "ask" ? { ...heard, errorsHeard: [...(heard.errorsHeard ?? []), ...errorsForAgent] } : heard);
   }

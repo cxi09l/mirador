@@ -105,6 +105,15 @@ const pluginFields: Fields<FilePlugin> = {
 
 const isEndpoint = (value: unknown) => isObject(value) && isText(value.url) && isText(value.model) && (value.apiKey === undefined || isText(value.apiKey) || isNeedsValue(value.apiKey));
 const isVoiceSource: Check = (value) => isObject(value) && isText(value.kind) && (value.kind !== "custom" || isEndpoint(value.endpoint)) && (value.kind !== "profile" || isProfileReference(value.profile));
+const isMediaProvider = (value: unknown) => value === "openai" || value === "gemini";
+const isMediaEndpoint = (value: unknown) =>
+  value === null || (isObject(value) && isMediaProvider(value.provider) && isText(value.url) && (value.apiKey === undefined || isText(value.apiKey) || isNeedsValue(value.apiKey)));
+const isMediaGenSettings: Check = (value) =>
+  isObject(value) &&
+  isMediaEndpoint(value.server) &&
+  isMediaEndpoint(value.videoServer) &&
+  (value.defaultImageModel === undefined || isText(value.defaultImageModel)) &&
+  (value.defaultVideoModel === undefined || isText(value.defaultVideoModel));
 
 const preferenceFields: Fields<FilePreferences> = {
   canvasUse: isCanvasUse,
@@ -123,6 +132,7 @@ const preferenceFields: Fields<FilePreferences> = {
   pluginWorkspaceDefaults: recordOf(isWorkspacePluginDefault),
   sandboxBaseImage: (value) => value === null || isImageName(value),
   voice: (value) => isObject(value) && [value.recognition, value.voiceModel, value.replyVoice].every(isVoiceSource),
+  mediaGen: isMediaGenSettings,
 };
 
 /** Reads the file's text: what of it this Mirador can bring in, and what is wrong with the rest. Throws for what is no settings file. */

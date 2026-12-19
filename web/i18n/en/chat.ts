@@ -348,6 +348,8 @@ export const chat = {
     later: "Put this conversation away until a time: /later tomorrow 9, then an optional note",
     remind: "Remind me about this conversation at a time, keeping it in the list: /remind 3h",
     btw: "Ask about this conversation in a side chat, without interrupting it: /btw question",
+    image: "Generate or edit an image on the canvas: /image prompt",
+    video: "Generate a video on the canvas: /video prompt",
     plugin: "Install, enable and disable plugins, in a terminal tab",
     hooks: "See and change the commands Claude Code runs around the agent, in a terminal tab",
     permissions: "See and change what the agent may do without asking, in a terminal tab",
@@ -358,6 +360,10 @@ export const chat = {
     ide: "Connect Claude Code to an editor, in a terminal tab",
     "terminal-setup": "Set up a terminal's keys for Claude Code, in a terminal tab",
   } as Record<string, string>,
+  mediaCommands: {
+    notConfigured: "Media generation is not configured yet. Set up a server in Settings > Media.",
+    emptyPrompt: "Add a prompt after the command, or run it without arguments to open Media Studio.",
+  },
   duration: {
     seconds: (seconds: number) => `${seconds} s`,
     minutes: (minutes: number) => `${minutes} min`,

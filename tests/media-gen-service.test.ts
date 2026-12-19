@@ -1,0 +1,613 @@
+import { afterEach, describe, expect, test } from "bun:test";
+import { mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import type { ConversationService } from "../host/conversations.ts";
+import { CanvasService } from "../host/canvas/service.ts";
+import { Hub } from "../host/hub.ts";
+import { ImageStore } from "../host/images.ts";
+import { MediaGenService } from "../host/media-gen.ts";
+import { DEVICE_ROUTES, OPEN_TO_PEOPLE } from "../host/routes.ts";
+import { mediaLibraryFileResponse } from "../host/server.ts";
+import { Store } from "../host/store.ts";
+import type { SystemNotifications } from "../host/system-notifications.ts";
+import type { Conversation, Workspace } from "../shared/model.ts";
+import type { ServerMessage } from "../shared/protocol.ts";
+import { NO_SANDBOX } from "../shared/sandbox.ts";
+
+const PNG_BYTES = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44, 0x52]);
+const JPEG_BYTES = new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0x49, 0x46, 0x00, 0x01, 0x02]);
+const WEBP_BYTES = new Uint8Array([0x52, 0x49, 0x46, 0x46, 0x24, 0x00, 0x00, 0x00, 0x57, 0x45, 0x42, 0x50, 0x56, 0x50, 0x38, 0x20]);
+const MP4_BYTES = new Uint8Array([
+  0x00, 0x00, 0x00, 0x18, 0x66, 0x74, 0x79, 0x70, 0x69, 0x73, 0x6f, 0x6d, 0x00, 0x00, 0x02, 0x00,
+  0x69, 0x73, 0x6f, 0x6d, 0x6d, 0x70, 0x34, 0x31, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08,
+]);
+const b64 = (bytes: Uint8Array) => Buffer.from(bytes).toString("base64");
+
+const tempDirs: string[] = [];
+const activeServers: ReturnType<typeof Bun.serve>[] = [];
+const activeServices: MediaGenService[] = [];
+
+function makeTempDir(prefix: string): string {
+  const dir = mkdtempSync(join(tmpdir(), prefix));
+  tempDirs.push(dir);
+  return dir;
+}
+
+function serve(handler: (req: Request) => Response | Promise<Response>) {
+  const server = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: handler });
+  activeServers.push(server);
+  return server;
+}
+
+function setupEnv(options: {
+  pollIntervalMs?: number;
+  onAvailabilityChanged?: () => void;
+  onVideoFinished?: (id: string) => void;
+} = {}) {
+  const dataDir = makeTempDir("mirador-media-data-");
+  const workspaceDir = makeTempDir("mirador-media-ws-");
+  const outsideDir = makeTempDir("mirador-media-outside-");
+
+  const store = new Store(":memory:");
+  const workspace: Workspace = {
+    id: "w1",
+    name: "proj",
+    path: workspaceDir,
+    defaultLaunch: { harness: "claude", profileId: null },
+    color: null,
+    position: 0,
+    groupId: null,
+    newConversationsIn: "folder",
+    worktreeSetup: "",
+    sandbox: NO_SANDBOX,
+    sandboxPlugins: [],
+    sideChatAccess: null,
+    createdAt: 1,
+  };
+  const conversation: Conversation = {
+    id: "11111111-1111-4111-8111-111111111111",
+    workspaceId: "w1",
+    harness: "claude",
+    profileId: null,
+    title: "media chat",
+    titleSetByUser: false,
+    position: 0,
+    acpSessionId: null,
+    askMode: "wait",
+    bypassPermissions: false,
+    status: "idle",
+    statusDetail: null,
+    openInTerminal: null,
+    contextUsage: null,
+    queuedMessages: [],
+    usageLimit: null,
+    jobWaits: [],
+    planUsageAlerts: [],
+    asyncTasks: [],
+    waitingFor: null,
+    pendingRequest: null,
+    lastWords: null,
+    activity: null,
+    configOptions: [],
+    createdAt: 1,
+    updatedAt: 1,
+  };
+  store.insertWorkspace(workspace);
+  store.insertConversation(conversation);
+
+  const hub = new Hub();
+  const broadcasts: ServerMessage[] = [];
+  const origBroadcast = hub.broadcast.bind(hub);
+  hub.broadcast = (message) => {
+    broadcasts.push(message);
+    origBroadcast(message);
+  };
+  const canvas = new CanvasService(store, hub, {} as ConversationService, {} as SystemNotifications, ["http://127.0.0.1:4601"]);
+  const images = new ImageStore(join(dataDir, "images"));
+
+  const service = new MediaGenService({
+    store,
+    canvas,
+    hub,
+    images,
+    dataDir,
+    pollIntervalMs: options.pollIntervalMs ?? 15,
+    onAvailabilityChanged: options.onAvailabilityChanged,
+    onVideoFinished: options.onVideoFinished ? (gen) => options.onVideoFinished!(gen.id) : undefined,
+    allowCrossOriginLoopback: true,
+  });
+  activeServices.push(service);
+
+  return { dataDir, workspaceDir, outsideDir, store, workspace, conversation, hub, broadcasts, canvas, images, service };
+}
+
+afterEach(() => {
+  while (activeServices.length > 0) activeServices.pop()!.stop();
+  while (activeServers.length > 0) activeServers.pop()!.stop(true);
+  while (tempDirs.length > 0) rmSync(tempDirs.pop()!, { recursive: true, force: true });
+});
+
+describe("MediaGenService availability", () => {
+  test("reports unconfigured, image-only Radiance, then video once LTX 2.5 appears", async () => {
+    let availabilityChanges = 0;
+    let includeVideo = false;
+    const server = serve(() =>
+      Response.json({
+        data: [
+          { id: "qwen-image-2.1", capabilities: { image_generation: true, image_edit: true } },
+          ...(includeVideo ? [{ id: "ltx-2.5", capabilities: { video_generation: true } }] : []),
+        ],
+      }),
+    );
+
+    const { service } = setupEnv({ onAvailabilityChanged: () => availabilityChanges++ });
+    expect(service.availability()).toEqual({
+      configured: false,
+      image: false,
+      video: false,
+      imageModels: [],
+      videoModels: [],
+    });
+
+    service.saveSettings({
+      server: { provider: "openai", url: `http://127.0.0.1:${server.port}`, apiKey: "" },
+      videoServer: null,
+      defaultImageModel: "",
+      defaultVideoModel: "",
+    });
+    expect(availabilityChanges).toBe(1);
+
+    const first = await service.discoverModels();
+    expect(first.models.map((m) => m.id)).toEqual(["qwen-image-2.1"]);
+    expect(service.availability().image).toBe(true);
+    expect(service.availability().video).toBe(false);
+
+    const changesBeforeVideo = availabilityChanges;
+    includeVideo = true;
+    const second = await service.discoverModels();
+    expect(second.models.map((m) => m.id)).toEqual(["qwen-image-2.1", "ltx-2.5"]);
+    expect(service.availability().video).toBe(true);
+    expect(availabilityChanges).toBeGreaterThan(changesBeforeVideo);
+  });
+});
+
+describe("MediaGenService generation & lifecycle", () => {
+  test("runs image generation with SSE previews, persists file, and updates MediaCanvasItem", async () => {
+    const server = serve(() => {
+      const encoder = new TextEncoder();
+      const stream = new ReadableStream({
+        start(controller) {
+          controller.enqueue(encoder.encode(`event: image_generation.partial_image\ndata: ${JSON.stringify({ b64_json: b64(JPEG_BYTES), partial_image_index: 0 })}\n\n`));
+          controller.enqueue(encoder.encode(`event: image_generation.completed\ndata: ${JSON.stringify({ b64_json: b64(PNG_BYTES) })}\n\n`));
+          controller.close();
+        },
+      });
+      return new Response(stream, { headers: { "Content-Type": "text/event-stream" } });
+    });
+
+    const { service, store, broadcasts, conversation } = setupEnv();
+    service.saveSettings({
+      server: { provider: "openai", url: `http://127.0.0.1:${server.port}`, apiKey: "" },
+      videoServer: null,
+      defaultImageModel: "qwen-image-2.1",
+      defaultVideoModel: "",
+    });
+
+    const started = await service.startGeneration({
+      kind: "image",
+      prompt: "cozy lighthouse",
+      conversationId: conversation.id,
+      workspaceId: "w1",
+      title: "Lighthouse",
+    });
+    expect(started.state).toBe("generating");
+    expect(started.canvasItemId).toBeTruthy();
+
+    const { generation, timedOut } = await service.awaitGeneration(started.id, 5000);
+    expect(timedOut).toBe(false);
+    expect(generation.state).toBe("ready");
+    expect(generation.mimeType).toBe("image/png");
+    expect(generation.byteSize).toBe(PNG_BYTES.byteLength);
+
+    expect(broadcasts.some((m) => m.type === "media.preview" && m.id === started.id)).toBe(true);
+    const file = service.mediaFile(started.id, "main");
+    expect(file?.mimeType).toBe("image/png");
+    const canvasItem = store.findCanvasItem(generation.canvasItemId!);
+    expect(canvasItem?.kind).toBe("media");
+    if (canvasItem?.kind === "media") {
+      expect(canvasItem.generation.state).toBe("ready");
+    }
+  });
+
+  test("polls async video to completion, stores MP4 + thumbnail, wakes conversation only when resume: true, and supports restart recovery", async () => {
+    let pollCount = 0;
+    const server = serve((req) => {
+      const url = new URL(req.url);
+      if (req.method === "POST" && url.pathname === "/v1/videos") {
+        return Response.json({ id: `vid_${pollCount}`, status: "queued", progress: 0 });
+      }
+      if (req.method === "GET" && url.pathname.startsWith("/v1/videos/") && !url.pathname.endsWith("/content")) {
+        pollCount++;
+        if (pollCount === 1) return Response.json({ id: "vid_0", status: "in_progress", progress: 50 });
+        return Response.json({ id: "vid_0", status: "completed", progress: 100 });
+      }
+      if (url.pathname.endsWith("/content")) {
+        if (url.searchParams.get("variant") === "thumbnail") {
+          return new Response(WEBP_BYTES, { headers: { "Content-Type": "image/webp" } });
+        }
+        return new Response(MP4_BYTES, { headers: { "Content-Type": "video/mp4" } });
+      }
+      return new Response("not found", { status: 404 });
+    });
+
+    const woken: string[] = [];
+    const { service, store, conversation } = setupEnv({ onVideoFinished: (id) => woken.push(id) });
+    service.saveSettings({
+      server: { provider: "openai", url: `http://127.0.0.1:${server.port}`, apiKey: "" },
+      videoServer: null,
+      defaultImageModel: "",
+      defaultVideoModel: "ltx-2.5",
+    });
+
+    const v1 = await service.startGeneration({
+      kind: "video",
+      prompt: "ocean tide",
+      conversationId: conversation.id,
+      resume: true,
+    });
+    const res1 = await service.awaitGeneration(v1.id, 5000);
+    expect(res1.generation.state).toBe("ready");
+    expect(res1.generation.hasThumbnail).toBe(true);
+    expect(service.mediaFile(v1.id, "main")?.mimeType).toBe("video/mp4");
+    expect(service.mediaFile(v1.id, "thumbnail")?.mimeType).toBe("image/webp");
+    expect(woken).toEqual([v1.id]);
+
+    // resume: false must NOT wake conversation
+    const v2 = await service.startGeneration({
+      kind: "video",
+      prompt: "rain",
+      conversationId: conversation.id,
+      resume: false,
+    });
+    await service.awaitGeneration(v2.id, 5000);
+    expect(woken).toEqual([v1.id]);
+
+    // Restart recovery: video with remoteJobId resumes, leftover image without remoteJobId fails cleanly.
+    const orphanVideoId = "orphanvid0000001";
+    const orphanImageId = "orphanimg0000001";
+    store.upsertMediaGeneration({
+      ...res1.generation,
+      id: orphanVideoId,
+      state: "generating",
+      remoteJobId: "vid_0",
+      fileName: null,
+      mimeType: null,
+      byteSize: null,
+      hasThumbnail: false,
+      completedAt: null,
+      resumeConversation: false,
+    });
+    store.upsertMediaGeneration({
+      ...res1.generation,
+      id: orphanImageId,
+      kind: "image",
+      mode: "generate",
+      state: "generating",
+      remoteJobId: null,
+      fileName: null,
+      mimeType: null,
+      byteSize: null,
+      hasThumbnail: false,
+      completedAt: null,
+    });
+
+    service.resumePendingJobs();
+    expect(store.findMediaGeneration(orphanImageId)?.state).toBe("failed");
+    const resumed = await service.awaitGeneration(orphanVideoId, 5000);
+    expect(resumed.generation.state).toBe("ready");
+  });
+
+  test("saveToWorkspace enforces side-chat permissions, traversal/symlink guards, extensions, and replace: false", async () => {
+    const server = serve(() => Response.json({ data: [{ b64_json: b64(PNG_BYTES) }] }));
+    const { service, workspace, workspaceDir, outsideDir, conversation, store } = setupEnv();
+    service.saveSettings({
+      server: { provider: "openai", url: `http://127.0.0.1:${server.port}`, apiKey: "" },
+      videoServer: null,
+      defaultImageModel: "qwen-image-2.1",
+      defaultVideoModel: "",
+    });
+
+    const started = await service.startGeneration({ kind: "image", prompt: "icon" });
+    await service.awaitGeneration(started.id, 5000);
+
+    // Read-only side chat refused
+    const sideChat: Conversation = {
+      ...conversation,
+      id: "22222222-2222-4222-8222-222222222222",
+      sideChatOf: conversation.id,
+    };
+    await expect(service.saveToWorkspace(started.id, workspace, sideChat, "assets/icon.png")).rejects.toThrow(/side chat/i);
+
+    // Traversal refused
+    await expect(service.saveToWorkspace(started.id, workspace, conversation, "../escape.png")).rejects.toThrow();
+
+    // Symlink escape refused
+    const linkDir = join(workspaceDir, "link-out");
+    symlinkSync(outsideDir, linkDir);
+    await expect(service.saveToWorkspace(started.id, workspace, conversation, "link-out/evil.png")).rejects.toThrow();
+
+    // Bad extension refused
+    await expect(service.saveToWorkspace(started.id, workspace, conversation, "assets/icon.svg")).rejects.toThrow(/extensions/i);
+
+    // Valid save works and records savedPaths
+    const first = await service.saveToWorkspace(started.id, workspace, conversation, "assets/icon.png");
+    expect(first.path).toBe("assets/icon.png");
+    expect(first.savedPaths).toEqual(["assets/icon.png"]);
+    expect(store.findMediaGeneration(started.id)?.savedPaths).toEqual(["assets/icon.png"]);
+
+    // replace: false refuses overwrite
+    await expect(service.saveToWorkspace(started.id, workspace, conversation, "assets/icon.png", { replace: false })).rejects.toThrow();
+
+    // replace: true succeeds
+    const second = await service.saveToWorkspace(started.id, workspace, conversation, "assets/icon.png", { replace: true });
+    expect(second.savedPaths).toEqual(["assets/icon.png"]);
+
+    // Workspace reference image outside workspace refused
+    writeFileSync(join(outsideDir, "secret.png"), PNG_BYTES);
+    await expect(
+      service.startGeneration({ kind: "image", prompt: "edit" }, { workspace, conversation, workspaceImagePaths: ["../secret.png"] }),
+    ).rejects.toThrow(/outside/i);
+  });
+
+  test("media library routes are owner-only and serve HTTP Range 206 with strict headers", async () => {
+    expect(DEVICE_ROUTES["/media-library/reference"]).toEqual(["POST"]);
+    expect(DEVICE_ROUTES["/media-library/:mediaId"]).toEqual(["GET"]);
+    expect(DEVICE_ROUTES["/media-library/:mediaId/thumbnail"]).toEqual(["GET"]);
+    expect(OPEN_TO_PEOPLE.has("/media-library/reference")).toBe(false);
+    expect(OPEN_TO_PEOPLE.has("/media-library/:mediaId")).toBe(false);
+    expect(OPEN_TO_PEOPLE.has("/media-library/:mediaId/thumbnail")).toBe(false);
+
+    const server = serve(() => Response.json({ data: [{ b64_json: b64(PNG_BYTES) }] }));
+    const { service } = setupEnv();
+    service.saveSettings({
+      server: { provider: "openai", url: `http://127.0.0.1:${server.port}`, apiKey: "" },
+      videoServer: null,
+      defaultImageModel: "qwen-image-2.1",
+      defaultVideoModel: "",
+    });
+    const started = await service.startGeneration({ kind: "image", prompt: "range test" });
+    await service.awaitGeneration(started.id, 5000);
+    const file = service.mediaFile(started.id, "main")!;
+
+    const mediaServer = serve(() => mediaLibraryFileResponse(file));
+    const response = await fetch(`http://127.0.0.1:${mediaServer.port}/media-library/${started.id}`, {
+      headers: { Range: "bytes=0-7" },
+    });
+
+    expect(response.status).toBe(206);
+    expect(response.headers.get("accept-ranges")).toBe("bytes");
+    expect(response.headers.get("cache-control")).toBe("private, max-age=31536000, immutable");
+    expect(response.headers.get("content-security-policy")).toBe("sandbox; default-src 'none'");
+    expect(response.headers.get("x-content-type-options")).toBe("nosniff");
+    expect(response.headers.get("content-type")).toBe("image/png");
+    const slice = new Uint8Array(await response.arrayBuffer());
+    expect(slice).toEqual(PNG_BYTES.subarray(0, 8));
+  });
+
+  test("storeUploadedReference validates format and loadUploadedReference rejects traversal ids", async () => {
+    const { service } = setupEnv();
+    const stored = await service.storeUploadedReference(PNG_BYTES);
+    expect(stored.mimeType).toBe("image/png");
+
+    const loaded = await service.loadUploadedReference(stored.refId);
+    expect(loaded.mimeType).toBe("image/png");
+    expect(loaded.ext).toBe("png");
+    expect(loaded.bytes).toEqual(PNG_BYTES);
+
+    await expect(service.storeUploadedReference(new TextEncoder().encode("<svg xmlns='http://www.w3.org/2000/svg'></svg>"))).rejects.toThrow(/supported image format/i);
+    await expect(service.storeUploadedReference(new TextEncoder().encode("<!doctype html><html></html>"))).rejects.toThrow(/supported image format/i);
+    await expect(service.loadUploadedReference("../escape")).rejects.toThrow(/invalid/i);
+    await expect(service.loadUploadedReference("../../etc/passwd")).rejects.toThrow(/invalid/i);
+  });
+
+  test("deleting a conversation mid-generation settles cleanly for both image and video", async () => {
+    let releaseImage!: () => void;
+    let releaseVideoPoll!: () => void;
+    const imageGate = new Promise<void>((resolve) => {
+      releaseImage = resolve;
+    });
+    const videoPollGate = new Promise<void>((resolve) => {
+      releaseVideoPoll = resolve;
+    });
+
+    const server = serve(async (req) => {
+      const url = new URL(req.url);
+      if (url.pathname === "/v1/images/generations") {
+        await imageGate;
+        return Response.json({ data: [{ b64_json: b64(PNG_BYTES) }] });
+      }
+      if (url.pathname === "/v1/videos" && req.method === "POST") {
+        return Response.json({ id: "vid_del", status: "queued", progress: 0 });
+      }
+      if (url.pathname === "/v1/videos/vid_del" && req.method === "GET") {
+        await videoPollGate;
+        return Response.json({ id: "vid_del", status: "completed", progress: 100 });
+      }
+      if (url.pathname === "/v1/videos/vid_del/content") {
+        return new Response(MP4_BYTES, { headers: { "Content-Type": "video/mp4" } });
+      }
+      return new Response("not found", { status: 404 });
+    });
+
+    const { service, store, conversation } = setupEnv({ pollIntervalMs: 10 });
+    service.saveSettings({
+      server: { provider: "openai", url: `http://127.0.0.1:${server.port}`, apiKey: "" },
+      videoServer: null,
+      defaultImageModel: "qwen-image-2.1",
+      defaultVideoModel: "ltx-2.5",
+    });
+
+    const img = await service.startGeneration({ kind: "image", prompt: "vanishing image", conversationId: conversation.id });
+    const vid = await service.startGeneration({ kind: "video", prompt: "vanishing video", conversationId: conversation.id });
+
+    // Delete the conversation while both jobs are actively in flight.
+    store.deleteConversation(conversation.id);
+    releaseImage();
+    releaseVideoPoll();
+
+    const imgDone = await service.awaitGeneration(img.id, 5000);
+    const vidDone = await service.awaitGeneration(vid.id, 5000);
+    expect(imgDone.generation.state).toBe("ready");
+    expect(vidDone.generation.state).toBe("ready");
+
+    // Starting a generation referencing a deleted conversation must not throw or keep a dangling conversationId.
+    const orphan = await service.startGeneration({ kind: "image", prompt: "missing conv", conversationId: conversation.id });
+    expect(orphan.conversationId).toBeNull();
+    const orphanDone = await service.awaitGeneration(orphan.id, 5000);
+    expect(orphanDone.generation.state).toBe("ready");
+  });
+
+  test("pollVideoJob recovers from transient HTTP 502 error and completes", async () => {
+    let pollCount = 0;
+    const server = serve((req) => {
+      const url = new URL(req.url);
+      if (url.pathname === "/v1/videos" && req.method === "POST") {
+        return Response.json({ id: "vid_flaky", status: "queued", progress: 0 });
+      }
+      if (url.pathname === "/v1/videos/vid_flaky" && req.method === "GET") {
+        pollCount += 1;
+        if (pollCount === 1) return Response.json({ error: "bad gateway" }, { status: 502 });
+        return Response.json({ id: "vid_flaky", status: "completed", progress: 100 });
+      }
+      if (url.pathname === "/v1/videos/vid_flaky/content") {
+        return new Response(MP4_BYTES, { headers: { "Content-Type": "video/mp4" } });
+      }
+      return new Response("not found", { status: 404 });
+    });
+
+    const { service } = setupEnv({ pollIntervalMs: 10 });
+    service.saveSettings({
+      server: { provider: "openai", url: `http://127.0.0.1:${server.port}`, apiKey: "" },
+      videoServer: null,
+      defaultImageModel: "",
+      defaultVideoModel: "ltx-2.5",
+    });
+
+    const started = await service.startGeneration({ kind: "video", prompt: "resilient poll" });
+    const done = await service.awaitGeneration(started.id, 5000);
+    expect(pollCount).toBe(2);
+    expect(done.generation.state).toBe("ready");
+  });
+
+  test("cancel race right after video create cancels remote job instead of polling", async () => {
+    let pollHits = 0;
+    let deleteHits = 0;
+    let releaseCreate!: () => void;
+    const createGate = new Promise<void>((resolve) => {
+      releaseCreate = resolve;
+    });
+    let createStarted!: () => void;
+    const createStartedPromise = new Promise<void>((resolve) => {
+      createStarted = resolve;
+    });
+
+    const server = serve(async (req) => {
+      const url = new URL(req.url);
+      if (url.pathname === "/v1/videos" && req.method === "POST") {
+        createStarted();
+        await createGate;
+        return Response.json({ id: "vid_race", status: "queued", progress: 0 });
+      }
+      if (url.pathname === "/v1/videos/vid_race" && req.method === "GET") {
+        pollHits += 1;
+        return Response.json({ id: "vid_race", status: "in_progress", progress: 10 });
+      }
+      if (url.pathname === "/v1/videos/vid_race" && req.method === "DELETE") {
+        deleteHits += 1;
+        return new Response(null, { status: 204 });
+      }
+      return new Response("not found", { status: 404 });
+    });
+
+    const { service, store } = setupEnv({ pollIntervalMs: 10 });
+    service.saveSettings({
+      server: { provider: "openai", url: `http://127.0.0.1:${server.port}`, apiKey: "" },
+      videoServer: null,
+      defaultImageModel: "",
+      defaultVideoModel: "ltx-2.5",
+    });
+
+    const started = await service.startGeneration({ kind: "video", prompt: "cancel in flight" });
+    await createStartedPromise;
+    // Simulate cancel landing just after create response became unabortable on the wire.
+    store.upsertMediaGeneration({ ...store.findMediaGeneration(started.id)!, state: "cancelled", completedAt: Date.now() });
+    releaseCreate();
+
+    const done = await service.awaitGeneration(started.id, 5000);
+    expect(done.generation.state).toBe("cancelled");
+    expect(pollHits).toBe(0);
+    await Bun.sleep(40);
+    expect(deleteHits).toBe(1);
+  });
+
+  test("deleting a generation updates its linked MediaCanvasItem to cancelled", async () => {
+    const server = serve(() => Response.json({ data: [{ b64_json: b64(PNG_BYTES) }] }));
+    const { service, store, conversation } = setupEnv();
+    service.saveSettings({
+      server: { provider: "openai", url: `http://127.0.0.1:${server.port}`, apiKey: "" },
+      videoServer: null,
+      defaultImageModel: "qwen-image-2.1",
+      defaultVideoModel: "",
+    });
+
+    const started = await service.startGeneration({ kind: "image", prompt: "to delete", conversationId: conversation.id });
+    const done = await service.awaitGeneration(started.id, 5000);
+    expect(done.generation.canvasItemId).toBeTruthy();
+
+    expect(await service.delete(started.id)).toBe(true);
+    const canvasItem = store.findCanvasItem(done.generation.canvasItemId!);
+    expect(canvasItem?.kind).toBe("media");
+    if (canvasItem?.kind === "media") {
+      expect(canvasItem.generation.state).toBe("cancelled");
+      expect(canvasItem.generation.fileName).toBeNull();
+      expect(canvasItem.generation.hasThumbnail).toBe(false);
+      expect(canvasItem.generation.error).toBe("Deleted from media library");
+    }
+  });
+
+  test("stale discoverModels response does not overwrite newer settings models", async () => {
+    let releaseOld!: () => void;
+    const oldGate = new Promise<void>((resolve) => {
+      releaseOld = resolve;
+    });
+    const oldServer = serve(async () => {
+      await oldGate;
+      return Response.json({ data: [{ id: "old-model", capabilities: { image_generation: true } }] });
+    });
+    const newServer = serve(() =>
+      Response.json({ data: [{ id: "new-model", capabilities: { image_generation: true } }] }),
+    );
+
+    const { service } = setupEnv();
+    service.saveSettings({
+      server: { provider: "openai", url: `http://127.0.0.1:${oldServer.port}`, apiKey: "" },
+      videoServer: null,
+      defaultImageModel: "",
+      defaultVideoModel: "",
+    });
+    const oldPromise = service.discoverModels();
+
+    service.saveSettings({
+      server: { provider: "openai", url: `http://127.0.0.1:${newServer.port}`, apiKey: "" },
+      videoServer: null,
+      defaultImageModel: "",
+      defaultVideoModel: "",
+    });
+    await service.discoverModels();
+    releaseOld();
+    await oldPromise;
+
+    expect(service.cachedModels()?.models.map((m) => m.id)).toEqual(["new-model"]);
+  });
+});

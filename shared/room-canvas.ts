@@ -82,6 +82,7 @@ const isRecord = (value: unknown): value is Record<string, unknown> => typeof va
 const kindLabelOf = (item: CanvasItem) => {
   if (item.kind === "show") return "page";
   if (item.kind === "ask") return "question";
+  if (item.kind === "media") return item.generation.kind;
   return item.plugin === item.type ? `plugin:${item.plugin}` : `plugin:${item.plugin}/${item.type}`;
 };
 
@@ -214,6 +215,18 @@ function formatAskBody(item: AskItem, personNameOf?: (personId: string) => strin
 function formatItemBody(item: CanvasItem, raw: boolean, personNameOf?: (personId: string) => string): string {
   if (item.kind === "show") return item.html ?? "";
   if (item.kind === "ask") return formatAskBody(item, personNameOf);
+  if (item.kind === "media") {
+    const { generation } = item;
+    if (raw) return JSON.stringify(generation, null, 2);
+    const lines = [
+      `Kind: ${generation.kind} (${generation.mode})`,
+      `State: ${generation.state}`,
+      `Model: ${generation.model}`,
+      `Prompt: ${generation.prompt}`,
+      ...(generation.error ? [`Error: ${generation.error}`] : []),
+    ];
+    return lines.join("\n");
+  }
   if (!raw) {
     const walkthrough = formatWalkthrough(item);
     if (walkthrough !== null) return walkthrough;

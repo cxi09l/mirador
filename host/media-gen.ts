@@ -1,0 +1,1203 @@
+import { existsSync, mkdirSync, readdirSync, renameSync, statSync, unlinkSync, writeFileSync } from "node:fs";
+import { readFile, realpath } from "node:fs/promises";
+import { isAbsolute, join, relative, resolve, sep } from "node:path";
+import {
+  isMediaGenConfigured,
+  isMediaId,
+  isMediaProviderConfigured,
+  mediaGenSettingsProblem,
+  type DiscoveredMediaModel,
+  type MediaGenerateInput,
+  type MediaGeneration,
+  type MediaGenSettings,
+  type MediaKind,
+  type MediaModelsSnapshot,
+  type MediaProviderEndpoint,
+} from "../shared/media-gen.ts";
+import { HostProblemError } from "../shared/host-problems.ts";
+import type { Conversation, Workspace } from "../shared/model.ts";
+import { assertNotLeadingOut, saveBytesIntoWorkspace } from "./canvas/save-to-project.ts";
+import type { CanvasService } from "./canvas/service.ts";
+import type { Hub } from "./hub.ts";
+import type { ImageStore } from "./images.ts";
+import {
+  cancelGeminiVideoJob,
+  cancelOpenAIVideoJob,
+  createGeminiVideo,
+  createOpenAIVideo,
+  detectImageFormat,
+  discoverGeminiModels,
+  discoverOpenAIModels,
+  downloadGeminiVideo,
+  downloadOpenAIVideo,
+  editOpenAIImage,
+  generateGeminiImage,
+  generateOpenAIImage,
+  getGeminiVideoJob,
+  getOpenAIVideoJob,
+  MAX_MEDIA_IMAGE_BYTES,
+  MediaHttpError,
+  type MediaBinaryAsset,
+} from "./media-gen-client.ts";
+import { openRegularFile } from "./shown-files.ts";
+import type { Store } from "./store.ts";
+import { workingCopyOf } from "./worktrees.ts";
+
+const DEFAULT_POLL_INTERVAL_MS = 2_500;
+const MAX_UPLOADED_REF_BYTES = 20 * 1024 * 1024;
+const REF_TTL_MS = 2 * 60 * 60 * 1000;
+const MAX_TRANSIENT_POLL_ERRORS = 5;
+const THUMB_EXTENSIONS: readonly { ext: string; mimeType: string }[] = [
+  { ext: "webp", mimeType: "image/webp" },
+  { ext: "png", mimeType: "image/png" },
+  { ext: "jpg", mimeType: "image/jpeg" },
+  { ext: "jpeg", mimeType: "image/jpeg" },
+  { ext: "gif", mimeType: "image/gif" },
+];
+const IMAGE_SAVE_EXTENSIONS = [".png", ".jpg", ".jpeg", ".webp", ".gif"] as const;
+const VIDEO_SAVE_EXTENSIONS = [".mp4", ".webm"] as const;
+
+export interface MediaAvailability {
+  configured: boolean;
+  image: boolean;
+  video: boolean;
+  imageModels: DiscoveredMediaModel[];
+  videoModels: DiscoveredMediaModel[];
+}
+
+export interface MediaGenerationContext {
+  workspace?: Workspace;
+  conversation?: Conversation;
+  workspaceImagePaths?: string[];
+  lastFrameWorkspacePath?: string;
+  maskWorkspacePath?: string;
+}
+
+export interface MediaGenServiceOptions {
+  store: Store;
+  canvas: CanvasService;
+  hub: Hub;
+  images: ImageStore;
+  dataDir: string;
+  forbiddenPorts?: number[];
+  pollIntervalMs?: number;
+  onAvailabilityChanged?: (availability: MediaAvailability) => void;
+  onVideoFinished?: (generation: MediaGeneration) => void;
+  allowCrossOriginLoopback?: boolean;
+}
+
+const isTerminalState = (state: MediaGeneration["state"]) => state === "ready" || state === "failed" || state === "cancelled";
+
+const errorText = (error: unknown): string => (error instanceof Error ? error.message : String(error));
+
+const isTransientPollError = (error: unknown): boolean => {
+  if (error instanceof MediaHttpError) {
+    return error.status === 429 || error.status >= 500;
+  }
+  return true;
+};
+
+const escapes = (relativePath: string) => relativePath === ".." || relativePath.startsWith(`..${sep}`) || isAbsolute(relativePath);
+
+function decodeImageDataUrl(dataUrl: string, label: string): MediaBinaryAsset {
+  const match = /^data:image\/[a-z0-9.+-]+;base64,([\s\S]+)$/i.exec(dataUrl.trim());
+  if (!match) throw new Error(`${label} must be a base64 image data URL.`);
+  const bytes = new Uint8Array(Buffer.from(match[1]!.replace(/\s+/g, ""), "base64"));
+  if (bytes.byteLength > MAX_MEDIA_IMAGE_BYTES) {
+    throw new Error(`${label} exceeds the ${Math.round(MAX_MEDIA_IMAGE_BYTES / (1024 * 1024))} MB limit.`);
+  }
+  const detected = detectImageFormat(bytes);
+  if (!detected) throw new Error(`${label} is not a supported image format (PNG, JPEG, WebP, or GIF).`);
+  return { bytes, mimeType: detected.mimeType, ext: detected.ext };
+}
+
+function writeAtomic(targetPath: string, bytes: Uint8Array): void {
+  const tmpPath = `${targetPath}.${crypto.randomUUID()}.tmp`;
+  try {
+    writeFileSync(tmpPath, bytes, { mode: 0o600 });
+    renameSync(tmpPath, targetPath);
+  } catch (error) {
+    try {
+      unlinkSync(tmpPath);
+    } catch {
+      // Ignore cleanup failures.
+    }
+    throw error;
+  }
+}
+
+function removeIfPresent(path: string): void {
+  try {
+    unlinkSync(path);
+  } catch {
+    // Missing files are fine.
+  }
+}
+
+/** Coordinates image & video generation, model discovery, file storage, async video polling, and safe workspace saving. */
+export class MediaGenService {
+  private readonly store: Store;
+  private readonly canvas: CanvasService;
+  private readonly hub: Hub;
+  private readonly images: ImageStore;
+  private readonly mediaDir: string;
+  private readonly forbiddenPorts: number[];
+  private readonly pollIntervalMs: number;
+  private readonly onAvailabilityChanged?: (availability: MediaAvailability) => void;
+  private readonly onVideoFinished?: (generation: MediaGeneration) => void;
+  private readonly allowCrossOriginLoopback: boolean;
+
+  private modelsSnapshot: MediaModelsSnapshot | null = null;
+  private discoveryEpoch = 0;
+  private lastAvailabilityKey = "";
+  private readonly activeControllers = new Map<string, AbortController>();
+  private readonly pollTimers = new Map<string, ReturnType<typeof setTimeout>>();
+  private readonly completionPromises = new Map<string, Promise<MediaGeneration>>();
+  private stopped = false;
+
+  constructor(options: MediaGenServiceOptions) {
+    this.store = options.store;
+    this.canvas = options.canvas;
+    this.hub = options.hub;
+    this.images = options.images;
+    this.mediaDir = resolve(join(options.dataDir, "media"));
+    this.forbiddenPorts = options.forbiddenPorts ?? [];
+    this.pollIntervalMs = options.pollIntervalMs ?? DEFAULT_POLL_INTERVAL_MS;
+    this.onAvailabilityChanged = options.onAvailabilityChanged;
+    this.onVideoFinished = options.onVideoFinished;
+    this.allowCrossOriginLoopback = options.allowCrossOriginLoopback ?? false;
+    this.lastAvailabilityKey = this.availabilityKey(this.availability());
+  }
+
+  settings(): MediaGenSettings {
+    return this.store.mediaGenSettings();
+  }
+
+  saveSettings(next: MediaGenSettings): MediaGenSettings {
+    const problem = mediaGenSettingsProblem(next);
+    if (problem) throw new HostProblemError(problem);
+    this.store.saveMediaGenSettings(next);
+    this.discoveryEpoch += 1;
+    if (!isMediaGenConfigured(next)) {
+      this.modelsSnapshot = null;
+    }
+    this.emitAvailabilityIfChanged();
+    return next;
+  }
+
+  cachedModels(): MediaModelsSnapshot | null {
+    return this.modelsSnapshot;
+  }
+
+  availability(): MediaAvailability {
+    const settings = this.settings();
+    if (!isMediaGenConfigured(settings)) {
+      return { configured: false, image: false, video: false, imageModels: [], videoModels: [] };
+    }
+    const snapshot = this.modelsSnapshot;
+    const imageModels = snapshot?.models.filter((model) => model.kinds.includes("image")) ?? [];
+    const videoModels = snapshot?.models.filter((model) => model.kinds.includes("video")) ?? [];
+
+    const image =
+      isMediaProviderConfigured(settings.server) &&
+      (settings.defaultImageModel.trim() !== "" || imageModels.length > 0 || !snapshot || snapshot.error !== null);
+    const video =
+      isMediaProviderConfigured(settings.videoServer) ||
+      settings.defaultVideoModel.trim() !== "" ||
+      videoModels.length > 0;
+
+    return { configured: true, image, video, imageModels, videoModels };
+  }
+
+  async discoverModels(overrideSettings?: MediaGenSettings): Promise<MediaModelsSnapshot> {
+    const targetSettings = overrideSettings ?? this.settings();
+    const epoch = overrideSettings ? -1 : ++this.discoveryEpoch;
+    const requestOptions = { forbiddenPorts: this.forbiddenPorts };
+
+    const discoverEndpoint = async (endpoint: MediaProviderEndpoint, source: "shared" | "video"): Promise<{ models: DiscoveredMediaModel[]; error: string | null }> => {
+      try {
+        const models =
+          endpoint.provider === "gemini"
+            ? await discoverGeminiModels(endpoint, source, requestOptions)
+            : await discoverOpenAIModels(endpoint, source, requestOptions);
+        return { models, error: null };
+      } catch (error) {
+        return { models: [], error: errorText(error) };
+      }
+    };
+
+    const sharedTask = isMediaProviderConfigured(targetSettings.server)
+      ? discoverEndpoint(targetSettings.server!, "shared")
+      : Promise.resolve({ models: [] as DiscoveredMediaModel[], error: null });
+    const videoTask = isMediaProviderConfigured(targetSettings.videoServer)
+      ? discoverEndpoint(targetSettings.videoServer!, "video")
+      : Promise.resolve({ models: [] as DiscoveredMediaModel[], error: null });
+
+    const [sharedResult, videoResult] = await Promise.all([sharedTask, videoTask]);
+    const merged: DiscoveredMediaModel[] = [];
+    const seen = new Set<string>();
+    for (const model of [...sharedResult.models, ...videoResult.models]) {
+      const key = `${model.source}:${model.id}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      merged.push(model);
+    }
+
+    const snapshot: MediaModelsSnapshot = {
+      models: merged,
+      fetchedAt: Date.now(),
+      error: sharedResult.error,
+      ...(isMediaProviderConfigured(targetSettings.videoServer) && { videoError: videoResult.error }),
+    };
+
+    if (!overrideSettings && epoch === this.discoveryEpoch) {
+      this.modelsSnapshot = snapshot;
+      this.emitAvailabilityIfChanged();
+    }
+    return snapshot;
+  }
+
+  async refreshModelsIfConfigured(): Promise<MediaModelsSnapshot | null> {
+    if (!isMediaGenConfigured(this.settings())) return null;
+    const snapshot = await this.discoverModels();
+    if (!this.stopped && snapshot === this.modelsSnapshot) {
+      this.hub.broadcast({ type: "media.models", models: snapshot });
+    }
+    return snapshot;
+  }
+
+  async storeUploadedReference(bytes: Uint8Array): Promise<{ refId: string; mimeType: string }> {
+    if (bytes.byteLength === 0) {
+      throw new Error("Reference image is empty.");
+    }
+    if (bytes.byteLength > MAX_UPLOADED_REF_BYTES) {
+      throw new Error(`Reference image exceeds the ${Math.round(MAX_UPLOADED_REF_BYTES / (1024 * 1024))} MB limit.`);
+    }
+    const detected = detectImageFormat(bytes);
+    if (!detected) {
+      throw new Error("Reference image is not a supported image format (PNG, JPEG, WebP, or GIF).");
+    }
+    const refsDir = this.ensureRefsDir();
+    this.cleanupExpiredRefs(refsDir);
+    const refId = crypto.randomUUID().replaceAll("-", "");
+    const targetPath = this.resolveInRefsDir(`${refId}.${detected.ext}`);
+    if (!targetPath) throw new Error("Invalid reference image path.");
+    writeAtomic(targetPath, bytes);
+    return { refId, mimeType: detected.mimeType };
+  }
+
+  async loadUploadedReference(refId: string): Promise<MediaBinaryAsset> {
+    if (!isMediaId(refId)) {
+      throw new Error("Invalid uploaded reference id.");
+    }
+    for (const { ext } of THUMB_EXTENSIONS) {
+      const candidate = this.resolveInRefsDir(`${refId}.${ext}`);
+      if (!candidate || !existsSync(candidate)) continue;
+      const bytes = new Uint8Array(await readFile(candidate));
+      if (bytes.byteLength > MAX_UPLOADED_REF_BYTES) {
+        throw new Error(`Reference image exceeds the ${Math.round(MAX_UPLOADED_REF_BYTES / (1024 * 1024))} MB limit.`);
+      }
+      const detected = detectImageFormat(bytes);
+      if (!detected) {
+        throw new Error("Uploaded reference is not a supported image format (PNG, JPEG, WebP, or GIF).");
+      }
+      return { bytes, mimeType: detected.mimeType, ext: detected.ext };
+    }
+    throw new Error("Uploaded reference image not found or expired.");
+  }
+
+  async startGeneration(input: MediaGenerateInput, context: MediaGenerationContext = {}): Promise<MediaGeneration> {
+    const prompt = input.prompt.trim();
+    if (!prompt) throw new Error("Prompt cannot be empty.");
+
+    const settings = this.settings();
+    const { endpoint, source } = this.resolveEndpoint(settings, input.kind);
+    const model = this.resolveModel(settings, input.kind, source, input.model);
+    const discoveredModel = this.findDiscoveredModel(model, endpoint.provider, source);
+
+    const workspace = context.workspace ?? (input.workspaceId ? this.store.findWorkspace(input.workspaceId) : undefined);
+    const conversation = context.conversation ?? (input.conversationId ? this.store.findConversation(input.conversationId) : undefined);
+
+    const referenceImages: MediaBinaryAsset[] = [];
+    let sourceMediaId: string | null = input.referenceMediaId ?? null;
+    let sourceLabel: string | null = null;
+
+    if (input.referenceMediaId) {
+      const loaded = await this.loadMediaImage(input.referenceMediaId);
+      referenceImages.push(loaded.asset);
+      sourceLabel = loaded.label;
+    }
+    if (input.referenceMediaIds && input.referenceMediaIds.length > 0) {
+      for (const mediaId of input.referenceMediaIds) {
+        const loaded = await this.loadMediaImage(mediaId);
+        referenceImages.push(loaded.asset);
+        sourceMediaId ??= mediaId;
+        sourceLabel ??= loaded.label;
+      }
+    }
+    if (input.referenceImageIds && input.referenceImageIds.length > 0) {
+      if (!conversation) throw new Error("A conversation is required when using conversation reference images.");
+      for (const imageId of input.referenceImageIds) {
+        referenceImages.push(await this.loadConversationImage(conversation.id, imageId));
+      }
+      sourceLabel ??= input.referenceImageIds[0]!;
+    }
+    if (input.referenceUploadId) {
+      referenceImages.push(await this.loadUploadedReference(input.referenceUploadId));
+      sourceLabel ??= "Uploaded image";
+    }
+    if (input.referenceDataUrl) {
+      referenceImages.push(decodeImageDataUrl(input.referenceDataUrl, "Reference image"));
+      sourceLabel ??= "Uploaded image";
+    }
+    if (context.workspaceImagePaths && context.workspaceImagePaths.length > 0) {
+      if (!workspace) throw new Error("A workspace is required when referencing workspace image files.");
+      for (const relPath of context.workspaceImagePaths) {
+        referenceImages.push(await this.loadWorkspaceImage(workspace, conversation, relPath));
+      }
+      sourceLabel ??= context.workspaceImagePaths[0]!;
+    }
+
+    let mask: MediaBinaryAsset | undefined;
+    if (input.maskMediaId) {
+      mask = (await this.loadMediaImage(input.maskMediaId)).asset;
+    } else if (input.maskUploadId) {
+      mask = await this.loadUploadedReference(input.maskUploadId);
+    } else if (input.maskDataUrl) {
+      mask = decodeImageDataUrl(input.maskDataUrl, "Mask image");
+    } else if (context.maskWorkspacePath) {
+      if (!workspace) throw new Error("A workspace is required when referencing a workspace mask image.");
+      mask = await this.loadWorkspaceImage(workspace, conversation, context.maskWorkspacePath);
+    }
+
+    let lastFrame: MediaBinaryAsset | undefined;
+    if (input.lastFrameMediaId) {
+      lastFrame = (await this.loadMediaImage(input.lastFrameMediaId)).asset;
+    } else if (input.lastFrameUploadId) {
+      lastFrame = await this.loadUploadedReference(input.lastFrameUploadId);
+    } else if (input.lastFrameDataUrl) {
+      lastFrame = decodeImageDataUrl(input.lastFrameDataUrl, "Last frame image");
+    } else if (context.lastFrameWorkspacePath) {
+      if (!workspace) throw new Error("A workspace is required when referencing a workspace last-frame image.");
+      lastFrame = await this.loadWorkspaceImage(workspace, conversation, context.lastFrameWorkspacePath);
+    }
+
+    const hasInputImage = referenceImages.length > 0;
+    const mode =
+      input.kind === "image"
+        ? input.mode === "edit" || hasInputImage
+          ? "edit"
+          : "generate"
+        : input.mode === "i2v" || hasInputImage || lastFrame
+          ? "i2v"
+          : "t2v";
+
+    const id = crypto.randomUUID().replaceAll("-", "");
+    const now = Date.now();
+    let gen: MediaGeneration = {
+      id,
+      kind: input.kind,
+      mode,
+      state: input.kind === "image" ? "generating" : "queued",
+      progress: input.kind === "image" ? null : 0,
+      progressText: null,
+      prompt,
+      negativePrompt: input.negativePrompt?.trim() || null,
+      model,
+      provider: endpoint.provider,
+      size: input.size?.trim() || null,
+      aspectRatio: input.aspectRatio?.trim() || null,
+      seconds: input.seconds ?? null,
+      steps: input.steps ?? null,
+      guidanceScale: input.guidanceScale ?? null,
+      seed: input.seed ?? null,
+      background: input.background ?? null,
+      decoder: input.decoder?.trim() || null,
+      latentUpscale: input.latentUpscale ?? null,
+      sourceMediaId,
+      sourceLabel,
+      remoteJobId: null,
+      remoteEndpointSource: source,
+      fileName: null,
+      mimeType: null,
+      byteSize: null,
+      hasThumbnail: false,
+      savedPaths: [],
+      workspaceId: workspace?.id ?? input.workspaceId ?? null,
+      conversationId: conversation?.id ?? null,
+      canvasItemId: null,
+      caller: input.caller ?? "studio",
+      resumeConversation: Boolean(input.resume && conversation?.id),
+      saveToOnComplete: input.saveTo?.trim() || null,
+      error: null,
+      createdAt: now,
+      completedAt: null,
+    };
+
+    this.store.upsertMediaGeneration(gen);
+    if (gen.conversationId && this.store.findConversation(gen.conversationId)) {
+      try {
+        const item = this.canvas.upsertMedia(gen.conversationId, gen, input.title);
+        gen = { ...gen, canvasItemId: item.id };
+        this.store.upsertMediaGeneration(gen);
+      } catch (error) {
+        console.warn("media canvas upsert skipped:", error);
+      }
+    }
+    this.hub.broadcast({ type: "media.update", generation: gen });
+
+    const rawTask =
+      input.kind === "image"
+        ? this.runImageGeneration(gen, endpoint, discoveredModel, input, referenceImages, mask)
+        : this.runVideoGeneration(gen, endpoint, input, referenceImages[0], lastFrame);
+    const task = rawTask.catch((error) => {
+      console.error("media generation task failed:", error);
+      return this.store.findMediaGeneration(id) ?? gen;
+    });
+
+    this.completionPromises.set(id, task);
+    void task.finally(() => {
+      this.completionPromises.delete(id);
+    });
+
+    return gen;
+  }
+
+  async awaitGeneration(id: string, timeoutMs?: number): Promise<{ generation: MediaGeneration; timedOut: boolean }> {
+    const current = this.store.findMediaGeneration(id);
+    if (!current) throw new Error(`Media generation ${id} not found.`);
+    if (isTerminalState(current.state)) return { generation: current, timedOut: false };
+
+    const active = this.completionPromises.get(id);
+    if (!active) return { generation: current, timedOut: false };
+
+    if (timeoutMs === undefined || timeoutMs <= 0) {
+      const generation = await active;
+      return { generation, timedOut: false };
+    }
+
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      const result = await Promise.race([
+        active.then((generation) => ({ generation, timedOut: false as const })),
+        new Promise<{ generation: MediaGeneration; timedOut: true }>((resolveTimeout) => {
+          timer = setTimeout(() => {
+            resolveTimeout({ generation: this.store.findMediaGeneration(id) ?? current, timedOut: true });
+          }, timeoutMs);
+        }),
+      ]);
+      return result;
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
+  }
+
+  resumePendingJobs(): void {
+    const pending = this.store.pendingMediaGenerations();
+    for (const gen of pending) {
+      if (gen.kind === "video" && gen.remoteJobId) {
+        const task = this.pollVideoJob(gen.id).catch((error) => {
+          console.error("media generation task failed:", error);
+          return this.store.findMediaGeneration(gen.id) ?? gen;
+        });
+        this.completionPromises.set(gen.id, task);
+        void task.finally(() => {
+          this.completionPromises.delete(gen.id);
+        });
+      } else {
+        this.persistAndBroadcast({
+          ...gen,
+          state: "failed",
+          error: "Mirador restarted before generation finished.",
+          completedAt: Date.now(),
+        });
+      }
+    }
+  }
+
+  async cancel(id: string): Promise<MediaGeneration | null> {
+    const gen = this.store.findMediaGeneration(id);
+    if (!gen) return null;
+    if (isTerminalState(gen.state)) return gen;
+
+    const timer = this.pollTimers.get(id);
+    if (timer) {
+      clearTimeout(timer);
+      this.pollTimers.delete(id);
+    }
+    this.activeControllers.get(id)?.abort();
+    this.activeControllers.delete(id);
+
+    const updated = this.persistAndBroadcast({
+      ...gen,
+      state: "cancelled",
+      completedAt: Date.now(),
+    });
+
+    if (gen.kind === "video" && gen.remoteJobId) {
+      const endpoint = this.endpointBySource(this.settings(), gen.remoteEndpointSource);
+      if (endpoint && isMediaProviderConfigured(endpoint)) {
+        const reqOpts = { forbiddenPorts: this.forbiddenPorts };
+        if (gen.provider === "gemini") {
+          void cancelGeminiVideoJob(endpoint, gen.remoteJobId, reqOpts);
+        } else {
+          void cancelOpenAIVideoJob(endpoint, gen.remoteJobId, reqOpts);
+        }
+      }
+    }
+
+    return updated;
+  }
+
+  async delete(id: string): Promise<boolean> {
+    const gen = this.store.findMediaGeneration(id);
+    if (!gen) return false;
+    if (!isTerminalState(gen.state)) {
+      await this.cancel(id);
+    }
+    if (isMediaId(id)) {
+      if (gen.fileName) {
+        const mainPath = this.resolveInMediaDir(gen.fileName);
+        if (mainPath) removeIfPresent(mainPath);
+      }
+      for (const { ext } of THUMB_EXTENSIONS) {
+        const thumbPath = this.resolveInMediaDir(`${id}.thumb.${ext}`);
+        if (thumbPath) removeIfPresent(thumbPath);
+      }
+    }
+    const deleted = this.store.deleteMediaGeneration(id);
+    if (deleted) {
+      if (gen.canvasItemId && gen.conversationId && this.store.findConversation(gen.conversationId)) {
+        try {
+          this.canvas.upsertMedia(gen.conversationId, {
+            ...gen,
+            state: "cancelled",
+            fileName: null,
+            hasThumbnail: false,
+            error: "Deleted from media library",
+          });
+        } catch (error) {
+          console.warn("media canvas upsert skipped:", error);
+        }
+      }
+      this.hub.broadcast({ type: "media.deleted", id });
+    }
+    return deleted;
+  }
+
+  async saveToWorkspace(
+    id: string,
+    workspace: Workspace,
+    conversation: Conversation | undefined,
+    relativePath: string,
+    options: { replace?: boolean } = {},
+  ): Promise<{ path: string; savedPaths: string[] }> {
+    if (conversation?.sideChatOf && !conversation.sideChatMayChangeFiles) {
+      throw new Error("Read-only side chats cannot save files to the workspace.");
+    }
+    const gen = this.store.findMediaGeneration(id);
+    if (!gen) throw new Error(`Media generation ${id} not found.`);
+    if (gen.state !== "ready" || !gen.fileName) {
+      throw new Error("Media generation is not ready to save yet.");
+    }
+    const file = this.mediaFile(id, "main");
+    if (!file) throw new Error("Generated media file is missing from disk.");
+
+    const bytes = new Uint8Array(await readFile(file.path));
+    const targetWorkspace = conversation ? workingCopyOf(workspace, conversation) : workspace;
+    const allowedExtensions = gen.kind === "image" ? IMAGE_SAVE_EXTENSIONS : VIDEO_SAVE_EXTENSIONS;
+    const savedPath = await saveBytesIntoWorkspace(targetWorkspace.path, relativePath, bytes, {
+      allowedExtensions,
+      replace: options.replace ?? false,
+    });
+
+    const latest = this.store.findMediaGeneration(id) ?? gen;
+    const savedPaths = latest.savedPaths.includes(savedPath) ? latest.savedPaths : [...latest.savedPaths, savedPath];
+    this.persistAndBroadcast({ ...latest, savedPaths });
+    return { path: savedPath, savedPaths };
+  }
+
+  mediaFile(id: string, variant: "main" | "thumbnail" = "main"): { path: string; mimeType: string } | null {
+    if (!isMediaId(id)) return null;
+    const gen = this.store.findMediaGeneration(id);
+    if (!gen) return null;
+
+    if (variant === "thumbnail") {
+      if (!gen.hasThumbnail) return null;
+      for (const { ext, mimeType } of THUMB_EXTENSIONS) {
+        const candidate = this.resolveInMediaDir(`${id}.thumb.${ext}`);
+        if (candidate && existsSync(candidate)) {
+          return { path: candidate, mimeType };
+        }
+      }
+      return null;
+    }
+
+    if (!gen.fileName || !gen.mimeType) return null;
+    const resolved = this.resolveInMediaDir(gen.fileName);
+    if (!resolved || !existsSync(resolved)) return null;
+    return { path: resolved, mimeType: gen.mimeType };
+  }
+
+  stop(): void {
+    this.stopped = true;
+    for (const timer of this.pollTimers.values()) {
+      clearTimeout(timer);
+    }
+    this.pollTimers.clear();
+    for (const controller of this.activeControllers.values()) {
+      controller.abort();
+    }
+    this.activeControllers.clear();
+  }
+
+  // -------------------------------------------------------------------------
+  // Internal execution
+  // -------------------------------------------------------------------------
+
+  private async runImageGeneration(
+    initial: MediaGeneration,
+    endpoint: MediaProviderEndpoint,
+    discoveredModel: DiscoveredMediaModel | undefined,
+    input: MediaGenerateInput,
+    referenceImages: MediaBinaryAsset[],
+    mask: MediaBinaryAsset | undefined,
+  ): Promise<MediaGeneration> {
+    const controller = new AbortController();
+    this.activeControllers.set(initial.id, controller);
+    try {
+      const reqOpts = {
+        signal: controller.signal,
+        forbiddenPorts: this.forbiddenPorts,
+        allowCrossOriginLoopback: this.allowCrossOriginLoopback,
+      };
+      const result =
+        endpoint.provider === "gemini"
+          ? await generateGeminiImage(
+              endpoint,
+              {
+                model: initial.model,
+                prompt: initial.prompt,
+                geminiMethod: discoveredModel?.geminiMethod,
+                referenceImages: referenceImages.length > 0 ? referenceImages : undefined,
+                size: initial.size ?? undefined,
+                aspectRatio: initial.aspectRatio ?? undefined,
+                negativePrompt: initial.negativePrompt ?? undefined,
+                seed: initial.seed ?? undefined,
+              },
+              reqOpts,
+            )
+          : referenceImages.length > 0
+            ? await editOpenAIImage(
+                endpoint,
+                {
+                  model: initial.model,
+                  prompt: initial.prompt,
+                  images: referenceImages,
+                  mask,
+                  size: initial.size ?? undefined,
+                  steps: initial.steps ?? undefined,
+                  guidanceScale: initial.guidanceScale ?? undefined,
+                  negativePrompt: initial.negativePrompt ?? undefined,
+                  seed: initial.seed ?? undefined,
+                  background: initial.background ?? undefined,
+                  outputFormat: input.outputFormat,
+                },
+                {
+                  ...reqOpts,
+                  onPartial: (dataUrl, stepIndex) => {
+                    if (!this.stopped && this.activeControllers.has(initial.id)) {
+                      this.hub.broadcast({ type: "media.preview", id: initial.id, dataUrl, stepIndex });
+                    }
+                  },
+                },
+              )
+            : await generateOpenAIImage(
+                endpoint,
+                {
+                  model: initial.model,
+                  prompt: initial.prompt,
+                  size: initial.size ?? undefined,
+                  steps: initial.steps ?? undefined,
+                  guidanceScale: initial.guidanceScale ?? undefined,
+                  negativePrompt: initial.negativePrompt ?? undefined,
+                  seed: initial.seed ?? undefined,
+                  background: initial.background ?? undefined,
+                  outputFormat: input.outputFormat,
+                },
+                {
+                  ...reqOpts,
+                  onPartial: (dataUrl, stepIndex) => {
+                    if (!this.stopped && this.activeControllers.has(initial.id)) {
+                      this.hub.broadcast({ type: "media.preview", id: initial.id, dataUrl, stepIndex });
+                    }
+                  },
+                },
+              );
+
+      const latest = this.store.findMediaGeneration(initial.id);
+      if (!latest || latest.state === "cancelled" || this.stopped) {
+        return latest ?? initial;
+      }
+
+      this.ensureMediaDir();
+      const fileName = `${initial.id}.${result.ext}`;
+      writeAtomic(join(this.mediaDir, fileName), result.bytes);
+
+      let completed = this.persistAndBroadcast({
+        ...latest,
+        state: "ready",
+        progress: 100,
+        seed: result.seed ?? latest.seed,
+        fileName,
+        mimeType: result.mimeType,
+        byteSize: result.bytes.byteLength,
+        hasThumbnail: false,
+        error: null,
+        completedAt: Date.now(),
+      });
+
+      completed = await this.maybeAutoSaveToWorkspace(completed);
+      return completed;
+    } catch (error) {
+      const latest = this.store.findMediaGeneration(initial.id);
+      if (!latest || latest.state === "cancelled" || (this.stopped && controller.signal.aborted)) {
+        return latest ?? initial;
+      }
+      return this.persistAndBroadcast({
+        ...latest,
+        state: "failed",
+        error: errorText(error),
+        completedAt: Date.now(),
+      });
+    } finally {
+      this.activeControllers.delete(initial.id);
+    }
+  }
+
+  private async runVideoGeneration(
+    initial: MediaGeneration,
+    endpoint: MediaProviderEndpoint,
+    _input: MediaGenerateInput,
+    inputImage: MediaBinaryAsset | undefined,
+    lastFrame: MediaBinaryAsset | undefined,
+  ): Promise<MediaGeneration> {
+    const controller = new AbortController();
+    this.activeControllers.set(initial.id, controller);
+    try {
+      const reqOpts = {
+        signal: controller.signal,
+        forbiddenPorts: this.forbiddenPorts,
+        allowCrossOriginLoopback: this.allowCrossOriginLoopback,
+      };
+      const params = {
+        model: initial.model,
+        prompt: initial.prompt,
+        seconds: initial.seconds ?? undefined,
+        size: initial.size ?? undefined,
+        aspectRatio: initial.aspectRatio ?? undefined,
+        seed: initial.seed ?? undefined,
+        steps: initial.steps ?? undefined,
+        negativePrompt: initial.negativePrompt ?? undefined,
+        guidanceScale: initial.guidanceScale ?? undefined,
+        decoder: initial.decoder ?? undefined,
+        latentUpscale: initial.latentUpscale ?? undefined,
+        inputImage,
+        lastFrame,
+      };
+
+      const job =
+        endpoint.provider === "gemini"
+          ? await createGeminiVideo(endpoint, params, reqOpts)
+          : await createOpenAIVideo(endpoint, params, reqOpts);
+
+      const latest = this.store.findMediaGeneration(initial.id);
+      if (controller.signal.aborted || !latest || latest.state === "cancelled") {
+        if (endpoint.provider === "gemini") {
+          void cancelGeminiVideoJob(endpoint, job.id, { forbiddenPorts: this.forbiddenPorts });
+        } else {
+          void cancelOpenAIVideoJob(endpoint, job.id, { forbiddenPorts: this.forbiddenPorts });
+        }
+        return latest ?? initial;
+      }
+
+      const updated = this.persistAndBroadcast({
+        ...latest,
+        state: "generating",
+        remoteJobId: job.id,
+        progress: "progress" in job && typeof job.progress === "number" ? job.progress : 0,
+      });
+
+      this.activeControllers.delete(initial.id);
+      if (this.stopped) return updated;
+      return await this.pollVideoJob(updated.id);
+    } catch (error) {
+      this.activeControllers.delete(initial.id);
+      const latest = this.store.findMediaGeneration(initial.id);
+      if (!latest || latest.state === "cancelled" || (this.stopped && controller.signal.aborted)) {
+        return latest ?? initial;
+      }
+      return this.failVideo(latest, errorText(error));
+    }
+  }
+
+  private async pollVideoJob(id: string): Promise<MediaGeneration> {
+    const controller = new AbortController();
+    this.activeControllers.set(id, controller);
+    let consecutiveTransientErrors = 0;
+    try {
+      while (!this.stopped) {
+        const current = this.store.findMediaGeneration(id);
+        if (!current || isTerminalState(current.state) || !current.remoteJobId) {
+          return current ?? ({ id } as MediaGeneration);
+        }
+
+        const endpoint = this.endpointBySource(this.settings(), current.remoteEndpointSource);
+        if (!endpoint || !isMediaProviderConfigured(endpoint)) {
+          return this.failVideo(current, "The video generation server is no longer configured.");
+        }
+
+        const reqOpts = {
+          signal: controller.signal,
+          forbiddenPorts: this.forbiddenPorts,
+          allowCrossOriginLoopback: this.allowCrossOriginLoopback,
+        };
+
+        try {
+          if (current.provider === "gemini") {
+            const status = await getGeminiVideoJob(endpoint, current.remoteJobId, reqOpts);
+            consecutiveTransientErrors = 0;
+            const latest = this.store.findMediaGeneration(id);
+            if (!latest || latest.state === "cancelled" || this.stopped) return latest ?? current;
+
+            if (status.status === "failed") {
+              return this.failVideo(latest, status.error ?? "Video generation failed.");
+            }
+            if (status.status === "completed") {
+              const video = await downloadGeminiVideo(endpoint, status.downloadUri, status.inlineVideoBase64, reqOpts);
+              return await this.finishVideo(latest, video, null);
+            }
+            if (status.progress !== null && status.progress !== latest.progress) {
+              this.persistAndBroadcast({ ...latest, state: "generating", progress: status.progress });
+            }
+          } else {
+            const job = await getOpenAIVideoJob(endpoint, current.remoteJobId, reqOpts);
+            consecutiveTransientErrors = 0;
+            const latest = this.store.findMediaGeneration(id);
+            if (!latest || latest.state === "cancelled" || this.stopped) return latest ?? current;
+
+            const normalized = job.status.toLowerCase();
+            if (normalized === "failed" || normalized === "error") {
+              return this.failVideo(latest, job.error ?? "Video generation failed.");
+            }
+            if (normalized === "cancelled" || normalized === "canceled") {
+              return this.persistAndBroadcast({
+                ...latest,
+                state: "cancelled",
+                completedAt: Date.now(),
+              });
+            }
+            if (normalized === "completed" || normalized === "succeeded") {
+              const downloaded = await downloadOpenAIVideo(endpoint, current.remoteJobId, reqOpts);
+              return await this.finishVideo(latest, downloaded.video, downloaded.thumbnail);
+            }
+            if (job.progress !== null && job.progress !== latest.progress) {
+              this.persistAndBroadcast({ ...latest, state: "generating", progress: job.progress });
+            }
+          }
+        } catch (error) {
+          const latest = this.store.findMediaGeneration(id);
+          if (!latest || latest.state === "cancelled" || controller.signal.aborted || this.stopped) {
+            return latest ?? current;
+          }
+          if (!isTransientPollError(error)) {
+            return this.failVideo(latest, errorText(error));
+          }
+          consecutiveTransientErrors += 1;
+          if (consecutiveTransientErrors >= MAX_TRANSIENT_POLL_ERRORS) {
+            return this.failVideo(latest, errorText(error));
+          }
+          console.warn(`transient media video poll error (${consecutiveTransientErrors}/${MAX_TRANSIENT_POLL_ERRORS}):`, errorText(error));
+        }
+
+        await this.sleepPoll(id, controller.signal);
+      }
+      return this.store.findMediaGeneration(id)!;
+    } catch (error) {
+      const latest = this.store.findMediaGeneration(id);
+      if (!latest || latest.state === "cancelled" || controller.signal.aborted) {
+        return latest ?? ({ id } as MediaGeneration);
+      }
+      return this.failVideo(latest, errorText(error));
+    } finally {
+      const timer = this.pollTimers.get(id);
+      if (timer) {
+        clearTimeout(timer);
+        this.pollTimers.delete(id);
+      }
+      this.activeControllers.delete(id);
+    }
+  }
+
+  private failVideo(latest: MediaGeneration, error: string): MediaGeneration {
+    const failed = this.persistAndBroadcast({
+      ...latest,
+      state: "failed",
+      error,
+      completedAt: Date.now(),
+    });
+    this.notifyVideoFinished(failed);
+    return failed;
+  }
+
+  private notifyVideoFinished(gen: MediaGeneration): void {
+    if (gen.resumeConversation && gen.conversationId && (gen.state === "ready" || gen.state === "failed")) {
+      this.onVideoFinished?.(gen);
+    }
+  }
+
+  private async finishVideo(
+    latest: MediaGeneration,
+    video: MediaBinaryAsset,
+    thumbnail: MediaBinaryAsset | null,
+  ): Promise<MediaGeneration> {
+    if (latest.state === "cancelled" || this.stopped) return latest;
+    this.ensureMediaDir();
+    const fileName = `${latest.id}.${video.ext}`;
+    writeAtomic(join(this.mediaDir, fileName), video.bytes);
+
+    let hasThumbnail = false;
+    if (thumbnail) {
+      const thumbFile = `${latest.id}.thumb.${thumbnail.ext}`;
+      writeAtomic(join(this.mediaDir, thumbFile), thumbnail.bytes);
+      hasThumbnail = true;
+    }
+
+    let completed = this.persistAndBroadcast({
+      ...latest,
+      state: "ready",
+      progress: 100,
+      fileName,
+      mimeType: video.mimeType,
+      byteSize: video.bytes.byteLength,
+      hasThumbnail,
+      error: null,
+      completedAt: Date.now(),
+    });
+
+    completed = await this.maybeAutoSaveToWorkspace(completed);
+    this.notifyVideoFinished(completed);
+    return completed;
+  }
+
+  private async maybeAutoSaveToWorkspace(gen: MediaGeneration): Promise<MediaGeneration> {
+    if (!gen.saveToOnComplete || !gen.workspaceId) return gen;
+    const workspace = this.store.findWorkspace(gen.workspaceId);
+    if (!workspace) return gen;
+    const conversation = gen.conversationId ? this.store.findConversation(gen.conversationId) : undefined;
+    try {
+      await this.saveToWorkspace(gen.id, workspace, conversation, gen.saveToOnComplete, { replace: false });
+      return this.store.findMediaGeneration(gen.id) ?? gen;
+    } catch (error) {
+      return this.persistAndBroadcast({
+        ...gen,
+        error: `Media is ready, but saving to ${gen.saveToOnComplete} failed: ${errorText(error)}`,
+      });
+    }
+  }
+
+  private sleepPoll(id: string, signal: AbortSignal): Promise<void> {
+    if (signal.aborted || this.stopped) return Promise.resolve();
+    return new Promise((resolveSleep) => {
+      const onAbort = () => {
+        clearTimeout(timer);
+        this.pollTimers.delete(id);
+        resolveSleep();
+      };
+      const timer = setTimeout(() => {
+        signal.removeEventListener("abort", onAbort);
+        this.pollTimers.delete(id);
+        resolveSleep();
+      }, this.pollIntervalMs);
+      this.pollTimers.set(id, timer);
+      signal.addEventListener("abort", onAbort, { once: true });
+    });
+  }
+
+  private persistAndBroadcast(gen: MediaGeneration): MediaGeneration {
+    this.store.upsertMediaGeneration(gen);
+    if (gen.conversationId && this.store.findConversation(gen.conversationId)) {
+      try {
+        const item = this.canvas.upsertMedia(gen.conversationId, gen);
+        if (item.id !== gen.canvasItemId) {
+          gen = { ...gen, canvasItemId: item.id };
+          this.store.upsertMediaGeneration(gen);
+        }
+      } catch (error) {
+        console.warn("media canvas upsert skipped:", error);
+      }
+    }
+    this.hub.broadcast({ type: "media.update", generation: gen });
+    return gen;
+  }
+
+  private resolveEndpoint(settings: MediaGenSettings, kind: MediaKind): { endpoint: MediaProviderEndpoint; source: "shared" | "video" } {
+    if (kind === "video") {
+      if (isMediaProviderConfigured(settings.videoServer)) {
+        return { endpoint: settings.videoServer!, source: "video" };
+      }
+      if (isMediaProviderConfigured(settings.server)) {
+        return { endpoint: settings.server!, source: "shared" };
+      }
+      throw new Error("No video generation server is configured.");
+    }
+    if (isMediaProviderConfigured(settings.server)) {
+      return { endpoint: settings.server!, source: "shared" };
+    }
+    throw new Error("No image generation server is configured.");
+  }
+
+  private endpointBySource(settings: MediaGenSettings, source: "shared" | "video"): MediaProviderEndpoint | null {
+    if (source === "video") return settings.videoServer ?? settings.server;
+    return settings.server;
+  }
+
+  private resolveModel(settings: MediaGenSettings, kind: MediaKind, source: "shared" | "video", requested?: string): string {
+    const explicit = requested?.trim();
+    if (explicit) return explicit;
+    const configuredDefault = (kind === "video" ? settings.defaultVideoModel : settings.defaultImageModel).trim();
+    if (configuredDefault) return configuredDefault;
+    const discovered = this.modelsSnapshot?.models ?? [];
+    const exactMatch = discovered.find((model) => model.source === source && model.kinds.includes(kind));
+    if (exactMatch) return exactMatch.id;
+    const anyMatch = discovered.find((model) => model.kinds.includes(kind));
+    if (anyMatch) return anyMatch.id;
+    throw new Error(`No ${kind} generation model is configured or discovered.`);
+  }
+
+  private findDiscoveredModel(modelId: string, provider: MediaProviderEndpoint["provider"], source: "shared" | "video"): DiscoveredMediaModel | undefined {
+    const models = this.modelsSnapshot?.models ?? [];
+    return (
+      models.find((m) => m.id === modelId && m.provider === provider && m.source === source) ??
+      models.find((m) => m.id === modelId && m.provider === provider)
+    );
+  }
+
+  private async loadMediaImage(mediaId: string): Promise<{ asset: MediaBinaryAsset; label: string }> {
+    if (!isMediaId(mediaId)) throw new Error("Invalid reference media id.");
+    const gen = this.store.findMediaGeneration(mediaId);
+    if (!gen || gen.kind !== "image" || gen.state !== "ready") {
+      throw new Error("Reference image not found or not ready.");
+    }
+    const file = this.mediaFile(mediaId, "main");
+    if (!file) throw new Error("Reference image file is missing.");
+    const bytes = new Uint8Array(await readFile(file.path));
+    if (bytes.byteLength > MAX_MEDIA_IMAGE_BYTES) {
+      throw new Error(`Reference image exceeds the ${Math.round(MAX_MEDIA_IMAGE_BYTES / (1024 * 1024))} MB limit.`);
+    }
+    const detected = detectImageFormat(bytes);
+    if (!detected) throw new Error("Reference media is not a valid image file.");
+    return {
+      asset: { bytes, mimeType: detected.mimeType, ext: detected.ext },
+      label: gen.prompt.slice(0, 60) || gen.id,
+    };
+  }
+
+  private async loadConversationImage(conversationId: string, imageId: string): Promise<MediaBinaryAsset> {
+    const file = this.images.file(conversationId, imageId);
+    if (!(await file.exists())) throw new Error("Conversation reference image is missing.");
+    const bytes = new Uint8Array(await file.arrayBuffer());
+    if (bytes.byteLength > MAX_MEDIA_IMAGE_BYTES) {
+      throw new Error(`Reference image exceeds the ${Math.round(MAX_MEDIA_IMAGE_BYTES / (1024 * 1024))} MB limit.`);
+    }
+    const detected = detectImageFormat(bytes);
+    if (!detected) throw new Error("Conversation attachment is not a supported image format.");
+    return { bytes, mimeType: detected.mimeType, ext: detected.ext };
+  }
+
+  private async loadWorkspaceImage(workspace: Workspace, conversation: Conversation | undefined, relativePath: string): Promise<MediaBinaryAsset> {
+    const name = relativePath.trim();
+    if (!name || isAbsolute(name)) throw new Error(`Workspace image path must be relative: ${relativePath}`);
+    const targetWorkspace = conversation ? workingCopyOf(workspace, conversation) : workspace;
+    const root = await realpath(targetWorkspace.path);
+    const target = resolve(root, name);
+    if (escapes(relative(root, target))) {
+      throw new Error(`Image path leads outside the workspace: ${name}`);
+    }
+    await assertNotLeadingOut(root, target, name);
+    const realTarget = await realpath(target).catch(() => null);
+    if (!realTarget || escapes(relative(root, realTarget))) {
+      throw new Error(`Image file not found in workspace: ${name}`);
+    }
+    const opened = await openRegularFile(realTarget);
+    if (!opened) throw new Error(`Image file is not a regular readable file: ${name}`);
+    try {
+      if (opened.size > MAX_MEDIA_IMAGE_BYTES) {
+        throw new Error(`Workspace image exceeds the ${Math.round(MAX_MEDIA_IMAGE_BYTES / (1024 * 1024))} MB limit.`);
+      }
+      const bytes = await opened.handle.readFile();
+      const view = new Uint8Array(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+      const detected = detectImageFormat(view);
+      if (!detected) throw new Error(`Workspace file is not a supported image format: ${name}`);
+      return { bytes: new Uint8Array(view), mimeType: detected.mimeType, ext: detected.ext };
+    } finally {
+      await opened.handle.close();
+    }
+  }
+
+  private ensureMediaDir(): void {
+    mkdirSync(this.mediaDir, { recursive: true, mode: 0o700 });
+  }
+
+  private ensureRefsDir(): string {
+    this.ensureMediaDir();
+    const refsDir = join(this.mediaDir, ".refs");
+    mkdirSync(refsDir, { recursive: true, mode: 0o700 });
+    return refsDir;
+  }
+
+  private resolveInRefsDir(fileName: string): string | null {
+    const refsDir = resolve(join(this.mediaDir, ".refs"));
+    const resolved = resolve(join(refsDir, fileName));
+    if (!resolved.startsWith(refsDir + sep)) return null;
+    return resolved;
+  }
+
+  private cleanupExpiredRefs(refsDir: string): void {
+    const cutoff = Date.now() - REF_TTL_MS;
+    try {
+      for (const entry of readdirSync(refsDir)) {
+        const fullPath = this.resolveInRefsDir(entry);
+        if (!fullPath) continue;
+        try {
+          if (statSync(fullPath).mtimeMs < cutoff) {
+            unlinkSync(fullPath);
+          }
+        } catch {
+          // Ignore individual cleanup failures.
+        }
+      }
+    } catch {
+      // Ignore directory listing failures.
+    }
+  }
+
+  private resolveInMediaDir(fileName: string): string | null {
+    const resolved = resolve(join(this.mediaDir, fileName));
+    if (!resolved.startsWith(this.mediaDir + sep)) return null;
+    return resolved;
+  }
+
+  private availabilityKey(availability: MediaAvailability): string {
+    return `${availability.configured ? 1 : 0}:${availability.image ? 1 : 0}:${availability.video ? 1 : 0}`;
+  }
+
+  private emitAvailabilityIfChanged(): void {
+    const current = this.availability();
+    const key = this.availabilityKey(current);
+    if (key !== this.lastAvailabilityKey) {
+      this.lastAvailabilityKey = key;
+      this.onAvailabilityChanged?.(current);
+    }
+  }
+}

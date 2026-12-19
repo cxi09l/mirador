@@ -1,0 +1,537 @@
+import { expect, test, type Locator, type Page } from "@playwright/test";
+import { existsSync, readFileSync } from "node:fs";
+import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
+import type { AddressInfo } from "node:net";
+import { join } from "node:path";
+import { addWorkspace, openSettings, signIn, startConversation } from "./helpers.ts";
+import { TestHost } from "./test-host.ts";
+
+// Real valid minimal image/video payloads that both the host's magic-byte detectors and Chromium decode cleanly.
+const PNG_BYTES = Buffer.from(
+  "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==",
+  "base64",
+);
+const WEBP_BYTES = Buffer.from("UklGRh4AAABXRUJQVlA4TBEAAAAvAAAAAAfQ//73v/+BiOh/AAA=", "base64");
+// Valid 16x16 1-frame H.264 MP4 with `ftyp` header so <video> and HTTP Range requests both work cleanly.
+const MP4_BYTES = Buffer.from(
+  "AAAAIGZ0eXBpc29tAAACAGlzb21pc28yYXZjMW1wNDEAAAMVbW9vdgAAAGxtdmhkAAAAAAAAAAAAAAAAAAAD6AAAAGQAAQAAAQAAAAAAAAAAAAAAAAEAAAAAAAAAAAAAAAAAAAABAAAAAAAAAAAAAAAAAABAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAgAAAj90cmFrAAAAXHRraGQAAAADAAAAAAAAAAAAAAABAAAAAAAAAGQAAAAAAAAAAAAAAAAAAAAAAAEAAAAAAAAAAAAAAAAAAAABAAAAAAAAAAAAAAAAAABAAAAAABAAAAAQAAAAAAAkZWR0cwAAABxlbHN0AAAAAAAAAAEAAABkAAAAAAABAAAAAAG3bWRpYQAAACBtZGhkAAAAAAAAAAAAAAAAAAAoAAAABABVxAAAAAAALWhkbHIAAAAAAAAAAHZpZGUAAAAAAAAAAAAAAABWaWRlb0hhbmRsZXIAAAABYm1pbmYAAAAUdm1oZAAAAAEAAAAAAAAAAAAAACRkaW5mAAAAHGRyZWYAAAAAAAAAAQAAAAx1cmwgAAAAAQAAASJzdGJsAAAAvnN0c2QAAAAAAAAAAQAAAK5hdmMxAAAAAAAAAAEAAAAAAAAAAAAAAAAAAAAAABAAEABIAAAASAAAAAAAAAABFUxhdmM2Mi4yOC4xMDAgbGlieDI2NAAAAAAAAAAAAAAAGP//AAAANGF2Y0MBZAAK/+EAF2dkAAqs2V7ARAAAAwAEAAADAFA8SJZYAQAGaOvjyyLA/fj4AAAAABBwYXNwAAAAAQAAAAEAAAAUYnRydAAAAAAAAN9wAAAAAAAAABhzdHRzAAAAAAAAAAEAAAABAAAEAAAAABxzdHNjAAAAAAAAAAEAAAABAAAAAQAAAAEAAAAUc3RzegAAAAAAAALLAAAAAQAAABRzdGNvAAAAAAAAAAEAAANFAAAAYnVkdGEAAABabWV0YQAAAAAAAAAhaGRscgAAAAAAAAAAbWRpcmFwcGwAAAAAAAAAAAAAAAAtaWxzdAAAACWpdG9vAAAAHWRhdGEAAAABAAAAAExhdmY2Mi4xMi4xMDAAAAAIZnJlZQAAAtNtZGF0AAACrgYF//+q3EXpvebZSLeWLNgg2SPu73gyNjQgLSBjb3JlIDE2NSByMzIyMiBiMzU2MDVhIC0gSC4yNjQvTVBFRy00IEFWQyBjb2RlYyAtIENvcHlsZWZ0IDIwMDMtMjAyNSAtIGh0dHA6Ly93d3cudmlkZW9sYW4ub3JnL3gyNjQuaHRtbCAtIG9wdGlvbnM6IGNhYmFjPTEgcmVmPTMgZGVibG9jaz0xOjA6MCBhbmFseXNlPTB4MzoweDExMyBtZT1oZXggc3VibWU9NyBwc3k9MSBwc3lfcmQ9MS4wMDowLjAwIG1peGVkX3JlZj0xIG1lX3JhbmdlPTE2IGNocm9tYV9tZT0xIHRyZWxsaXM9MSA4eDhkY3Q9MSBjcW09MCBkZWFkem9uZT0yMSwxMSBmYXN0X3Bza2lwPTEgY2hyb21hX3FwX29mZnNldD0tMiB0aHJlYWRzPTEgbG9va2FoZWFkX3RocmVhZHM9MSBzbGljZWRfdGhyZWFkcz0wIG5yPTAgZGVjaW1hdGU9MSBpbnRlcmxhY2VkPTAgYmZyYW1lcz0zIGJfcHlyYW1pZD0yIGJfYWRhcHQ9MSBiX2JpYXM9MCBkaXJlY3Q9MSB3ZWlnaHRiPTEgb3Blbl9nb3A9MCB3ZWlnaHRwPTIga2V5aW50PTI1MCBrZXlpbnRfbWluPTEwIHNjZW5lY3V0PTQwIGludHJhX3JlZnJlc2g9MCByY19sb29rYWhlYWQ9NDAgcmM9Y3JmIG1idHJlZT0xIGNyZj0yMy4wIHFjb21wPTAuNjAgcXBtaW49MCBxcG1heD02OSBxcHN0ZXA9NCBpcF9yYXRpbz0xLjQwIGFxPTE6MS4wMACAAAAAFWWIhAA3//7hA/gU103+Y49D2QFowQ==",
+  "base64",
+);
+const PNG_B64 = PNG_BYTES.toString("base64");
+
+async function readBody(request: IncomingMessage): Promise<Buffer> {
+  const chunks: Buffer[] = [];
+  for await (const chunk of request) chunks.push(chunk as Buffer);
+  return Buffer.concat(chunks);
+}
+
+function sendJson(response: ServerResponse, body: unknown, status = 200) {
+  response.writeHead(status, { "Content-Type": "application/json" });
+  response.end(JSON.stringify(body));
+}
+
+function serverOrigin(server: ReturnType<typeof createServer>): string {
+  const address = server.address() as AddressInfo;
+  return `http://127.0.0.1:${address.port}`;
+}
+
+function watchErrors(page: Page) {
+  const consoleErrors: string[] = [];
+  const pageErrors: string[] = [];
+  page.on("console", (message) => {
+    if (message.type() === "error") consoleErrors.push(message.text());
+  });
+  page.on("pageerror", (error) => {
+    pageErrors.push(error.message);
+  });
+  return {
+    assertNone() {
+      expect(pageErrors, `unexpected page errors:\n${pageErrors.join("\n")}`).toEqual([]);
+      expect(consoleErrors, `unexpected console errors:\n${consoleErrors.join("\n")}`).toEqual([]);
+    },
+  };
+}
+
+async function expectImageLoaded(image: Locator) {
+  await expect(image).toBeVisible();
+  await expect
+    .poll(() => image.evaluate((el) => (el as HTMLImageElement).complete && (el as HTMLImageElement).naturalWidth))
+    .toBeGreaterThan(0);
+}
+
+const host = new TestHost();
+
+let radianceHasVideo = false;
+let radianceVideoCounter = 0;
+const radianceVideoPolls = new Map<string, number>();
+const radianceRequests: { method: string; path: string; body?: unknown }[] = [];
+
+const radianceServer = createServer(async (request, response) => {
+  const url = new URL(request.url ?? "/", "http://127.0.0.1");
+  const method = request.method ?? "GET";
+
+  if (method === "GET" && url.pathname === "/v1/models") {
+    radianceRequests.push({ method, path: url.pathname });
+    const data: Record<string, unknown>[] = [
+      {
+        id: "qwen-image-2.1",
+        capabilities: {
+          image_generation: true,
+          image_edit: true,
+          image_transparent: true,
+          image_default_size: "1024x1024",
+          image_default_steps: 20,
+        },
+      },
+      {
+        id: "qwen4-35b",
+        capabilities: { chat: true },
+      },
+    ];
+    if (radianceHasVideo) {
+      data.push({
+        id: "ltx-2.5",
+        capabilities: {
+          video_generation: true,
+          video_image_cond: true,
+          video_keyframes: true,
+          video_guide_audio: true,
+          video_default_size: "1280x704",
+        },
+      });
+    }
+    return sendJson(response, { object: "list", data });
+  }
+
+  if (method === "POST" && url.pathname === "/v1/images/generations") {
+    const raw = await readBody(request);
+    const parsed = JSON.parse(raw.toString("utf8")) as Record<string, unknown>;
+    radianceRequests.push({ method, path: url.pathname, body: parsed });
+    response.writeHead(200, {
+      "Content-Type": "text/event-stream",
+      "Cache-Control": "no-cache",
+      Connection: "keep-alive",
+    });
+    response.write(
+      `event: image_generation.partial_image\ndata: ${JSON.stringify({ b64_json: PNG_B64, partial_image_index: 0 })}\n\n`,
+    );
+    await new Promise((resolve) => setTimeout(resolve, 40));
+    response.write(
+      `event: image_generation.completed\ndata: ${JSON.stringify({
+        b64_json: PNG_B64,
+        seed: typeof parsed.seed === "number" ? parsed.seed : 42,
+      })}\n\n`,
+    );
+    response.end();
+    return;
+  }
+
+  if (method === "POST" && url.pathname === "/v1/images/edits") {
+    const raw = await readBody(request);
+    const contentType = request.headers["content-type"] ?? "";
+    const form = await new Response(new Uint8Array(raw), { headers: { "content-type": contentType } }).formData();
+    radianceRequests.push({ method, path: url.pathname, body: [...form.keys()] });
+    return sendJson(response, { data: [{ b64_json: PNG_B64 }] });
+  }
+
+  if (method === "POST" && url.pathname === "/v1/videos") {
+    const raw = await readBody(request);
+    radianceRequests.push({ method, path: url.pathname, body: raw.length });
+    radianceVideoCounter += 1;
+    const id = `vid-${radianceVideoCounter}`;
+    radianceVideoPolls.set(id, 0);
+    return sendJson(response, { id, status: "queued", progress: 0 });
+  }
+
+  const videoPollMatch = url.pathname.match(/^\/v1\/videos\/([^/]+)$/);
+  if (method === "GET" && videoPollMatch) {
+    const id = videoPollMatch[1]!;
+    const count = (radianceVideoPolls.get(id) ?? 0) + 1;
+    radianceVideoPolls.set(id, count);
+    radianceRequests.push({ method, path: url.pathname });
+    if (count === 1) return sendJson(response, { id, status: "in_progress", progress: 50 });
+    return sendJson(response, { id, status: "completed", progress: 100 });
+  }
+
+  const videoContentMatch = url.pathname.match(/^\/v1\/videos\/([^/]+)\/content$/);
+  if (method === "GET" && videoContentMatch) {
+    radianceRequests.push({ method, path: `${url.pathname}${url.search}` });
+    if (url.searchParams.get("variant") === "thumbnail") {
+      response.writeHead(200, { "Content-Type": "image/webp" });
+      response.end(WEBP_BYTES);
+      return;
+    }
+    response.writeHead(200, { "Content-Type": "video/mp4" });
+    response.end(MP4_BYTES);
+    return;
+  }
+
+  response.writeHead(404);
+  response.end("not found");
+});
+
+const geminiSeenKeys: (string | undefined)[] = [];
+const geminiRequests: { method: string; path: string }[] = [];
+let geminiOpPolls = 0;
+
+const geminiServer = createServer(async (request, response) => {
+  const url = new URL(request.url ?? "/", "http://127.0.0.1");
+  const method = request.method ?? "GET";
+  const apiKey = request.headers["x-goog-api-key"] as string | undefined;
+  geminiSeenKeys.push(apiKey);
+  geminiRequests.push({ method, path: url.pathname });
+
+  if (apiKey !== "test-gemini-key") {
+    return sendJson(response, { error: { message: `unexpected api key: ${apiKey ?? "missing"}` } }, 401);
+  }
+
+  if (method === "GET" && url.pathname === "/v1beta/models") {
+    return sendJson(response, {
+      models: [
+        {
+          name: "models/gemini-2.5-flash-image",
+          displayName: "Gemini 2.5 Flash Image",
+          supportedGenerationMethods: ["generateContent"],
+        },
+        {
+          name: "models/veo-3.1-generate-preview",
+          displayName: "Veo 3.1 Preview",
+          supportedGenerationMethods: ["predictLongRunning"],
+        },
+        {
+          name: "models/gemini-2.5-pro",
+          displayName: "Gemini 2.5 Pro",
+          supportedGenerationMethods: ["generateContent"],
+        },
+      ],
+    });
+  }
+
+  if (method === "POST" && url.pathname === "/v1beta/models/gemini-2.5-flash-image:generateContent") {
+    await readBody(request);
+    return sendJson(response, {
+      candidates: [
+        {
+          content: {
+            parts: [{ inlineData: { mimeType: "image/png", data: PNG_B64 } }],
+          },
+        },
+      ],
+    });
+  }
+
+  if (method === "POST" && url.pathname === "/v1beta/models/veo-3.1-generate-preview:predictLongRunning") {
+    await readBody(request);
+    geminiOpPolls = 0;
+    return sendJson(response, { name: "models/veo-3.1-generate-preview/operations/op-1" });
+  }
+
+  if (method === "GET" && url.pathname === "/v1beta/models/veo-3.1-generate-preview/operations/op-1") {
+    geminiOpPolls += 1;
+    if (geminiOpPolls === 1) {
+      return sendJson(response, { done: false, metadata: { progressPercent: 40 } });
+    }
+    return sendJson(response, {
+      done: true,
+      response: {
+        generateVideoResponse: {
+          generatedSamples: [
+            { video: { uri: `${serverOrigin(geminiServer)}/v1beta/files/veo-1.mp4` } },
+          ],
+        },
+      },
+    });
+  }
+
+  if (method === "GET" && url.pathname === "/v1beta/files/veo-1.mp4") {
+    response.writeHead(200, { "Content-Type": "video/mp4" });
+    response.end(MP4_BYTES);
+    return;
+  }
+
+  response.writeHead(404);
+  response.end("not found");
+});
+
+test.beforeAll(async () => {
+  await Promise.all([
+    new Promise<void>((resolve) => radianceServer.listen(0, "127.0.0.1", resolve)),
+    new Promise<void>((resolve) => geminiServer.listen(0, "127.0.0.1", resolve)),
+  ]);
+  await host.start();
+});
+
+test.afterAll(async () => {
+  await host.stop();
+  await host.cleanUp();
+  radianceServer.close();
+  geminiServer.close();
+});
+
+test.describe.serial("Media generation workflows", () => {
+  let conversationUrl = "";
+
+  test("unconfigured defaults keep Canvas, slash menu, and agent context clean", async ({ page }) => {
+    const errors = watchErrors(page);
+    await signIn(page, host);
+    await addWorkspace(page, host.projectDir);
+    await startConversation(page);
+    conversationUrl = page.url();
+
+    // Canvas must NOT show the Media tab while unconfigured.
+    const canvas = page.locator(".canvas-panel:visible");
+    await expect(canvas).toBeVisible();
+    await expect(canvas.getByRole("button", { name: "Media", exact: true })).toHaveCount(0);
+
+    // Settings > Media shows provider Off and zero-context note.
+    const settings = await openSettings(page, "Media");
+    const providerGroup = settings.getByRole("radiogroup", { name: "Provider" });
+    await expect(providerGroup.getByRole("radio", { name: "Off" })).toHaveAttribute("aria-checked", "true");
+    await expect(settings.getByText(/zero agent context/i)).toBeVisible();
+    await settings.getByRole("button", { name: "Close" }).click();
+    await expect(settings).toBeHidden();
+
+    // Slash menu does NOT list /image or /video while unconfigured.
+    const composer = page.locator(".composer:visible textarea");
+    await composer.fill("/");
+    const menu = page.locator(".slash-command-menu:visible, [role='listbox']:visible");
+    await expect(menu.locator(".slash-command-name").getByText("/image", { exact: true })).toHaveCount(0);
+    await expect(menu.locator(".slash-command-name").getByText("/video", { exact: true })).toHaveCount(0);
+
+    // Submitting /image while unconfigured shows Settings > Media notice and does NOT send a user chat message.
+    await composer.fill("/image hello world");
+    await composer.press("Enter");
+    await expect(page.locator(".composer-problem:visible")).toContainText("Settings > Media");
+    await expect(page.locator(".timeline:visible .message.user")).toHaveCount(0);
+    await composer.fill("");
+
+    errors.assertNone();
+  });
+
+  test("Radiance setup, model discovery (Qwen -> LTX), Media Studio, attach, save, video, and Range 206", async ({ page }) => {
+    test.setTimeout(120_000);
+    const errors = watchErrors(page);
+    await signIn(page, host);
+    await page.goto(conversationUrl);
+    await expect(page.locator(".composer:visible textarea")).toBeVisible();
+
+    const settings = await openSettings(page, "Media");
+    await settings.getByRole("radio", { name: /OpenAI-compatible/ }).click();
+    await settings.locator("#media-primary-url").fill(serverOrigin(radianceServer));
+    await settings.getByRole("button", { name: "Test & discover models" }).click();
+
+    const modelList = settings.locator(".media-settings-models");
+    await expect(modelList).toBeVisible();
+    const qwenRow = modelList.locator(".media-settings-model-row", { hasText: "qwen-image-2.1" });
+    await expect(qwenRow).toBeVisible();
+    await expect(qwenRow.locator(".media-pill")).toContainText(["Image", "Edit", "Transparent"]);
+    await expect(modelList.getByText("qwen4-35b")).toHaveCount(0);
+    await expect(settings.getByText(/no video model was found yet/i)).toBeVisible();
+
+    await settings.getByRole("button", { name: "Save" }).click();
+    await expect(settings.getByRole("status")).toHaveText("Saved.");
+    await settings.getByRole("button", { name: "Close" }).click();
+    await expect(settings).toBeHidden();
+
+    // Open Media Studio via the Canvas Media tab.
+    const canvas = page.locator(".canvas-panel:visible");
+    const mediaTab = canvas.getByRole("button", { name: "Media", exact: true });
+    await expect(mediaTab).toBeVisible();
+    await mediaTab.click();
+
+    const studio = canvas.locator(".media-studio");
+    await expect(studio).toBeVisible();
+
+    // Generate image "A sunset lighthouse" via SSE streaming mock.
+    await studio.locator(".media-studio-prompt").fill("A sunset lighthouse");
+    await studio.getByRole("button", { name: "Generate", exact: true }).click();
+
+    const stage = studio.locator(".media-studio-stage-card");
+    await expect(stage).toHaveAttribute("data-media-state", "ready", { timeout: 20_000 });
+    await expectImageLoaded(stage.locator("img.media-canvas-image"));
+    await expect(studio.locator(".media-studio-gallery .media-studio-tile")).toHaveCount(1);
+
+    // Attach generated image to chat -> verify [Image #1] and thumbnail appear, then clear composer.
+    await stage.getByRole("button", { name: "Attach to chat" }).click();
+    const composer = page.locator(".composer:visible textarea");
+    await expect(composer).toHaveValue(/\[Image #1\]/);
+    await expectImageLoaded(page.locator(".pasted-images:visible img").first());
+    await page.locator(".pasted-images:visible button.icon").first().click();
+    await composer.fill("");
+
+    // Save to workspace as assets/lighthouse.png and verify PNG bytes + Replace confirmation.
+    await stage.getByRole("button", { name: "Save to workspace" }).click();
+    const saveForm = stage.locator(".media-canvas-save-form");
+    await saveForm.locator("input").fill("assets/lighthouse.png");
+    await saveForm.getByRole("button", { name: "Save", exact: true }).click();
+    await expect(stage.getByRole("status")).toContainText("assets/lighthouse.png");
+
+    const savedFilePath = join(host.projectDir, "assets", "lighthouse.png");
+    expect(existsSync(savedFilePath)).toBe(true);
+    const savedBytes = readFileSync(savedFilePath);
+    expect(savedBytes.subarray(0, 8)).toEqual(PNG_BYTES.subarray(0, 8));
+
+    // Saving again to the same path surfaces the Replace confirmation.
+    await stage.getByRole("button", { name: "Save to workspace" }).click();
+    await stage.locator(".media-canvas-save-form input").fill("assets/lighthouse.png");
+    await stage.locator(".media-canvas-save-form button[type='submit']").click();
+    await expect(stage.getByRole("button", { name: "Replace", exact: true }).first()).toBeVisible();
+    await stage.locator(".media-canvas-save-form").getByRole("button", { name: "Cancel" }).click();
+
+    // Dynamically add ltx-2.5 to mock Radiance server, refresh in Media Studio, and animate lighthouse.
+    radianceHasVideo = true;
+    await studio.getByRole("button", { name: "Refresh" }).click();
+    await expect(studio.getByRole("button", { name: "Refresh" })).toBeEnabled();
+
+    await stage.getByRole("button", { name: "Animate to video" }).click();
+    await expect(studio.getByRole("tab", { name: "Image to video" })).toHaveAttribute("aria-selected", "true");
+    await expect(studio.locator(".media-studio-model-row select option", { hasText: "ltx-2.5" })).toHaveCount(1);
+    const modelPills = studio.locator(".media-studio-model-row .media-pill");
+    await expect(modelPills).toContainText(["I2V", "Keyframes", "Audio"]);
+    await expectImageLoaded(studio.locator(".media-studio-dropzone img.media-studio-ref-thumb"));
+
+    // Generate video "Waves crashing gently".
+    await studio.locator(".media-studio-prompt").fill("Waves crashing gently");
+    await studio.getByRole("button", { name: "Generate", exact: true }).click();
+
+    await expect(stage).toHaveAttribute("data-media-state", "queued")
+      .catch(async () => {
+        // Fast mocks can advance straight into generating before the first assertion runs.
+        await expect(stage).toHaveAttribute("data-media-state", /^(queued|generating|ready)$/);
+      });
+    await expect(stage).toHaveAttribute("data-media-state", "ready", { timeout: 25_000 });
+
+    const video = stage.locator("video.media-canvas-video");
+    await expect(video).toBeVisible();
+    const videoSrc = await video.getAttribute("src");
+    const videoPoster = await video.getAttribute("poster");
+    expect(videoSrc).toContain("media-library/");
+    expect(videoPoster).toContain("media-library/");
+    expect(videoPoster).toContain("/thumbnail");
+
+    // HTTP Range request against the video src URL must return 206 Partial Content.
+    const rangeResponse = await page.request.get(videoSrc!, { headers: { Range: "bytes=0-15" } });
+    expect(rangeResponse.status()).toBe(206);
+    expect((await rangeResponse.body()).length).toBe(16);
+
+    // Attach video frame/thumbnail to composer.
+    await stage.getByRole("button", { name: "Attach to chat" }).click();
+    await expect(composer).toHaveValue(/\[Image #\d+\]/);
+    await expectImageLoaded(page.locator(".pasted-images:visible img").first());
+    await page.locator(".pasted-images:visible button.icon").first().click();
+    await composer.fill("");
+
+    errors.assertNone();
+  });
+
+  test("slash commands /image and /video work without starting an agent turn", async ({ page }) => {
+    test.setTimeout(60_000);
+    const errors = watchErrors(page);
+    await signIn(page, host);
+    await page.goto(conversationUrl);
+
+    const composer = page.locator(".composer:visible textarea");
+    await expect(composer).toBeVisible();
+    await composer.fill("/");
+    const menu = page.locator(".slash-command-menu:visible, [role='listbox']:visible").first();
+    await expect(menu.locator(".slash-command-name").getByText("/image", { exact: true })).toBeVisible();
+    await expect(menu.locator(".slash-command-name").getByText("/video", { exact: true })).toBeVisible();
+
+    // Submit /image neon mountain size=1024x1024 seed=7 -> creates Canvas media item, NO user chat message.
+    await composer.fill("/image neon mountain size=1024x1024 seed=7");
+    await composer.press("Enter");
+
+    const canvasMedia = page.locator(".canvas-panel:visible .media-canvas-view");
+    await expect(canvasMedia).toBeVisible({ timeout: 20_000 });
+    await expect(canvasMedia).toHaveAttribute("data-media-state", "ready", { timeout: 20_000 });
+    await expect(canvasMedia).toContainText("neon mountain");
+    await expect(canvasMedia).toContainText("seed 7");
+    await expectImageLoaded(canvasMedia.locator("img.media-canvas-image"));
+    await expect(page.locator(".timeline:visible .message.user")).toHaveCount(0);
+
+    // Submit bare /video -> opens Canvas Media Studio tab in Video mode.
+    await composer.fill("/video");
+    await composer.press("Enter");
+    const studio = page.locator(".canvas-panel:visible .media-studio");
+    await expect(studio).toBeVisible();
+    await expect(studio.getByRole("tab", { name: "Text to video" })).toHaveAttribute("aria-selected", "true");
+    await expect(page.locator(".timeline:visible .message.user")).toHaveCount(0);
+
+    errors.assertNone();
+  });
+
+  test("Google Gemini API setup, image + Veo video generation, delete, and #/media pop-out", async ({ page }) => {
+    test.setTimeout(120_000);
+    const errors = watchErrors(page);
+    await signIn(page, host);
+    await page.goto(conversationUrl);
+    await expect(page.locator(".composer:visible textarea")).toBeVisible();
+
+    const settings = await openSettings(page, "Media");
+    await settings.getByRole("radio", { name: /Google Gemini API/ }).click();
+    await settings.locator("#media-primary-key").fill("test-gemini-key");
+    await settings.locator("#media-primary-base-url").fill(`${serverOrigin(geminiServer)}/v1beta`);
+    await settings.getByRole("button", { name: "Test & discover models" }).click();
+
+    const modelList = settings.locator(".media-settings-models");
+    await expect(modelList).toBeVisible();
+    await expect(modelList.getByText("gemini-2.5-flash-image")).toBeVisible();
+    await expect(modelList.getByText("veo-3.1-generate-preview")).toBeVisible();
+    await expect(modelList.getByText("gemini-2.5-pro")).toHaveCount(0);
+
+    await settings.getByRole("button", { name: "Save" }).click();
+    await expect(settings.getByRole("status")).toHaveText("Saved.");
+    await settings.getByRole("button", { name: "Close" }).click();
+    await expect(settings).toBeHidden();
+
+    // Open Media Studio tab and generate a Gemini image.
+    const canvas = page.locator(".canvas-panel:visible");
+    await canvas.getByRole("button", { name: "Media", exact: true }).click();
+    const studio = canvas.locator(".media-studio");
+    await expect(studio).toBeVisible();
+
+    const galleryTiles = studio.locator(".media-studio-gallery .media-studio-tile");
+    await expect(galleryTiles).toHaveCount(3);
+    const tilesBefore = 3;
+
+    await studio.getByRole("tab", { name: "Generate", exact: true }).click();
+    await studio.locator(".media-studio-prompt").fill("Gemini glass prism");
+    await studio.getByRole("button", { name: "Generate", exact: true }).click();
+
+    const stage = studio.locator(".media-studio-stage-card");
+    await expect(stage).toHaveAttribute("data-media-state", "ready", { timeout: 20_000 });
+    await expectImageLoaded(stage.locator("img.media-canvas-image"));
+    expect(geminiSeenKeys.some((key) => key === "test-gemini-key")).toBe(true);
+    await expect(studio.locator(".media-studio-gallery .media-studio-tile")).toHaveCount(tilesBefore + 1);
+
+    // Generate a Veo video.
+    await studio.getByRole("tab", { name: "Text to video" }).click();
+    await studio.locator(".media-studio-prompt").fill("Veo clouds drifting");
+    await studio.getByRole("button", { name: "Generate", exact: true }).click();
+
+    await expect(stage).toHaveAttribute("data-media-state", "ready", { timeout: 25_000 });
+    const veoVideo = stage.locator("video.media-canvas-video");
+    await expect(veoVideo).toBeVisible();
+    expect(await veoVideo.getAttribute("src")).toContain("media-library/");
+    await expect(studio.locator(".media-studio-gallery .media-studio-tile")).toHaveCount(tilesBefore + 2);
+
+    // Delete the currently selected gallery item (two-step confirmation).
+    await stage.getByRole("button", { name: "Delete", exact: true }).click();
+    await stage.getByRole("button", { name: "Delete?", exact: true }).click();
+    await expect(studio.locator(".media-studio-gallery .media-studio-tile")).toHaveCount(tilesBefore + 1);
+
+    const remainingCount = await studio.locator(".media-studio-gallery .media-studio-tile").count();
+
+    // Open standalone #/media pop-out window and verify it renders the remaining gallery cleanly.
+    const popout = await page.context().newPage();
+    const popoutErrors = watchErrors(popout);
+    await popout.goto(`${host.origin}/#/media`);
+    const popoutStudio = popout.locator(".media-window .media-studio");
+    await expect(popoutStudio).toBeVisible();
+    await expect(popoutStudio.locator(".media-studio-gallery .media-studio-tile")).toHaveCount(remainingCount);
+    await popout.close();
+
+    popoutErrors.assertNone();
+    errors.assertNone();
+  });
+});

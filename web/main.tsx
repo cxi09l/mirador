@@ -1,6 +1,6 @@
 import { createRoot } from "react-dom/client";
 import { isCanvasWindowRoute } from "../shared/canvas-window.ts";
-import { itemWindowRouteOf, pluginWindowRouteOf } from "../shared/item-window.ts";
+import { isMediaWindowRoute, itemWindowRouteOf, pluginWindowRouteOf } from "../shared/item-window.ts";
 import { App } from "./App.tsx";
 import { CanvasWindow } from "./CanvasWindow.tsx";
 import { listenForDesktopCanvasWindow } from "./canvas-window-sync.ts";
@@ -12,6 +12,7 @@ import { openOutsideLinksInTheBrowser } from "./outside-links.ts";
 import { PageErrorBoundary } from "./PageErrorBoundary.tsx";
 import { reportUncaughtPageErrors } from "./page-errors.ts";
 import { ItemWindow } from "./ItemWindow.tsx";
+import { MediaWindow } from "./MediaWindow.tsx";
 import { PluginWindow } from "./PluginWindow.tsx";
 import { applyFontScale, currentFontScale } from "./font-scale.ts";
 import { takeComposerHeightFromTheRail } from "./composer-height.ts";
@@ -54,6 +55,7 @@ openOutsideLinksInTheBrowser();
 closeWhatHasFocusOnCommandW();
 function Page() {
   if (isCanvasWindowRoute(location.hash)) return <CanvasWindow />;
+  if (isMediaWindowRoute(location.hash)) return <MediaWindow />;
   const itemWindowRoute = itemWindowRouteOf(location.hash);
   if (itemWindowRoute) return <ItemWindow route={itemWindowRoute} />;
   const pluginWithWindow = pluginWindowRouteOf(location.hash);

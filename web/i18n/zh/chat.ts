@@ -339,6 +339,8 @@ export const chat: Messages["chat"] = {
     later: "把这个对话放一边直到某个时间：/later tomorrow 9，后面可加备注",
     remind: "在某个时间提醒我这个对话，并留在列表中：/remind 3h",
     btw: "在旁聊中就这个对话提问，不打断它：/btw 问题",
+    image: "在画布上生成或编辑图片：/image 提示词",
+    video: "在画布上生成视频：/video 提示词",
     plugin: "安装、启用和停用插件，在终端标签页中进行",
     hooks: "查看和更改 Claude Code 围绕 Agent 运行的命令，在终端标签页中进行",
     permissions: "查看和更改 Agent 无需询问就能做的事，在终端标签页中进行",
@@ -348,6 +350,10 @@ export const chat: Messages["chat"] = {
     help: "Claude Code 自带的帮助，在终端标签页中查看",
     ide: "把 Claude Code 连接到编辑器，在终端标签页中进行",
     "terminal-setup": "为 Claude Code 设置终端的按键，在终端标签页中进行",
+  },
+  mediaCommands: {
+    notConfigured: "媒体生成尚未配置。请在 设置 > 媒体 中配置服务器。",
+    emptyPrompt: "请在命令后添加提示词，或不带参数运行以打开媒体工作室。",
   },
   duration: {
     seconds: (seconds) => `${seconds} 秒`,

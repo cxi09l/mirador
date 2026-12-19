@@ -10,6 +10,7 @@ import type { Room } from "../shared/rooms.ts";
 import { LONGEST_PERSON_NAME, personName } from "../shared/person-names.ts";
 import type { VoiceSettings as VoiceSettingsValue } from "../shared/voice.ts";
 import type { VoiceEngineStatus } from "../shared/voice-engine.ts";
+import { defaultMediaGenSettings, type MediaGenSettings as MediaGenSettingsValue, type MediaModelsSnapshot } from "../shared/media-gen.ts";
 import type { NewerVersion } from "../shared/newer-version.ts";
 import type { ConfigFileStatus } from "../shared/settings-file.ts";
 import { engineFromNextStart, type SandboxEngines, type SandboxKind } from "../shared/sandbox.ts";
@@ -76,6 +77,7 @@ import {
 import { themeLabels, useTheme } from "./theme.ts";
 import { usePulsesOn } from "./pulses.ts";
 import { VoiceSettings } from "./VoiceSettings.tsx";
+import { MediaGenSettings } from "./MediaGenSettings.tsx";
 import { useTimestampsShown } from "./timestamps.ts";
 import { setCodeWrap, useCodeWrap } from "./code-wrap.ts";
 import { NAME_FIELD_ATTRIBUTES, setTypingAids, useTypingAids, type TypingAids } from "./typing-aids.ts";
@@ -146,6 +148,8 @@ export function SettingsDialog({
   ownerId,
   voiceSettings,
   voiceEngine,
+  mediaGenSettings = defaultMediaGenSettings,
+  mediaModels = null,
   profiles,
   workspaces,
   rooms,
@@ -186,6 +190,8 @@ export function SettingsDialog({
   ownerId: string | null;
   voiceSettings: VoiceSettingsValue;
   voiceEngine: VoiceEngineStatus;
+  mediaGenSettings?: MediaGenSettingsValue;
+  mediaModels?: MediaModelsSnapshot | null;
   profiles: Profile[];
   workspaces: Workspace[];
   rooms: Room[];
@@ -248,6 +254,7 @@ export function SettingsDialog({
       </>
     ),
     voice: () => <VoiceSettings settings={voiceSettings} engine={voiceEngine} profiles={profiles} />,
+    media: () => <MediaGenSettings settings={mediaGenSettings} models={mediaModels} />,
     terminal: () => (
       <>
         <TerminalShellSettings shells={terminalShells} />

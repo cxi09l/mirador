@@ -108,6 +108,7 @@ import type { ShownFile } from "./shown-file.ts";
 import type { SubagentUsage } from "./subagent-usage.ts";
 import type { VoiceSettings } from "./voice.ts";
 import type { VoiceEngineStatus } from "./voice-engine.ts";
+import type { MediaGenerateInput, MediaGeneration, MediaGenSettings, MediaKind, MediaModelsSnapshot } from "./media-gen.ts";
 import type { WorkspaceIcon } from "./workspace-icon.ts";
 
 export interface TerminalSplit {
@@ -580,6 +581,15 @@ export type ClientMessage =
   | { type: "voice.engine.remove" }
   /** Refused for a model the voice settings use. */
   | { type: "voice.engine.remove-model"; model: string }
+  /** Only Mirador's own pages may send it, as only they get the endpoints' API keys to send back. */
+  | { type: "media.settings.save"; requestId: string; settings: MediaGenSettings }
+  /** With `settings`, tests unsaved Settings dialog values; otherwise discovers from saved settings. */
+  | { type: "media.models.discover"; requestId: string; settings?: MediaGenSettings }
+  | { type: "media.list"; requestId: string; limit?: number; kind?: MediaKind }
+  | { type: "media.generate"; requestId: string; input: MediaGenerateInput }
+  | { type: "media.cancel"; requestId: string; id: string }
+  | { type: "media.delete"; requestId: string; id: string }
+  | { type: "media.saveToWorkspace"; requestId: string; id: string; workspaceId: string; conversationId?: string; relativePath: string; replace?: boolean }
   /** address is what the user typed or pasted: a name on the network, an address, or an invite link; name may be empty. */
   | { type: "machine.add"; requestId: string; name: string; address: string }
   | { type: "machine.rename"; machineId: string; name: string }
@@ -887,6 +897,9 @@ export type ServerMessage =
       sideChatAccess: SideChatAccess;
       /** The kinds of notification a phone may register for pushes of. Missing from a host older than reminders, which refuses a registration with a kind it doesn't know. */
       pushKinds?: NotificationKind[];
+      /** Omitted for non-owners; API keys are empty for sockets without `readsProfileLaunch`. */
+      mediaGenSettings?: MediaGenSettings;
+      mediaModels?: MediaModelsSnapshot | null;
     }
   /** Every app open in every workspace, whenever one opens or closes, and when an agent opens one again. */
   | { type: "apps.open"; openApps: OpenApp[] }
@@ -936,6 +949,13 @@ export type ServerMessage =
   | { type: "voice.settings"; settings: VoiceSettings }
   /** Sent after the snapshot, on every change and, while setting up, on its progress. */
   | { type: "voice.engine"; engine: VoiceEngineStatus }
+  | { type: "media.settings"; settings: MediaGenSettings; models: MediaModelsSnapshot | null; requestId?: string }
+  | { type: "media.models"; models: MediaModelsSnapshot; requestId?: string }
+  | { type: "media.list"; generations: MediaGeneration[]; requestId?: string }
+  | { type: "media.update"; generation: MediaGeneration; requestId?: string }
+  | { type: "media.preview"; id: string; dataUrl: string; stepIndex?: number }
+  | { type: "media.deleted"; id: string }
+  | { type: "media.saved"; id: string; path: string; savedPaths: string[]; requestId?: string }
   | { type: "workspace.upserted"; workspace: Workspace }
   /** Reply to a `workspace.create` sent with `requestId`: the workspace opened or created, else why not. */
   | { type: "workspace.created"; requestId: string; workspace: Workspace | null; problem: string | null }
@@ -1145,7 +1165,7 @@ export type ServerMessage =
   | { type: "plugin-updates.found"; pluginUpdates: PluginUpdate[] }
   /** The host is stopping to start again in place; pages reload once they reconnect. */
   | { type: "host.restarting" }
-  | { type: "error"; message: string; problem?: HostProblem }
+  | { type: "error"; message: string; problem?: HostProblem; requestId?: string }
   | { type: "pong" }
   /** A file link leads to a file outside the workspace that the agent did not change: the page asks before it opens `file`, the real file. */
   | { type: "files.ask-to-open"; conversationId: string; file: string }

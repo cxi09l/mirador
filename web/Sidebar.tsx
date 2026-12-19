@@ -1203,11 +1203,14 @@ export function Sidebar({
   state,
   dispatch,
   onOpenJoinedRoom,
+  onOpenMediaStudio,
 }: {
   state: AppState;
   dispatch: Dispatch<AppAction>;
   /** Opens a room of someone else's machine in its frame; none where this page can't show machines. */
   onOpenJoinedRoom?: (machineId: string, roomId: string | null) => void;
+  /** Opens Media Studio beside the open conversation, or in the main pane otherwise. */
+  onOpenMediaStudio?: () => void;
 }) {
   const adding = state.overlay?.kind === "add-workspace";
   const setAdding = (open: boolean) => dispatch(open ? { type: "open-overlay", overlay: { kind: "add-workspace" } } : { type: "close-overlay" });
@@ -1316,7 +1319,13 @@ export function Sidebar({
         onPointerLeave={() => dispatch({ type: "hold-turn-times", held: false })}
       >
         <WaitingEdge side="above" hidden={outOfView.above} onClick={() => scrollToWaiting("above")} />
-        <ToolsSection pluginWindows={state.pluginWindows} selectedToolPlugin={state.selectedToolPlugin} dispatch={dispatch} />
+        <ToolsSection
+          pluginWindows={state.pluginWindows}
+          selectedToolPlugin={state.selectedToolPlugin}
+          selectedMediaStudio={state.selectedMediaStudio}
+          onOpenMediaStudio={onOpenMediaStudio}
+          dispatch={dispatch}
+        />
         <RoomsSection
           rooms={state.rooms.filter((room) => !isShareRoom(room))}
           profiles={state.profiles}

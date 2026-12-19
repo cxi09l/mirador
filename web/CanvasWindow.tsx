@@ -18,13 +18,16 @@ import { followTitleInDesktopApp, showCanvasWindowTitle } from "./item-window.ts
 import { KeptCanvases } from "./KeptCanvases.tsx";
 import { KnownConversations } from "./known-conversations.ts";
 import { OpensIn } from "./opens-in.ts";
+import { useConversationLayouts } from "./paneLayouts.ts";
 import { useEffectiveOpensIn, useRemoteOpenInEditor } from "./remote-open-in-editor.ts";
 import { RoomCanvas } from "./Room.tsx";
+import { startingAfreshOnDefaultBaseImage } from "./sandbox-starts-afresh.ts";
+import { SettingsDialog } from "./Settings.tsx";
 import { shownTitle } from "./shown-title.ts";
 import { SideChatCanvasSwitch } from "./SideChat.tsx";
 import { useSideChatCanvas } from "./side-chat-canvas.ts";
 import { initialStateFor, reducer, selectedOpen } from "./state.ts";
-import { onConversationToOpen, onConversationToStart, onWordsForComposer, onWorkspaceToOpen } from "./tab-handoffs.ts";
+import { onConversationToOpen, onConversationToStart, onRemoteImageIdsForComposer, onWordsForComposer, onWorkspaceToOpen } from "./tab-handoffs.ts";
 import { runTextSizeCommand } from "./text-size.ts";
 import { applyTheme, storedTheme } from "./theme.ts";
 import { useShortcuts } from "./useShortcuts.ts";
@@ -67,6 +70,8 @@ export function CanvasWindow() {
   const latestTarget = useRef(target);
   latestTarget.current = target;
   const [roomItemToShow, setRoomItemToShow] = useState<{ roomId: string; itemId: string } | null>(null);
+  const [mediaSettingsOpen, setMediaSettingsOpen] = useState(false);
+  const conversationLayouts = useConversationLayouts();
   const byeSent = useRef(false);
   const ownerAlive = useRef(hasBrowserCanvasOwner());
   const pendingForOwner = useRef<CanvasWindowSyncMessage[]>([]);
@@ -180,7 +185,8 @@ export function CanvasWindow() {
         case "show-file":
           dispatch({ type: "show-file", canvasId: message.canvasId, file: message.file });
           break;
-        case "add-to-composer-result": {
+        case "add-to-composer-result":
+        case "attach-images-result": {
           const pending = pendingComposerAdds.current.get(message.requestId);
           if (!pending) break;
           window.clearTimeout(pending.timer);
@@ -244,6 +250,18 @@ export function CanvasWindow() {
           }, COMPOSER_HANDOFF_TIMEOUT_MS);
           pendingComposerAdds.current.set(requestId, { resolve, reject, timer });
           sendCanvasSync({ kind: "add-to-composer", requestId, conversationId, text });
+        });
+      }),
+      onRemoteImageIdsForComposer(({ conversationId, imageIds }) => {
+        if (isOrphaned()) return Promise.reject(new Error("The conversation's composer isn't open."));
+        const requestId = randomId();
+        return new Promise<void>((resolve, reject) => {
+          const timer = window.setTimeout(() => {
+            pendingComposerAdds.current.delete(requestId);
+            reject(new Error("The conversation's composer isn't open."));
+          }, COMPOSER_HANDOFF_TIMEOUT_MS);
+          pendingComposerAdds.current.set(requestId, { resolve, reject, timer });
+          sendCanvasSync({ kind: "attach-images", requestId, conversationId, imageIds });
         });
       }),
     ];
@@ -346,6 +364,11 @@ export function CanvasWindow() {
             onCloseFile={closeShownFile}
             onSharePage={sharePage}
             onDock={dock}
+            mediaGenSettings={state.mediaGenSettings}
+            mediaModels={state.mediaModels}
+            mediaGenerations={state.mediaGenerations}
+            mediaPreviews={state.mediaPreviews}
+            onOpenMediaSettings={() => setMediaSettingsOpen(true)}
           />
           {showRoom && (
             <RoomCanvas
@@ -388,6 +411,49 @@ export function CanvasWindow() {
         </KnownConversations.Provider>
       </OpensIn.Provider>
       <FileToOpenPrompt fileToOpen={state.fileToOpen} dispatch={dispatch} />
+      {mediaSettingsOpen && (
+        <SettingsDialog
+          page="media"
+          devices={state.devices}
+          promptTemplates={state.promptTemplates}
+          canvasUse={state.canvasUse}
+          keepAwake={state.keepAwake}
+          reminderMorning={state.reminderMorning}
+          keepDeletedCanvas={state.keepDeletedCanvas}
+          olderAfter={state.olderAfter}
+          shareLasting={state.shareLasting}
+          conversationsShown={state.conversationsShown}
+          sideChatAccess={state.sideChatAccess}
+          claudeProgram={state.claudeProgram}
+          scriptProgram={state.scriptProgram}
+          sandboxEngines={state.sandboxEngines}
+          sandboxBaseImage={state.sandboxBaseImage}
+          sandboxStartsAfresh={startingAfreshOnDefaultBaseImage(state)}
+          editor={state.editor}
+          terminalShells={state.terminalShells}
+          machineName={state.machineName}
+          computerName={state.computerName}
+          pushRelay={state.pushRelay}
+          gifSearch={state.gifSearch}
+          avatar={state.avatar}
+          you={state.people.find(({ id }) => id === state.you)}
+          people={state.people}
+          ownerId={state.ownerId}
+          voiceSettings={state.voiceSettings}
+          voiceEngine={state.voiceEngine}
+          mediaGenSettings={state.mediaGenSettings}
+          mediaModels={state.mediaModels}
+          profiles={state.profiles}
+          workspaces={state.workspaces}
+          rooms={state.rooms}
+          version={state.version}
+          newerVersion={state.newerVersion}
+          configFile={state.configFile}
+          layoutDefault={conversationLayouts.layoutDefault}
+          onChange={conversationLayouts.setLayoutDefault}
+          onClose={() => setMediaSettingsOpen(false)}
+        />
+      )}
       <div className="notices">
         {state.notices.map((notice) => (
           <div key={notice.id} className="notice" onClick={() => dispatch({ type: "dismiss-notice", id: notice.id })}>

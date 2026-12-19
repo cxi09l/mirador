@@ -461,14 +461,15 @@ export interface CanvasAssetsMoved {
 
 /** A shared page names the canvas libraries at the owner's origins; each reader's frames load them from the origin they use. */
 export const canvasItemWithAssetsAt = (item: CanvasItem, ownersOrigins: readonly string[], readersOrigin: string) =>
-  item.kind === "plugin" ? item : (htmlRewritten(item, (html) => replaceAssetsOrigins(html, ownersOrigins, readersOrigin)) as CanvasItem);
+  item.kind === "plugin" || item.kind === "media" ? item : (htmlRewritten(item, (html) => replaceAssetsOrigins(html, ownersOrigins, readersOrigin)) as CanvasItem);
 
 /**
  * A page or question of a shared conversation as its readers see it, scrubbed as its events are; none of a plugin's
- * items, as a review's diff, which its plugin draws from what only this computer holds.
+ * items, as a review's diff, which its plugin draws from what only this computer holds, and none of the owner's
+ * generated media items.
  */
 export function sharedCanvasItemSeen(item: CanvasItem, scrubbing: Scrubbing): CanvasItem | null {
-  if (item.kind === "plugin") return null;
+  if (item.kind === "plugin" || item.kind === "media") return null;
   const fields: Record<string, FieldChoice> = item.kind === "show" ? SHOW_FIELDS : ASK_FIELDS;
   const shown = Object.fromEntries(Object.entries(item).filter(([name]) => fields[name] === "shown"));
   return scrubbedDeep(shown, scrubbing) as CanvasItem;

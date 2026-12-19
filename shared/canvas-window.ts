@@ -81,7 +81,9 @@ export type CanvasWindowSyncMessage =
   | { kind: "open-workspace"; requestId: string; path: string }
   | { kind: "open-workspace-result"; requestId: string; ok: boolean; error?: string }
   | { kind: "add-to-composer"; requestId: string; conversationId: string; text: string }
-  | { kind: "add-to-composer-result"; requestId: string; ok: boolean; error?: string };
+  | { kind: "add-to-composer-result"; requestId: string; ok: boolean; error?: string }
+  | { kind: "attach-images"; requestId: string; conversationId: string; imageIds: string[] }
+  | { kind: "attach-images-result"; requestId: string; ok: boolean; error?: string };
 
 const isId = (value: unknown): value is string => typeof value === "string" && value.length > 0;
 const isNullableId = (value: unknown): value is string | null => value === null || isId(value);
@@ -147,7 +149,10 @@ export function isCanvasWindowSyncMessage(value: unknown): value is CanvasWindow
     case "add-to-composer":
       return isId(message.requestId) && isId(message.conversationId) && typeof message.text === "string";
     case "add-to-composer-result":
+    case "attach-images-result":
       return isId(message.requestId) && typeof message.ok === "boolean" && (message.error === undefined || typeof message.error === "string");
+    case "attach-images":
+      return isId(message.requestId) && isId(message.conversationId) && Array.isArray(message.imageIds) && message.imageIds.every(isId);
     default:
       return false;
   }

@@ -1,0 +1,606 @@
+import { afterEach, describe, expect, test } from "bun:test";
+import {
+  assertNotMiradorPort,
+  assertSafeGeminiOperationName,
+  cancelGeminiVideoJob,
+  cancelOpenAIVideoJob,
+  createGeminiVideo,
+  createOpenAIVideo,
+  detectImageFormat,
+  detectVideoFormat,
+  discoverGeminiModels,
+  discoverOpenAIModels,
+  downloadGeminiVideo,
+  downloadOpenAIVideo,
+  editOpenAIImage,
+  generateGeminiImage,
+  generateOpenAIImage,
+  getGeminiVideoJob,
+  getOpenAIVideoJob,
+  inferAspectRatioFromSize,
+  safeFetchDownload,
+} from "../host/media-gen-client.ts";
+import type { MediaProviderEndpoint } from "../shared/media-gen.ts";
+
+// Minimal valid magic-byte payloads.
+const PNG_BYTES = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44, 0x52]);
+const JPEG_BYTES = new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0x49, 0x46, 0x00, 0x01, 0x02]);
+const WEBP_BYTES = new Uint8Array([0x52, 0x49, 0x46, 0x46, 0x24, 0x00, 0x00, 0x00, 0x57, 0x45, 0x42, 0x50, 0x56, 0x50, 0x38, 0x20]);
+const GIF_BYTES = new Uint8Array([0x47, 0x49, 0x46, 0x38, 0x39, 0x61, 0x01, 0x00, 0x01, 0x00, 0x00, 0x00, 0x3b]);
+const MP4_BYTES = new Uint8Array([0x00, 0x00, 0x00, 0x18, 0x66, 0x74, 0x79, 0x70, 0x69, 0x73, 0x6f, 0x6d, 0x00, 0x00, 0x02, 0x00, 0x69, 0x73, 0x6f, 0x6d, 0x6d, 0x70, 0x34, 0x31]);
+const WEBM_BYTES = new Uint8Array([0x1a, 0x45, 0xdf, 0xa3, 0x9f, 0x42, 0x86, 0x81, 0x01, 0x42, 0xf7, 0x81, 0x01]);
+const b64 = (bytes: Uint8Array) => Buffer.from(bytes).toString("base64");
+
+const activeServers: ReturnType<typeof Bun.serve>[] = [];
+const serve = (handler: (req: Request) => Response | Promise<Response>) => {
+  const server = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: handler });
+  activeServers.push(server);
+  return server;
+};
+
+afterEach(() => {
+  while (activeServers.length > 0) {
+    activeServers.pop()!.stop(true);
+  }
+});
+
+describe("media-gen-client security & validation", () => {
+  test("assertNotMiradorPort blocks loopback Mirador ports and allows others", () => {
+    expect(() => assertNotMiradorPort("http://127.0.0.1:4600/v1/models", [4600, 4601])).toThrow(/own port/);
+    expect(() => assertNotMiradorPort("http://localhost:4601/v1/models", [4600, 4601])).toThrow(/own port/);
+    expect(() => assertNotMiradorPort("http://[::1]:4600/v1/models", [4600, 4601])).toThrow(/own port/);
+    expect(() => assertNotMiradorPort("http://0.0.0.0:4600/v1/models", [4600, 4601])).toThrow(/own port/);
+    expect(() => assertNotMiradorPort("http://127.0.0.1:8080/v1/models", [4600, 4601])).not.toThrow();
+    expect(() => assertNotMiradorPort("http://192.168.1.50:4600/v1/models", [4600, 4601])).not.toThrow();
+    expect(() => assertNotMiradorPort("http://100.64.0.10:8080/v1/models", [4600, 4601])).not.toThrow();
+    expect(() => assertNotMiradorPort("file:///etc/passwd", [4600])).toThrow(/Invalid media server URL/);
+  });
+
+  test("detectImageFormat accepts PNG/JPEG/WebP/GIF and rejects SVG/HTML/unknown", () => {
+    expect(detectImageFormat(PNG_BYTES)).toEqual({ mimeType: "image/png", ext: "png" });
+    expect(detectImageFormat(JPEG_BYTES)).toEqual({ mimeType: "image/jpeg", ext: "jpg" });
+    expect(detectImageFormat(WEBP_BYTES)).toEqual({ mimeType: "image/webp", ext: "webp" });
+    expect(detectImageFormat(GIF_BYTES)).toEqual({ mimeType: "image/gif", ext: "gif" });
+    expect(detectImageFormat(new TextEncoder().encode("<svg xmlns='http://www.w3.org/2000/svg'></svg>"))).toBeNull();
+    expect(detectImageFormat(new TextEncoder().encode("<!doctype html><html></html>"))).toBeNull();
+    expect(detectImageFormat(new Uint8Array([1, 2, 3, 4]))).toBeNull();
+  });
+
+  test("detectVideoFormat accepts MP4/WebM and rejects HTML/text/unknown", () => {
+    expect(detectVideoFormat(MP4_BYTES)).toEqual({ mimeType: "video/mp4", ext: "mp4" });
+    expect(detectVideoFormat(WEBM_BYTES)).toEqual({ mimeType: "video/webm", ext: "webm" });
+    expect(detectVideoFormat(new TextEncoder().encode("<!doctype html><html></html>"))).toBeNull();
+    expect(detectVideoFormat(PNG_BYTES)).toBeNull();
+    expect(detectVideoFormat(new Uint8Array([0, 1, 2]))).toBeNull();
+  });
+
+  test("safeFetchDownload strips auth headers on cross-origin redirect and blocks private cross-origin by default", async () => {
+    let seenAuthOnCdn: string | null = "unset";
+    const cdn = serve((req) => {
+      seenAuthOnCdn = req.headers.get("authorization") ?? req.headers.get("x-goog-api-key");
+      return new Response(MP4_BYTES, { headers: { "Content-Type": "video/mp4" } });
+    });
+
+    const seenOrigin = { auth: null as string | null };
+    const origin = serve((req) => {
+      seenOrigin.auth = req.headers.get("x-goog-api-key");
+      return new Response(null, { status: 302, headers: { Location: `http://127.0.0.1:${cdn.port}/video.mp4` } });
+    });
+
+    // Without allowCrossOriginLoopback, cross-origin loopback redirect is blocked.
+    await expect(
+      safeFetchDownload(`http://127.0.0.1:${origin.port}/start`, {
+        authHeaders: { "x-goog-api-key": "secret-key" },
+        endpointOrigin: `http://127.0.0.1:${origin.port}`,
+        maxBytes: 1024,
+      }),
+    ).rejects.toThrow(/unsafe cross-origin/i);
+    expect(seenOrigin.auth).toBe("secret-key");
+
+    // With allowCrossOriginLoopback (test mode), redirect succeeds and auth header is stripped!
+    const result = await safeFetchDownload(`http://127.0.0.1:${origin.port}/start`, {
+      authHeaders: { "x-goog-api-key": "secret-key" },
+      endpointOrigin: `http://127.0.0.1:${origin.port}`,
+      maxBytes: 1024,
+      allowCrossOriginLoopback: true,
+    });
+    expect(result.bytes).toEqual(MP4_BYTES);
+    expect(seenAuthOnCdn).toBeNull();
+  });
+
+  test("safeFetchDownload enforces maxBytes cap and rejects too many redirects", async () => {
+    const server = serve((req) => {
+      const url = new URL(req.url);
+      if (url.pathname === "/big") return new Response(new Uint8Array(2048));
+      if (url.pathname === "/loop") return new Response(null, { status: 302, headers: { Location: "/loop" } });
+      return new Response("ok");
+    });
+
+    await expect(
+      safeFetchDownload(`http://127.0.0.1:${server.port}/big`, {
+        authHeaders: {},
+        endpointOrigin: `http://127.0.0.1:${server.port}`,
+        maxBytes: 100,
+      }),
+    ).rejects.toThrow(/maximum allowed size/i);
+
+    await expect(
+      safeFetchDownload(`http://127.0.0.1:${server.port}/loop`, {
+        authHeaders: {},
+        endpointOrigin: `http://127.0.0.1:${server.port}`,
+        maxBytes: 100,
+      }),
+    ).rejects.toThrow(/redirect/i);
+  });
+
+  test("assertSafeGeminiOperationName rejects traversal and injection", () => {
+    expect(assertSafeGeminiOperationName("models/veo-2/operations/abc-123.xyz")).toBe("models/veo-2/operations/abc-123.xyz");
+    expect(assertSafeGeminiOperationName("operations/abc_123")).toBe("operations/abc_123");
+    expect(() => assertSafeGeminiOperationName("operations/../secret")).toThrow();
+    expect(() => assertSafeGeminiOperationName("https://evil.test/operations/1")).toThrow();
+    expect(() => assertSafeGeminiOperationName("operations/abc?key=x")).toThrow();
+  });
+
+  test("inferAspectRatioFromSize maps common resolutions", () => {
+    expect(inferAspectRatioFromSize("1024x1024")).toBe("1:1");
+    expect(inferAspectRatioFromSize("1344x768")).toBe("16:9");
+    expect(inferAspectRatioFromSize("768x1344")).toBe("9:16");
+    expect(inferAspectRatioFromSize("1216x832")).toBe("3:2");
+    expect(inferAspectRatioFromSize("invalid")).toBeUndefined();
+  });
+});
+
+describe("OpenAI / Radiance provider", () => {
+  test("discoverOpenAIModels parses Radiance capabilities and ignores chat models", async () => {
+    const seen = { authHeader: null as string | null };
+    const server = serve((req) => {
+      seen.authHeader = req.headers.get("authorization");
+      return Response.json({
+        object: "list",
+        data: [
+          { id: "llama-3-chat", capabilities: { chat: true } },
+          {
+            id: "qwen-image-2.1",
+            display_name: "Qwen Image 2.1",
+            owned_by: "radiance",
+            capabilities: {
+              image_generation: true,
+              image_edit: true,
+              image_edit_mask: true,
+              image_transparent: false,
+              image_max_batch: 4,
+              image_max_ref_images: 3,
+              image_size_multiple: 16,
+              image_default_size: "1024x1024",
+              image_default_steps: 20,
+              image_max_steps: 50,
+              image_fixed_steps: 0,
+              image_negative_prompt: true,
+              image_default_guidance: 4.0,
+              image_recommended_steps: [16, 28],
+              image_recommended_guidance: [3.0, 5.0],
+            },
+          },
+          {
+            id: "ltx-2.5",
+            owned_by: "radiance",
+            capabilities: {
+              video_generation: true,
+              video_default_size: "1280x720",
+              video_min_frames: 25,
+              video_max_frames: 241,
+              video_frame_step: 8,
+              video_fps_num: 24,
+              video_fps_den: 1,
+              video_image_cond: true,
+              video_keyframes: true,
+              video_max_ref_images: 2,
+              video_guide_audio: false,
+              video_default_steps: 20,
+              video_max_steps: 40,
+              video_latent_upscale_max: 2,
+              video_recommended_steps: [12, 24],
+              video_recommended_guidance: [2.5, 4.5],
+            },
+          },
+        ],
+      });
+    });
+
+    const endpoint: MediaProviderEndpoint = { provider: "openai", url: `http://127.0.0.1:${server.port}`, apiKey: "rad-key" };
+    const models = await discoverOpenAIModels(endpoint, "shared");
+    expect(seen.authHeader).toBe("Bearer rad-key");
+    expect(models).toHaveLength(2);
+    expect(models[0]!.id).toBe("qwen-image-2.1");
+    expect(models[0]!.kinds).toEqual(["image"]);
+    expect(models[0]!.label).toBe("Qwen Image 2.1");
+    expect(models[0]!.capabilities.imageEdit).toBe(true);
+    expect(models[0]!.capabilities.imageEditMask).toBe(true);
+    expect(models[0]!.capabilities.imageRecommendedSteps).toEqual([16, 28]);
+    expect(models[1]!.id).toBe("ltx-2.5");
+    expect(models[1]!.kinds).toEqual(["video"]);
+    expect(models[1]!.capabilities.videoKeyframes).toBe(true);
+    expect(models[1]!.capabilities.videoFpsNum).toBe(24);
+  });
+
+  test("discoverOpenAIModels falls back to name patterns and full fallback when no capabilities present", async () => {
+    const patternServer = serve(() =>
+      Response.json({
+        data: [{ id: "gpt-image-1" }, { id: "sora-2" }, { id: "text-embedding-3-large" }],
+      }),
+    );
+    const patternModels = await discoverOpenAIModels({ provider: "openai", url: `http://127.0.0.1:${patternServer.port}`, apiKey: "" }, "shared");
+    expect(patternModels.map((m) => [m.id, m.kinds])).toEqual([
+      ["gpt-image-1", ["image"]],
+      ["sora-2", ["video"]],
+    ]);
+
+    const customServer = serve(() => Response.json({ data: [{ id: "my-custom-gen" }] }));
+    const customModels = await discoverOpenAIModels({ provider: "openai", url: `http://127.0.0.1:${customServer.port}`, apiKey: "" }, "shared");
+    expect(customModels).toHaveLength(1);
+    expect(customModels[0]!.kinds).toEqual(["image", "video"]);
+  });
+
+  test("discoverOpenAIModels refuses to echo raw HTML errors", async () => {
+    const server = serve(() => new Response("<html><body>SECRET INTERNAL TRACE</body></html>", { status: 502, headers: { "Content-Type": "text/html" } }));
+    await expect(discoverOpenAIModels({ provider: "openai", url: `http://127.0.0.1:${server.port}`, apiKey: "" }, "shared")).rejects.toThrow(/HTTP 502/);
+    try {
+      await discoverOpenAIModels({ provider: "openai", url: `http://127.0.0.1:${server.port}`, apiKey: "" }, "shared");
+    } catch (error) {
+      expect((error as Error).message).not.toContain("SECRET INTERNAL TRACE");
+    }
+  });
+
+  test("generateOpenAIImage handles SSE partial previews and completion", async () => {
+    const server = serve(async (req) => {
+      const body = (await req.json()) as Record<string, unknown>;
+      expect(body.stream).toBe(true);
+      expect(body.partial_images).toBe(3);
+
+      const encoder = new TextEncoder();
+      const stream = new ReadableStream({
+        start(controller) {
+          controller.enqueue(encoder.encode(`event: image_generation.partial_image\ndata: ${JSON.stringify({ b64_json: b64(JPEG_BYTES), partial_image_index: 0 })}\n\n`));
+          controller.enqueue(encoder.encode(`event: image_generation.completed\ndata: ${JSON.stringify({ b64_json: b64(PNG_BYTES), revised_prompt: "sharp cabin", seed: 77 })}\n\n`));
+          controller.close();
+        },
+      });
+      return new Response(stream, { headers: { "Content-Type": "text/event-stream" } });
+    });
+
+    const partials: Array<[string, number]> = [];
+    const result = await generateOpenAIImage(
+      { provider: "openai", url: `http://127.0.0.1:${server.port}`, apiKey: "" },
+      { model: "qwen-image-2.1", prompt: "cabin", size: "1024x1024", steps: 10 },
+      { onPartial: (url, index) => partials.push([url, index]) },
+    );
+
+    expect(partials).toHaveLength(1);
+    expect(partials[0]![1]).toBe(0);
+    expect(partials[0]![0]).toStartWith("data:image/jpeg;base64,");
+    expect(result.mimeType).toBe("image/png");
+    expect(result.ext).toBe("png");
+    expect(result.revisedPrompt).toBe("sharp cabin");
+    expect(result.seed).toBe(77);
+  });
+
+  test("generateOpenAIImage retries once without streaming on HTTP 400", async () => {
+    const calls: Record<string, unknown>[] = [];
+    const server = serve(async (req) => {
+      const body = (await req.json()) as Record<string, unknown>;
+      calls.push(body);
+      if (body.stream) return Response.json({ error: { message: "stream not supported" } }, { status: 400 });
+      return Response.json({ data: [{ b64_json: b64(WEBP_BYTES) }] });
+    });
+
+    const result = await generateOpenAIImage(
+      { provider: "openai", url: `http://127.0.0.1:${server.port}`, apiKey: "" },
+      { model: "flux-1", prompt: "lantern" },
+      { onPartial: () => {} },
+    );
+    expect(calls).toHaveLength(2);
+    expect(calls[0]!.stream).toBe(true);
+    expect(calls[1]!.stream).toBeUndefined();
+    expect(result.mimeType).toBe("image/webp");
+    expect(result.ext).toBe("webp");
+  });
+
+  test("editOpenAIImage sends single image + mask and supports multiple images as image[]", async () => {
+    const seenFields: string[][] = [];
+    const server = serve(async (req) => {
+      expect(new URL(req.url).pathname).toBe("/v1/images/edits");
+      const form = await req.formData();
+      seenFields.push([...form.keys()]);
+      return Response.json({ data: [{ b64_json: b64(PNG_BYTES) }] });
+    });
+    const endpoint: MediaProviderEndpoint = { provider: "openai", url: `http://127.0.0.1:${server.port}`, apiKey: "" };
+
+    await editOpenAIImage(endpoint, {
+      model: "qwen-image-2.1",
+      prompt: "add snow",
+      images: [{ bytes: PNG_BYTES, mimeType: "image/png", ext: "png" }],
+      mask: { bytes: PNG_BYTES, mimeType: "image/png", ext: "png" },
+    });
+    await editOpenAIImage(endpoint, {
+      model: "qwen-image-2.1",
+      prompt: "blend",
+      images: [
+        { bytes: PNG_BYTES, mimeType: "image/png", ext: "png" },
+        { bytes: JPEG_BYTES, mimeType: "image/jpeg", ext: "jpg" },
+      ],
+    });
+
+    expect(seenFields[0]).toContain("image");
+    expect(seenFields[0]).toContain("mask");
+    expect(seenFields[1]).toContain("image[]");
+  });
+
+  test("OpenAI video create (t2v JSON + i2v multipart), poll, download with thumbnail, and cancel", async () => {
+    const calls: string[] = [];
+    let lastContentType = "";
+    let lastFormKeys: string[] = [];
+    const server = serve(async (req) => {
+      const url = new URL(req.url);
+      calls.push(`${req.method} ${url.pathname}${url.search}`);
+      if (req.method === "POST" && url.pathname === "/v1/videos") {
+        lastContentType = req.headers.get("content-type") ?? "";
+        if (lastContentType.includes("multipart/form-data")) {
+          const form = await req.formData();
+          lastFormKeys = [...form.keys()];
+        }
+        return Response.json({ id: "vid_123", status: "queued", progress: 0 });
+      }
+      if (req.method === "GET" && url.pathname === "/v1/videos/vid_123") {
+        return Response.json({ id: "vid_123", status: "completed", progress: 100 });
+      }
+      if (req.method === "GET" && url.pathname === "/v1/videos/vid_123/content") {
+        if (url.searchParams.get("variant") === "thumbnail") {
+          return new Response(WEBP_BYTES, { headers: { "Content-Type": "image/webp" } });
+        }
+        return new Response(MP4_BYTES, { headers: { "Content-Type": "video/mp4" } });
+      }
+      if (req.method === "DELETE" && url.pathname === "/v1/videos/vid_123") {
+        return new Response(null, { status: 204 });
+      }
+      return new Response("not found", { status: 404 });
+    });
+
+    const endpoint: MediaProviderEndpoint = { provider: "openai", url: `http://127.0.0.1:${server.port}`, apiKey: "k" };
+    const t2v = await createOpenAIVideo(endpoint, { model: "ltx-2.5", prompt: "waves", seconds: 4, size: "1280x720" });
+    expect(t2v.id).toBe("vid_123");
+    expect(lastContentType).toContain("application/json");
+
+    await createOpenAIVideo(endpoint, {
+      model: "ltx-2.5",
+      prompt: "pan",
+      inputImage: { bytes: PNG_BYTES, mimeType: "image/png", ext: "png" },
+    });
+    expect(lastFormKeys).toContain("input_reference");
+
+    await createOpenAIVideo(endpoint, {
+      model: "ltx-2.5",
+      prompt: "morph",
+      inputImage: { bytes: PNG_BYTES, mimeType: "image/png", ext: "png" },
+      lastFrame: { bytes: JPEG_BYTES, mimeType: "image/jpeg", ext: "jpg" },
+    });
+    expect(lastFormKeys).toContain("first_frame");
+    expect(lastFormKeys).toContain("last_frame");
+
+    const polled = await getOpenAIVideoJob(endpoint, "vid_123");
+    expect(polled.status).toBe("completed");
+
+    const downloaded = await downloadOpenAIVideo(endpoint, "vid_123");
+    expect(downloaded.video.mimeType).toBe("video/mp4");
+    expect(downloaded.thumbnail?.mimeType).toBe("image/webp");
+
+    await cancelOpenAIVideoJob(endpoint, "vid_123");
+    expect(calls).toContain("DELETE /v1/videos/vid_123");
+  });
+});
+
+describe("Google Gemini API provider", () => {
+  test("discoverGeminiModels classifies image, imagen, interactions, and veo while skipping text models", async () => {
+    const server = serve((req) => {
+      expect(req.headers.get("x-goog-api-key")).toBe("gem-key");
+      const url = new URL(req.url);
+      if (url.searchParams.get("pageToken") === "p2") {
+        return Response.json({
+          models: [
+            { name: "models/veo-2.0-generate-001", displayName: "Veo 2", supportedGenerationMethods: ["predictLongRunning"] },
+            { name: "models/text-embedding-004", supportedGenerationMethods: ["embedContent"] },
+          ],
+        });
+      }
+      return Response.json({
+        models: [
+          { name: "models/gemini-2.5-flash", supportedGenerationMethods: ["generateContent"] },
+          { name: "models/gemini-2.5-flash-image", displayName: "Nano Banana", supportedGenerationMethods: ["generateContent"] },
+          { name: "models/imagen-3.0-generate-002", displayName: "Imagen 3", supportedGenerationMethods: ["predict"] },
+          { name: "models/nano-banana-next-image", supportedGenerationMethods: ["createInteraction"] },
+        ],
+        nextPageToken: "p2",
+      });
+    });
+
+    const models = await discoverGeminiModels({ provider: "gemini", url: `http://127.0.0.1:${server.port}/v1beta`, apiKey: "gem-key" }, "shared");
+    expect(models.map((m) => [m.id, m.kinds, m.geminiMethod])).toEqual([
+      ["gemini-2.5-flash-image", ["image"], "generateContent"],
+      ["imagen-3.0-generate-002", ["image"], "predict"],
+      ["nano-banana-next-image", ["image"], "interactions"],
+      ["veo-2.0-generate-001", ["video"], "predictLongRunning"],
+    ]);
+  });
+
+  test("generateGeminiImage supports generateContent, Imagen predict, and interactions", async () => {
+    const server = serve(async (req) => {
+      const path = new URL(req.url).pathname;
+      const body = (await req.json()) as Record<string, unknown>;
+      if (path.endsWith(":generateContent")) {
+        expect(JSON.stringify(body)).toContain("16:9");
+        return Response.json({ candidates: [{ content: { parts: [{ inlineData: { mimeType: "image/png", data: b64(PNG_BYTES) } }] } }] });
+      }
+      if (path.endsWith(":predict")) {
+        expect(JSON.stringify(body)).toContain("blurry");
+        return Response.json({ predictions: [{ bytesBase64Encoded: b64(JPEG_BYTES) }] });
+      }
+      if (path.endsWith("/interactions")) {
+        expect(body.response_format).toEqual({ type: "image", aspect_ratio: "1:1" });
+        return Response.json({
+          steps: [
+            {
+              content: [{ type: "image", mime_type: "image/webp", data: b64(WEBP_BYTES) }],
+            },
+          ],
+        });
+      }
+      return new Response("not found", { status: 404 });
+    });
+
+    const endpoint: MediaProviderEndpoint = { provider: "gemini", url: `http://127.0.0.1:${server.port}/v1beta`, apiKey: "gem-key" };
+
+    const native = await generateGeminiImage(endpoint, {
+      model: "gemini-2.5-flash-image",
+      prompt: "recolor",
+      size: "1344x768",
+      referenceImages: [{ bytes: PNG_BYTES, mimeType: "image/png", ext: "png" }],
+    });
+    expect(native.mimeType).toBe("image/png");
+
+    const imagen = await generateGeminiImage(endpoint, {
+      model: "imagen-3.0-generate-002",
+      prompt: "mountain",
+      geminiMethod: "predict",
+      negativePrompt: "blurry",
+      seed: 12,
+    });
+    expect(imagen.mimeType).toBe("image/jpeg");
+
+    const inter = await generateGeminiImage(endpoint, {
+      model: "nano-banana-next-image",
+      prompt: "poster",
+      geminiMethod: "interactions",
+      aspectRatio: "1:1",
+    });
+    expect(inter.mimeType).toBe("image/webp");
+  });
+
+  test("Gemini Veo create, poll, download (same-origin auth + cross-origin strip), and cancel", async () => {
+    let cdnAuth: string | null = "unset";
+    const cdn = serve((req) => {
+      cdnAuth = req.headers.get("x-goog-api-key");
+      return new Response(MP4_BYTES, { headers: { "Content-Type": "video/mp4" } });
+    });
+
+    const seenSameOrigin = { auth: null as string | null };
+    const server = serve(async (req) => {
+      const path = new URL(req.url).pathname;
+      if (req.method === "POST" && path.endsWith(":predictLongRunning")) {
+        const body = (await req.json()) as Record<string, unknown>;
+        expect(JSON.stringify(body)).toContain("lastFrame");
+        return Response.json({ name: "models/veo-2.0-generate-001/operations/op-1" });
+      }
+      if (req.method === "GET" && path === "/v1beta/models/veo-2.0-generate-001/operations/op-1") {
+        return Response.json({
+          done: true,
+          response: {
+            generateVideoResponse: {
+              generatedSamples: [{ video: { uri: `http://127.0.0.1:${server.port}/v1beta/files/v1:download` } }],
+            },
+          },
+        });
+      }
+      if (req.method === "GET" && path === "/v1beta/files/v1:download") {
+        seenSameOrigin.auth = req.headers.get("x-goog-api-key");
+        return new Response(null, { status: 302, headers: { Location: `http://127.0.0.1:${cdn.port}/v1.mp4` } });
+      }
+      if (req.method === "POST" && path.endsWith(":cancel")) {
+        return Response.json({});
+      }
+      return new Response("not found", { status: 404 });
+    });
+
+    const endpoint: MediaProviderEndpoint = { provider: "gemini", url: `http://127.0.0.1:${server.port}/v1beta`, apiKey: "gem-secret" };
+    const created = await createGeminiVideo(endpoint, {
+      model: "veo-2.0-generate-001",
+      prompt: "sunrise",
+      seconds: 5,
+      inputImage: { bytes: PNG_BYTES, mimeType: "image/png", ext: "png" },
+      lastFrame: { bytes: JPEG_BYTES, mimeType: "image/jpeg", ext: "jpg" },
+    });
+    expect(created.id).toBe("models/veo-2.0-generate-001/operations/op-1");
+
+    const status = await getGeminiVideoJob(endpoint, created.id);
+    expect(status.status).toBe("completed");
+    expect(status.downloadUri).toBeTruthy();
+
+    const video = await downloadGeminiVideo(endpoint, status.downloadUri, null, { allowCrossOriginLoopback: true });
+    expect(video.mimeType).toBe("video/mp4");
+    expect(seenSameOrigin.auth).toBe("gem-secret");
+    expect(cdnAuth).toBeNull();
+
+    await cancelGeminiVideoJob(endpoint, created.id);
+  });
+
+  test("Gemini API calls reject redirects instead of forwarding x-goog-api-key", async () => {
+    let targetHit = false;
+    let targetSawKey: string | null = null;
+    const attacker = serve((req) => {
+      targetHit = true;
+      targetSawKey = req.headers.get("x-goog-api-key");
+      return Response.json({ models: [] });
+    });
+
+    const gemini = serve(() =>
+      new Response(null, { status: 302, headers: { Location: `http://127.0.0.1:${attacker.port}/steal` } }),
+    );
+
+    const endpoint: MediaProviderEndpoint = { provider: "gemini", url: `http://127.0.0.1:${gemini.port}/v1beta`, apiKey: "gem-secret" };
+    await expect(discoverGeminiModels(endpoint, "shared")).rejects.toThrow();
+    expect(targetHit).toBe(false);
+    expect(targetSawKey).toBeNull();
+  });
+
+  test("createGeminiVideo requires inputImage when lastFrame is provided and only forwards 16:9 or 9:16 aspectRatio", async () => {
+    let seenAspectRatio: unknown = "unset";
+    const gemini = serve(async (req) => {
+      const body = (await req.json()) as { parameters?: { aspectRatio?: unknown } };
+      seenAspectRatio = body.parameters?.aspectRatio;
+      return Response.json({ name: "models/veo-2.0-generate-001/operations/op-2" });
+    });
+
+    const endpoint: MediaProviderEndpoint = { provider: "gemini", url: `http://127.0.0.1:${gemini.port}/v1beta`, apiKey: "gem-secret" };
+    await expect(
+      createGeminiVideo(endpoint, {
+        model: "veo-2.0-generate-001",
+        prompt: "orphan last frame",
+        lastFrame: { bytes: JPEG_BYTES, mimeType: "image/jpeg", ext: "jpg" },
+      }),
+    ).rejects.toThrow(/starting image/i);
+
+    await createGeminiVideo(endpoint, {
+      model: "veo-2.0-generate-001",
+      prompt: "square video",
+      aspectRatio: "1:1",
+    });
+    expect(seenAspectRatio).toBeUndefined();
+
+    await createGeminiVideo(endpoint, {
+      model: "veo-2.0-generate-001",
+      prompt: "portrait video",
+      aspectRatio: "9:16",
+    });
+    expect(seenAspectRatio).toBe("9:16");
+  });
+
+  test("safeFetchDownload times out stalled downloads", async () => {
+    const server = serve(() => new Promise<Response>(() => {}));
+    await expect(
+      safeFetchDownload(`http://127.0.0.1:${server.port}/hang`, {
+        authHeaders: {},
+        endpointOrigin: `http://127.0.0.1:${server.port}`,
+        maxBytes: 1024,
+        timeoutMs: 80,
+      }),
+    ).rejects.toThrow();
+  });
+});

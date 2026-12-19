@@ -495,8 +495,8 @@ export function broughtWorkspaceScope(brought: Pick<BroughtAgent, "workspace">):
   return "pending";
 }
 
-/** A room's canvas holds its agents' pages, questions, and plugin items. */
-export const shownOnRoomCanvas = (_item: CanvasItem) => true;
+/** A room's canvas holds its agents' pages, questions, and plugin items, never owner-only generated media. */
+export const shownOnRoomCanvas = (item: CanvasItem) => item.kind !== "media";
 
 const isFollowUp = (message: RoomMessage) => message.threadId !== null && message.answers === undefined;
 

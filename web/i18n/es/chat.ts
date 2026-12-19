@@ -344,6 +344,8 @@ export const chat: Messages["chat"] = {
     later: "Aparta esta conversación hasta una hora: /later tomorrow 9 y, si quieres, una nota",
     remind: "Te recuerda esta conversación a una hora, dejándola en la lista: /remind 3h",
     btw: "Pregunta sobre esta conversación en un chat lateral, sin interrumpirla: /btw pregunta",
+    image: "Genera o edita una imagen en el lienzo: /image descripción",
+    video: "Genera un video en el lienzo: /video descripción",
     plugin: "Instala, activa y desactiva plugins, en una pestaña de terminal",
     hooks: "Muestra y cambia los comandos que Claude Code ejecuta alrededor del agente, en una pestaña de terminal",
     permissions: "Muestra y cambia lo que el agente puede hacer sin preguntar, en una pestaña de terminal",
@@ -353,6 +355,10 @@ export const chat: Messages["chat"] = {
     help: "La ayuda propia de Claude Code, en una pestaña de terminal",
     ide: "Conecta Claude Code a un editor, en una pestaña de terminal",
     "terminal-setup": "Configura las teclas de una terminal para Claude Code, en una pestaña de terminal",
+  },
+  mediaCommands: {
+    notConfigured: "La generación de medios aún no está configurada. Configura un servidor en Ajustes > Medios.",
+    emptyPrompt: "Añade una descripción después del comando, o ejecútalo sin argumentos para abrir el Estudio de medios.",
   },
   duration: {
     seconds: (seconds) => `${seconds} s`,

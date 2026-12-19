@@ -4,18 +4,22 @@ import { HostProblemError } from "../../shared/host-problems.ts";
 import { DEFAULT_CONVERSATIONS_SHOWN, DEFAULT_OLDER_AFTER, DEFAULT_SIDE_CHAT_ACCESS } from "../../shared/model.ts";
 import { DEFAULT_MORNING_MINUTES } from "../../shared/reminders.ts";
 import { DEFAULT_SHARE_LASTING } from "../../shared/shares.ts";
-import type { FilePreferences, FileProfileReference, FileVoiceSettings, SettingsCaution, SettingsItem } from "../../shared/settings-file.ts";
+import type { FileMediaGenSettings, FileMediaProviderEndpoint, FilePreferences, FileProfileReference, FileVoiceSettings, SettingsCaution, SettingsItem } from "../../shared/settings-file.ts";
+import { defaultMediaGenSettings, type MediaGenSettings, type MediaProviderEndpoint } from "../../shared/media-gen.ts";
 import { defaultVoiceSettings, type CustomEndpoint, type VoiceSettings } from "../../shared/voice.ts";
 import type { Store } from "../store.ts";
 import { profileReferredTo, referredName, type ImportContext, type ImportStep } from "./import-step.ts";
 import { isNeedsValue } from "./read-settings-file.ts";
 
-type PlainPreferences = Required<Omit<FilePreferences, "voice">>;
+type PlainPreferences = Required<Omit<FilePreferences, "voice" | "mediaGen">>;
 
 type PlainWriters = { [Key in keyof PlainPreferences]: (value: PlainPreferences[Key]) => void };
 
 /** Saves a preference with the checks it has in Settings, and shows it on every page. */
-export type PreferenceWriters = PlainWriters & { voice: (settings: VoiceSettings) => void };
+export type PreferenceWriters = PlainWriters & {
+  voice: (settings: VoiceSettings) => void;
+  mediaGen: (settings: MediaGenSettings) => void;
+};
 
 interface Preference<Value> {
   here: (store: Store) => Value;
@@ -41,7 +45,7 @@ const plainPreferences: { [Key in keyof PlainPreferences]: Preference<PlainPrefe
 };
 
 export function preferenceSteps(preferences: FilePreferences, context: ImportContext, writers: PreferenceWriters): ImportStep[] {
-  const { voice, ...inFile } = preferences;
+  const { voice, mediaGen, ...inFile } = preferences;
   const plainWriters: PlainWriters = writers;
   const plainStep = <Key extends keyof PlainPreferences>(key: Key): ImportStep[] => {
     const value = inFile[key] as PlainPreferences[Key] | undefined;
@@ -50,7 +54,11 @@ export function preferenceSteps(preferences: FilePreferences, context: ImportCon
     return [{ item: itemOf(key, value, here(context.store), fallback, []), bringIn: () => plainWriters[key](value) }];
   };
   const plain = (Object.keys(plainPreferences) as (keyof PlainPreferences)[]).flatMap((key) => plainStep(key));
-  return [...plain, ...(voice ? [voiceStep(voice, context.store, writers)] : [])];
+  return [
+    ...plain,
+    ...(voice ? [voiceStep(voice, context.store, writers)] : []),
+    ...(mediaGen ? [mediaGenStep(mediaGen, context.store, writers)] : []),
+  ];
 }
 
 /** One that still has its default is overwritten without asking, as nobody chose it. */
@@ -114,3 +122,35 @@ function voiceSettingsFrom(inFile: FileVoiceSettings, here: VoiceSettings, store
 
 /** The key here for the same server, so a file that leaves it out doesn't take it away. */
 const keyOf = (source: VoiceSettings[EndpointPart], url: string) => (source.kind === "custom" && source.endpoint.url === url ? source.endpoint.apiKey : "");
+
+function mediaGenStep(inFile: FileMediaGenSettings, store: Store, writers: PreferenceWriters): ImportStep {
+  const here = store.mediaGenSettings();
+  const planned = mediaGenSettingsFrom(inFile, here);
+  return {
+    item: itemOf("mediaGen", planned.settings, here, defaultMediaGenSettings, planned.needs),
+    bringIn: () => {
+      const { settings } = mediaGenSettingsFrom(inFile, store.mediaGenSettings());
+      writers.mediaGen(settings);
+    },
+  };
+}
+
+function mediaGenSettingsFrom(inFile: FileMediaGenSettings, here: MediaGenSettings): { settings: MediaGenSettings; needs: string[] } {
+  const needs: string[] = [];
+  const endpointOf = (role: "server" | "videoServer", incoming: FileMediaProviderEndpoint | null): MediaProviderEndpoint | null => {
+    if (!incoming) return null;
+    const { provider, url, apiKey = "" } = incoming;
+    if (!isNeedsValue(apiKey)) return { provider, url, apiKey };
+    const existing = here[role];
+    const keyHere = existing && existing.provider === provider && existing.url === url ? existing.apiKey : "";
+    if (!keyHere) needs.push(`${role}: apiKey`);
+    return { provider, url, apiKey: keyHere };
+  };
+  const settings: MediaGenSettings = {
+    server: endpointOf("server", inFile.server),
+    videoServer: endpointOf("videoServer", inFile.videoServer),
+    defaultImageModel: inFile.defaultImageModel ?? "",
+    defaultVideoModel: inFile.defaultVideoModel ?? "",
+  };
+  return { settings, needs };
+}

@@ -2,6 +2,8 @@ import { memo, useMemo, useState, type Dispatch } from "react";
 import type { AppDocumentState, InstalledApp, OpenApp } from "../shared/apps.ts";
 import type { ShareCounts } from "../shared/shares.ts";
 import type { ShownFile } from "../shared/shown-file.ts";
+import type { MediaGeneration, MediaGenerationMode, MediaGenSettings, MediaModelsSnapshot } from "../shared/media-gen.ts";
+import type { MediaStudioIntent } from "./MediaStudio.tsx";
 import { latestPlan } from "../shared/timeline.ts";
 import { openPageShareDialog } from "./actions.ts";
 import { CanvasPanel, CanvasShown } from "./Canvas.tsx";
@@ -56,6 +58,13 @@ export function KeptCanvases({
   onHide,
   onPopOut,
   onDock,
+  mediaGenSettings,
+  mediaModels,
+  mediaGenerations,
+  mediaPreviews,
+  mediaStudioIntent,
+  onOpenMediaInStudio,
+  onOpenMediaSettings,
 }: {
   kept: OpenConversation[];
   shownId: string | null;
@@ -76,6 +85,13 @@ export function KeptCanvases({
   onHide?: () => void;
   onPopOut?: () => void;
   onDock?: () => void;
+  mediaGenSettings?: MediaGenSettings;
+  mediaModels?: MediaModelsSnapshot | null;
+  mediaGenerations?: MediaGeneration[];
+  mediaPreviews?: Record<string, string>;
+  mediaStudioIntent?: MediaStudioIntent | null;
+  onOpenMediaInStudio?: (generation: MediaGeneration, mode?: MediaGenerationMode) => void;
+  onOpenMediaSettings?: () => void;
 }) {
   const shownOnce = useShownOnce(shownId);
   const editsInCanvas = useEditsInCanvas();
@@ -102,6 +118,13 @@ export function KeptCanvases({
         onHide={onHide}
         onPopOut={onPopOut}
         onDock={onDock}
+        mediaGenSettings={mediaGenSettings}
+        mediaModels={mediaModels}
+        mediaGenerations={mediaGenerations}
+        mediaPreviews={mediaPreviews}
+        mediaStudioIntent={mediaStudioIntent}
+        onOpenMediaInStudio={onOpenMediaInStudio}
+        onOpenMediaSettings={onOpenMediaSettings}
       />
     ));
 }
@@ -125,6 +148,13 @@ const KeptCanvas = memo(function KeptCanvas({
   onHide,
   onPopOut,
   onDock,
+  mediaGenSettings,
+  mediaModels,
+  mediaGenerations,
+  mediaPreviews,
+  mediaStudioIntent,
+  onOpenMediaInStudio,
+  onOpenMediaSettings,
 }: {
   open: OpenConversation;
   shown: boolean;
@@ -144,6 +174,13 @@ const KeptCanvas = memo(function KeptCanvas({
   onHide?: () => void;
   onPopOut?: () => void;
   onDock?: () => void;
+  mediaGenSettings?: MediaGenSettings;
+  mediaModels?: MediaModelsSnapshot | null;
+  mediaGenerations?: MediaGeneration[];
+  mediaPreviews?: Record<string, string>;
+  mediaStudioIntent?: MediaStudioIntent | null;
+  onOpenMediaInStudio?: (generation: MediaGeneration, mode?: MediaGenerationMode) => void;
+  onOpenMediaSettings?: () => void;
 }) {
   const plan = useMemo(() => latestPlan(open.events), [open.events]);
   const edits = useMemo(() => (editsInCanvas ? editRequestsIn(open.events) : []), [open.events, editsInCanvas]);
@@ -181,6 +218,13 @@ const KeptCanvas = memo(function KeptCanvas({
           onHide={onHide}
           onPopOut={onPopOut}
           onDock={onDock}
+          mediaGenSettings={mediaGenSettings}
+          mediaModels={mediaModels}
+          mediaGenerations={mediaGenerations}
+          mediaPreviews={mediaPreviews}
+          mediaStudioIntent={shown ? mediaStudioIntent : null}
+          onOpenMediaInStudio={onOpenMediaInStudio}
+          onOpenMediaSettings={onOpenMediaSettings}
           sharedPages={sharedPages}
           onSharePage={sharesPages ? (itemId) => (onSharePage ? onSharePage(open.conversationId, itemId) : openPageShareDialog(open.conversationId, itemId, dispatch)) : undefined}
         />

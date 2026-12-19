@@ -1,0 +1,361 @@
+import type { HostProblem } from "./host-problems.ts";
+
+export type MediaProviderKind = "openai" | "gemini";
+
+export const GEMINI_DEFAULT_BASE_URL = "https://generativelanguage.googleapis.com/v1beta";
+
+export interface MediaProviderEndpoint {
+  provider: MediaProviderKind;
+  url: string;
+  apiKey: string;
+}
+
+export interface MediaGenSettings {
+  server: MediaProviderEndpoint | null;
+  videoServer: MediaProviderEndpoint | null;
+  defaultImageModel: string;
+  defaultVideoModel: string;
+}
+
+export const defaultMediaGenSettings: MediaGenSettings = {
+  server: null,
+  videoServer: null,
+  defaultImageModel: "",
+  defaultVideoModel: "",
+};
+
+const isHttpUrl = (value: string) => URL.canParse(value) && /^https?:$/.test(new URL(value).protocol);
+
+const mediaProviderKinds: readonly MediaProviderKind[] = ["openai", "gemini"];
+
+export function isMediaProviderConfigured(endpoint: MediaProviderEndpoint | null | undefined): boolean {
+  if (!endpoint) return false;
+  if (endpoint.provider === "gemini") return endpoint.apiKey.trim() !== "";
+  return endpoint.url.trim() !== "";
+}
+
+export function isMediaGenConfigured(settings: MediaGenSettings): boolean {
+  return isMediaProviderConfigured(settings.server) || isMediaProviderConfigured(settings.videoServer);
+}
+
+const endpointWithoutKey = (endpoint: MediaProviderEndpoint | null): MediaProviderEndpoint | null =>
+  endpoint ? { ...endpoint, apiKey: "" } : null;
+
+export const mediaGenSettingsWithoutKeys = (settings: MediaGenSettings): MediaGenSettings => ({
+  ...settings,
+  server: endpointWithoutKey(settings.server),
+  videoServer: endpointWithoutKey(settings.videoServer),
+});
+
+export function mediaProviderBaseUrl(endpoint: Pick<MediaProviderEndpoint, "provider" | "url">): string {
+  const trimmed = endpoint.url.trim().replace(/\/+$/, "");
+  if (endpoint.provider === "gemini") return trimmed || GEMINI_DEFAULT_BASE_URL;
+  if (!trimmed) return "";
+  return `${trimmed.replace(/(\/v1)+$/i, "")}/v1`;
+}
+
+type MediaEndpointRole = "server" | "videoServer";
+
+const PROVIDER_INVALID = {
+  server: "media-server-provider-invalid",
+  videoServer: "media-video-server-provider-invalid",
+} as const satisfies Record<MediaEndpointRole, HostProblem["code"]>;
+
+const ADDRESS_REQUIRED = {
+  server: "media-server-needs-address",
+  videoServer: "media-video-server-needs-address",
+} as const satisfies Record<MediaEndpointRole, HostProblem["code"]>;
+
+const ADDRESS_NOT_HTTP = {
+  server: "media-server-address-not-http",
+  videoServer: "media-video-server-address-not-http",
+} as const satisfies Record<MediaEndpointRole, HostProblem["code"]>;
+
+const API_KEY_REQUIRED = {
+  server: "media-server-needs-api-key",
+  videoServer: "media-video-server-needs-api-key",
+} as const satisfies Record<MediaEndpointRole, HostProblem["code"]>;
+
+function endpointProblem(role: MediaEndpointRole, endpoint: MediaProviderEndpoint | null): HostProblem | null {
+  if (!endpoint) return null;
+  if (!mediaProviderKinds.includes(endpoint.provider)) return { code: PROVIDER_INVALID[role] };
+  const url = endpoint.url.trim();
+  if (endpoint.provider === "openai") {
+    if (url === "") return { code: ADDRESS_REQUIRED[role] };
+    if (!isHttpUrl(url)) return { code: ADDRESS_NOT_HTTP[role] };
+    return null;
+  }
+  if (url !== "" && !isHttpUrl(url)) return { code: ADDRESS_NOT_HTTP[role] };
+  if (endpoint.apiKey.trim() === "") return { code: API_KEY_REQUIRED[role] };
+  return null;
+}
+
+export function mediaGenSettingsProblem(settings: MediaGenSettings): HostProblem | null {
+  return endpointProblem("server", settings.server) ?? endpointProblem("videoServer", settings.videoServer);
+}
+
+export type MediaKind = "image" | "video";
+export type MediaGenerationMode = "generate" | "edit" | "t2v" | "i2v";
+export type MediaGenerationState = "queued" | "generating" | "ready" | "failed" | "cancelled";
+export type GeminiModelMethod = "generateContent" | "predict" | "predictLongRunning" | "interactions";
+
+export interface DiscoveredMediaCapabilities {
+  // Image
+  imageGeneration?: boolean;
+  imageEdit?: boolean;
+  imageEditMask?: boolean;
+  imageTransparent?: boolean;
+  imageMaxBatch?: number;
+  imageMaxRefImages?: number;
+  imageSizeMultiple?: number;
+  imageDefaultSize?: string;
+  imageDefaultSteps?: number;
+  imageMaxSteps?: number;
+  imageFixedSteps?: number;
+  imageNegativePrompt?: boolean;
+  imageDefaultGuidance?: number;
+  imageRecommendedSteps?: [number, number];
+  imageRecommendedGuidance?: [number, number];
+  // Video
+  videoGeneration?: boolean;
+  videoDefaultSize?: string;
+  videoMinFrames?: number;
+  videoMaxFrames?: number;
+  videoFrameStep?: number;
+  videoFpsNum?: number;
+  videoFpsDen?: number;
+  videoImageCond?: boolean;
+  videoKeyframes?: boolean;
+  videoMaxRefImages?: number;
+  videoGuideAudio?: boolean;
+  videoDefaultSteps?: number;
+  videoMaxSteps?: number;
+  videoFixedSteps?: number;
+  videoLatentUpscaleMax?: number;
+  videoRecommendedSteps?: [number, number];
+  videoRecommendedGuidance?: [number, number];
+}
+
+export interface DiscoveredMediaModel {
+  id: string;
+  label?: string;
+  ownedBy?: string;
+  provider: MediaProviderKind;
+  source: "shared" | "video";
+  kinds: MediaKind[];
+  capabilities: DiscoveredMediaCapabilities;
+  geminiMethod?: GeminiModelMethod;
+}
+
+export interface MediaModelsSnapshot {
+  models: DiscoveredMediaModel[];
+  fetchedAt: number;
+  error: string | null;
+  videoError?: string | null;
+}
+
+export type MediaGenerationCaller = "studio" | "agent" | "slash";
+
+export interface MediaGeneration {
+  id: string;
+  kind: MediaKind;
+  mode: MediaGenerationMode;
+  state: MediaGenerationState;
+  progress: number | null;
+  progressText: string | null;
+  prompt: string;
+  negativePrompt: string | null;
+  model: string;
+  provider: MediaProviderKind;
+  size: string | null;
+  aspectRatio: string | null;
+  seconds: number | "auto" | null;
+  steps: number | null;
+  guidanceScale: number | null;
+  seed: number | null;
+  background: "auto" | "transparent" | "opaque" | null;
+  decoder: string | null;
+  latentUpscale: number | null;
+  sourceMediaId: string | null;
+  sourceLabel: string | null;
+  remoteJobId: string | null;
+  remoteEndpointSource: "shared" | "video";
+  fileName: string | null;
+  mimeType: string | null;
+  byteSize: number | null;
+  hasThumbnail: boolean;
+  savedPaths: string[];
+  workspaceId: string | null;
+  conversationId: string | null;
+  canvasItemId: string | null;
+  caller: MediaGenerationCaller;
+  resumeConversation: boolean;
+  saveToOnComplete: string | null;
+  error: string | null;
+  createdAt: number;
+  completedAt: number | null;
+}
+
+export interface MediaGenerateInput {
+  kind: MediaKind;
+  mode?: MediaGenerationMode;
+  prompt: string;
+  model?: string;
+  size?: string;
+  aspectRatio?: string;
+  seconds?: number | "auto";
+  steps?: number;
+  guidanceScale?: number;
+  negativePrompt?: string;
+  seed?: number;
+  background?: "auto" | "transparent" | "opaque";
+  outputFormat?: "png" | "webp" | "jpeg";
+  decoder?: string;
+  latentUpscale?: number;
+  referenceMediaId?: string;
+  referenceMediaIds?: string[];
+  referenceImageIds?: string[];
+  referenceUploadId?: string;
+  lastFrameMediaId?: string;
+  lastFrameUploadId?: string;
+  maskMediaId?: string;
+  maskUploadId?: string;
+  maskDataUrl?: string;
+  referenceDataUrl?: string;
+  lastFrameDataUrl?: string;
+  workspaceId?: string;
+  conversationId?: string;
+  saveTo?: string;
+  title?: string;
+  resume?: boolean;
+  caller?: MediaGenerationCaller;
+}
+
+export const MEDIA_ID_PATTERN = /^[a-z0-9_-]{8,64}$/i;
+
+export const isMediaId = (id: string) => MEDIA_ID_PATTERN.test(id);
+
+export function mediaFilenameSlug(prompt: string, fallback = "media"): string {
+  const slug = prompt
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "")
+    .slice(0, 48)
+    .replace(/-+$/g, "");
+  return slug || fallback;
+}
+
+export const IMAGE_COMMAND = "image";
+export const VIDEO_COMMAND = "video";
+
+export interface ParsedMediaSlashArgs {
+  kind: MediaKind;
+  prompt: string;
+  model?: string;
+  size?: string;
+  aspectRatio?: string;
+  seconds?: number | "auto";
+  steps?: number;
+  guidanceScale?: number;
+  seed?: number;
+  background?: "auto" | "transparent" | "opaque";
+  negativePrompt?: string;
+}
+
+const SLASH_OPTION_PATTERN = /(?:^|\s)([a-zA-Z_][a-zA-Z0-9_]*)=(?:"((?:\\.|[^"\\])*)"|'((?:\\.|[^'\\])*)'|(\S+))/g;
+const IMAGE_TOKEN_PATTERN = /\[Image #\d+\]/gi;
+
+const unescapeQuoted = (value: string) => value.replace(/\\(["'\\])/g, "$1");
+
+const VALID_BACKGROUNDS = new Set<NonNullable<ParsedMediaSlashArgs["background"]>>(["auto", "transparent", "opaque"]);
+
+export function parseMediaSlashArgs(kind: MediaKind, raw: string): ParsedMediaSlashArgs {
+  const parsed: ParsedMediaSlashArgs = { kind, prompt: "" };
+  const promptParts: string[] = [];
+  let cursor = 0;
+
+  for (const match of raw.matchAll(SLASH_OPTION_PATTERN)) {
+    const start = match.index ?? 0;
+    const rawKey = match[1]!.toLowerCase();
+    const value =
+      match[2] !== undefined ? unescapeQuoted(match[2]) : match[3] !== undefined ? unescapeQuoted(match[3]) : match[4]!;
+    const applied = applySlashOption(parsed, rawKey, value);
+    if (!applied) continue;
+    promptParts.push(raw.slice(cursor, start));
+    cursor = start + match[0].length;
+  }
+  promptParts.push(raw.slice(cursor));
+
+  parsed.prompt = promptParts
+    .join(" ")
+    .replace(IMAGE_TOKEN_PATTERN, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+
+  return parsed;
+}
+
+function applySlashOption(target: ParsedMediaSlashArgs, key: string, value: string): boolean {
+  const trimmed = value.trim();
+  switch (key) {
+    case "size":
+      if (!trimmed) return false;
+      target.size = trimmed;
+      return true;
+    case "aspect":
+    case "aspect_ratio":
+    case "aspectratio":
+      if (!trimmed) return false;
+      target.aspectRatio = trimmed;
+      return true;
+    case "seconds":
+    case "duration": {
+      if (trimmed.toLowerCase() === "auto") {
+        target.seconds = "auto";
+        return true;
+      }
+      const num = Number(trimmed);
+      if (!Number.isFinite(num) || num <= 0) return false;
+      target.seconds = num;
+      return true;
+    }
+    case "steps": {
+      const num = Number(trimmed);
+      if (!Number.isInteger(num) || num <= 0) return false;
+      target.steps = num;
+      return true;
+    }
+    case "seed": {
+      const num = Number(trimmed);
+      if (!Number.isInteger(num)) return false;
+      target.seed = num;
+      return true;
+    }
+    case "cfg":
+    case "guidance":
+    case "guidance_scale": {
+      const num = Number(trimmed);
+      if (!Number.isFinite(num) || num < 0) return false;
+      target.guidanceScale = num;
+      return true;
+    }
+    case "model":
+      if (!trimmed) return false;
+      target.model = trimmed;
+      return true;
+    case "bg":
+    case "background": {
+      const normalized = trimmed.toLowerCase() as NonNullable<ParsedMediaSlashArgs["background"]>;
+      if (!VALID_BACKGROUNDS.has(normalized)) return false;
+      target.background = normalized;
+      return true;
+    }
+    case "negative":
+    case "neg":
+    case "negative_prompt":
+      target.negativePrompt = value;
+      return true;
+    default:
+      return false;
+  }
+}

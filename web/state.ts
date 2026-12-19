@@ -18,6 +18,7 @@ import { inSidebarOrder } from "../shared/sidebar-order.ts";
 import { withStreamedEvent } from "../shared/timeline.ts";
 import { defaultVoiceSettings, type VoiceSettings } from "../shared/voice.ts";
 import type { VoiceEngineStatus } from "../shared/voice-engine.ts";
+import { defaultMediaGenSettings, type MediaGeneration, type MediaGenSettings, type MediaModelsSnapshot } from "../shared/media-gen.ts";
 import { lastsUntilOpened } from "../shared/waiting.ts";
 import type { WorkspaceIcon } from "../shared/workspace-icon.ts";
 import { describedText, hostErrorText } from "./host-error.ts";
@@ -93,7 +94,7 @@ export type Overlay =
   | { kind: "settings"; page?: SettingsPage };
 
 /** A part of Settings to open at, rather than at the top. */
-export type SettingsPage = "appearance" | "conversations" | "transcript" | "templates" | "files" | "host" | "voice" | "terminal" | "canvas" | "layout" | "devices" | "notifications" | "transfer" | "about";
+export type SettingsPage = "appearance" | "conversations" | "transcript" | "templates" | "files" | "host" | "voice" | "media" | "terminal" | "canvas" | "layout" | "devices" | "notifications" | "transfer" | "about";
 
 export type DevicesListed = Extract<ServerMessage, { type: "devices.listed" }>;
 
@@ -201,6 +202,8 @@ export interface AppState {
   selectedJoinedRoom: { machineId: string; roomId: string | null } | null;
   /** The workspace-less plugin tool shown inline in the main pane instead of a conversation or room. */
   selectedToolPlugin: string | null;
+  /** Whether the built-in Media Studio is shown inline in the main pane when no conversation is open. */
+  selectedMediaStudio: boolean;
   /** The shown room's messages and threads, and the pages and questions of its canvas, once the host sent them. */
   roomTimeline: (RoomTimelineWithCanvas & { roomId: string }) | null;
   /** Who is in the shown room now, and who of them writes there, once the host said. */
@@ -253,6 +256,10 @@ export interface AppState {
   you: string | null;
   voiceSettings: VoiceSettings;
   voiceEngine: VoiceEngineStatus;
+  mediaGenSettings: MediaGenSettings;
+  mediaModels: MediaModelsSnapshot | null;
+  mediaGenerations: MediaGeneration[];
+  mediaPreviews: Record<string, string>;
   /** The agents the host's machine has a program for, which a new profile can run. */
   installedAgents: HarnessId[];
   /** The version of the host serving this page. */
@@ -329,6 +336,7 @@ export type AppAction =
   | { type: "keep-side-chats"; conversationIds: string[] }
   | { type: "select-room"; roomId: string }
   | { type: "select-tool"; plugin: string }
+  | { type: "select-media-studio" }
   | { type: "select-knock"; machineId: string; roomId: string }
   | { type: "select-joined-room"; machineId: string; roomId: string | null }
   | { type: "leave-joined-room"; machineId: string; roomId: string }
@@ -354,7 +362,7 @@ export type AppAction =
   | { type: "dismiss-reminder-undo" };
 
 /** Nothing of someone else's machine or a global plugin tool is shown in the main pane. */
-const NOTHING_ELSEWHERE = { selectedKnock: null, selectedJoinedRoom: null, broughtWorkShown: null, selectedToolPlugin: null } satisfies Partial<AppState>;
+const NOTHING_ELSEWHERE = { selectedKnock: null, selectedJoinedRoom: null, broughtWorkShown: null, selectedToolPlugin: null, selectedMediaStudio: false } satisfies Partial<AppState>;
 
 export const initialState: AppState = {
   workspaces: [],
@@ -420,6 +428,10 @@ export const initialState: AppState = {
   you: null,
   voiceSettings: defaultVoiceSettings,
   voiceEngine: { setup: { state: "unsupported", reason: "" }, servers: { speech: "stopped", voiceModel: "stopped", speaking: "stopped" }, onDisk: [], memoryBytes: 0 },
+  mediaGenSettings: defaultMediaGenSettings,
+  mediaModels: null,
+  mediaGenerations: [],
+  mediaPreviews: {},
   installedAgents: [],
   version: "",
   canvasAssetsOrigin: "",
@@ -518,6 +530,13 @@ const selectTool = (state: AppState, plugin: string): AppState => ({
   ...NOTHING_ELSEWHERE,
   selectedConversationId: null,
   selectedToolPlugin: plugin,
+});
+
+const selectMediaStudio = (state: AppState): AppState => ({
+  ...leavingRoom(state),
+  ...NOTHING_ELSEWHERE,
+  selectedConversationId: null,
+  selectedMediaStudio: true,
 });
 
 const selectKnock = (state: AppState, machineId: string, roomId: string): AppState => ({ ...leavingRoom(state), ...NOTHING_ELSEWHERE, selectedConversationId: null, selectedKnock: { machineId, roomId } });
@@ -697,6 +716,8 @@ function applyServerMessage(state: AppState, message: ServerMessage): AppState {
         terminalShells: message.terminalShells ?? UNKNOWN_TERMINAL_SHELLS,
         machineName: message.machineName ?? null,
         computerName: message.computerName ?? "",
+        mediaGenSettings: message.mediaGenSettings ?? state.mediaGenSettings,
+        mediaModels: message.mediaModels !== undefined ? message.mediaModels : state.mediaModels,
         pushRelay: message.pushRelay,
         gifSearch: message.gifSearch ?? DEFAULT_GIF_SEARCH_SETTING,
         avatar: message.avatar,
@@ -1173,6 +1194,35 @@ function applyServerMessage(state: AppState, message: ServerMessage): AppState {
     case "room.brought-stop":
     case "machine.agent-brought":
       return state;
+    case "media.settings":
+      return { ...state, mediaGenSettings: message.settings, mediaModels: message.models };
+    case "media.models":
+      return { ...state, mediaModels: message.models };
+    case "media.list":
+      return { ...state, mediaGenerations: [...message.generations].sort((a, b) => b.createdAt - a.createdAt) };
+    case "media.update": {
+      const generation = message.generation;
+      const mediaGenerations = [generation, ...state.mediaGenerations.filter(({ id }) => id !== generation.id)].sort((a, b) => b.createdAt - a.createdAt);
+      const keepPreview = generation.state === "generating" || generation.state === "queued";
+      if (keepPreview || !(generation.id in state.mediaPreviews)) {
+        return { ...state, mediaGenerations };
+      }
+      const { [generation.id]: _dropped, ...mediaPreviews } = state.mediaPreviews;
+      return { ...state, mediaGenerations, mediaPreviews };
+    }
+    case "media.preview":
+      return { ...state, mediaPreviews: { ...state.mediaPreviews, [message.id]: message.dataUrl } };
+    case "media.deleted": {
+      const mediaGenerations = state.mediaGenerations.filter(({ id }) => id !== message.id);
+      if (!(message.id in state.mediaPreviews)) return { ...state, mediaGenerations };
+      const { [message.id]: _dropped, ...mediaPreviews } = state.mediaPreviews;
+      return { ...state, mediaGenerations, mediaPreviews };
+    }
+    case "media.saved":
+      return {
+        ...state,
+        mediaGenerations: state.mediaGenerations.map((gen) => (gen.id === message.id ? { ...gen, savedPaths: message.savedPaths } : gen)),
+      };
     case "brought-agents.listed":
       return { ...state, broughtAgents: message.agents, broughtTasks: message.tasks };
     default: {
@@ -1197,7 +1247,7 @@ export function reducer(state: AppState, action: AppAction): AppState {
       return { ...state, heldTurnTimes: action.held ? turnTimesOf(state.conversations) : null };
     case "select":
       return {
-        ...(action.conversationId === state.selectedConversationId && state.selectedKnock === null && state.selectedJoinedRoom === null && state.selectedToolPlugin === null
+        ...(action.conversationId === state.selectedConversationId && state.selectedKnock === null && state.selectedJoinedRoom === null && state.selectedToolPlugin === null && !state.selectedMediaStudio
           ? state
           : selectShowing(state, action.conversationId)),
         conversationsPicked: state.conversationsPicked + 1,
@@ -1210,6 +1260,8 @@ export function reducer(state: AppState, action: AppAction): AppState {
       return selectRoom(state, action.roomId);
     case "select-tool":
       return selectTool(state, action.plugin);
+    case "select-media-studio":
+      return selectMediaStudio(state);
     case "select-knock":
       return selectKnock(state, action.machineId, action.roomId);
     case "select-joined-room":

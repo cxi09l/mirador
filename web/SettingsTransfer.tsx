@@ -32,6 +32,7 @@ const preferenceNames: Record<string, string> = {
   pluginWorkspaceDefaults: t.plugins.workspaceDefaults,
   sandboxBaseImage: t.settings.sandboxes.defaultBaseImage,
   voice: t.labels.settingsPage.voice,
+  mediaGen: t.media.settings.transferLabel,
 };
 
 const fieldNames: Record<string, string> = {

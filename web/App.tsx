@@ -30,6 +30,7 @@ import { ChatPanel } from "./Chat.tsx";
 import { inDesktopApp } from "./desktop-bridge.ts";
 import { ConversationWithSide, NewSideChat, SelectionActions, SideChatCanvasSwitch, SideChatColumn, timelineSelection } from "./SideChat.tsx";
 import { useSideChatCanvas } from "./side-chat-canvas.ts";
+import { attachImageIdsToComposer } from "./tab-handoffs.ts";
 import { addToComposer, askInSideChat, closeSideChat, forgetSideChatsOfDeleted, newSideChatMayChangeFiles, selectingBeside, toggleSideChat, useSideChatsShown, type SideChatShown } from "./side-chats.ts";
 import { connection, type ConnectionStatus } from "./connection.ts";
 import { useClosesAsDialog } from "./desktop-close.ts";
@@ -56,7 +57,9 @@ import { noticesThrough } from "./notices.ts";
 import { SearchDialog } from "./Search.tsx";
 import { hints } from "./hints.ts";
 import { t } from "./i18n/index.ts";
-import { canOpenItemWindows, openPluginWindow, useCanOpenItemWindows } from "./item-window.ts";
+import { canOpenItemWindows, openMediaWindow, openPluginWindow, useCanOpenItemWindows } from "./item-window.ts";
+import { MediaStudio, type MediaStudioIntent } from "./MediaStudio.tsx";
+import type { MediaGenerationMode } from "../shared/media-gen.ts";
 import { launchLabel } from "./launch-label.ts";
 import { useProgramRequest } from "./program-request.ts";
 import { shownTitle } from "./shown-title.ts";
@@ -121,7 +124,7 @@ function joinedRoomFromHash(hash = location.hash) {
 const joinedRoomHash = ({ machineId, roomId }: NonNullable<AppState["selectedJoinedRoom"]>) => (roomId ? `#/j/${machineId}/${roomId}` : `#/j/${machineId}`);
 
 /** What shows something else in this computer's own panes. */
-const SELECTIONS: readonly AppAction["type"][] = ["select", "select-room", "select-tool", "select-knock", "select-joined-room"];
+const SELECTIONS: readonly AppAction["type"][] = ["select", "select-room", "select-tool", "select-media-studio", "select-knock", "select-joined-room"];
 
 export function useConnectionStatus() {
   const [status, setStatus] = useState<ConnectionStatus>(connection.status);
@@ -211,6 +214,7 @@ interface PanesInPalette {
   setFullscreen: (pane: PaneId | null) => void;
   swap: (first: PaneId, second: PaneId) => void;
   resetLayout: () => void;
+  openMediaStudio: () => void;
 }
 
 /** Enough of a conversation's turns to name in the palette; every message keeps its own button, however long the history is. */
@@ -436,6 +440,7 @@ function paletteEntries(
     { id: "profiles", label: words.profiles, kind: "action", run: () => dispatch({ type: "open-overlay", overlay: { kind: "profiles" } }) },
     { id: "machines", label: words.machines, kind: "action", run: () => dispatch({ type: "open-overlay", overlay: { kind: "machines" } }) },
     { id: "plugins", label: words.plugins, kind: "action", run: () => dispatch({ type: "open-overlay", overlay: { kind: "plugins" } }) },
+    { id: "media-studio", label: t.media.studio.title, kind: "action", run: panes.openMediaStudio },
     { id: "settings", label: words.settings, kind: "action", run: () => dispatch({ type: "open-overlay", overlay: { kind: "settings" } }) },
     { id: "help", label: words.keyboardShortcuts, kind: "action", run: () => dispatch({ type: "open-overlay", overlay: { kind: "help" } }) },
     { id: "restart-host", label: words.restartHost, detail: words.runsCodeAsItIsNow, kind: "action", run: restartHost },
@@ -639,6 +644,34 @@ export function App() {
         ? latestCanvasNews(state.roomTimeline.canvas, roomAppsForNews, state.roomTimeline.roomId)
         : undefined;
   const [roomItemToShow, setRoomItemToShow] = useState<{ roomId: string; itemId: string } | null>(null);
+  const [mediaStudioIntent, setMediaStudioIntent] = useState<MediaStudioIntent | null>(null);
+  const mediaStudioNonce = useRef(0);
+  const latestChangeLayout = useRef(changeLayout);
+  latestChangeLayout.current = changeLayout;
+  const openMediaStudio = useCallback(
+    (mode?: MediaGenerationMode) => {
+      const cur = latestState.current;
+      const activeConversation = cur.selectedConversationId !== null && cur.selectedRoomId === null && cur.selectedToolPlugin === null && !cur.selectedMediaStudio;
+      mediaStudioNonce.current += 1;
+      setMediaStudioIntent({ nonce: mediaStudioNonce.current, mode });
+      if (activeConversation) {
+        if (latestCanvasPoppedOut.current) {
+          openMediaWindow();
+          return;
+        }
+        latestChangeLayout.current((current) => {
+          const revealed = inView(current, "canvas") ? current : toggledInView(current, "canvas");
+          return revealed.fullscreen && revealed.fullscreen !== "canvas" ? { ...revealed, fullscreen: null } : revealed;
+        });
+        return;
+      }
+      dispatch({ type: "select-media-studio" });
+    },
+    [dispatch],
+  );
+  const openMediaSettings = useCallback(() => {
+    dispatch({ type: "open-overlay", overlay: { kind: "settings", page: "media" } });
+  }, [dispatch]);
   const openOnRoomCanvas = (roomId: string, itemId: string) => {
     if (latestCanvasPoppedOut.current) {
       sendCanvasSync({ kind: "open-room-item", roomId, itemId });
@@ -748,6 +781,16 @@ export function App() {
           const added = addToComposer(message.conversationId, message.text);
           sendCanvasSync({
             kind: "add-to-composer-result",
+            requestId: message.requestId,
+            ok: added,
+            ...(added ? {} : { error: "The conversation's composer isn't open." }),
+          });
+          break;
+        }
+        case "attach-images": {
+          const added = attachImageIdsToComposer(message.conversationId, message.imageIds);
+          sendCanvasSync({
+            kind: "attach-images-result",
             requestId: message.requestId,
             ok: added,
             ...(added ? {} : { error: "The conversation's composer isn't open." }),
@@ -1124,6 +1167,7 @@ export function App() {
       : state.selectedToolPlugin !== null && state.selectedToolPlugin in state.pluginWindows
         ? state.selectedToolPlugin
         : null;
+  const shownMediaStudio = !shownMachine && !conversation && !shownRoom && !shownTool && state.selectedMediaStudio;
   const joinedRoomIsOpen = showsMachinesHere() && state.machines.some(({ id, asPerson }) => asPerson && id === state.selectedJoinedRoom?.machineId);
   const shownKnock = knocksOf(state.machines).find(({ machine, knock }) => machine.id === state.selectedKnock?.machineId && knock.roomId === state.selectedKnock.roomId);
   const showCanvas = !canvasPoppedOut && canvasVisible && conversation !== null && open !== null;
@@ -1155,6 +1199,12 @@ export function App() {
           onCloseFile={closeShownFile}
           onHide={hideCanvas}
           onPopOut={canPopOutCanvas ? popOutCanvasWithoutDrop : undefined}
+          mediaGenSettings={state.mediaGenSettings}
+          mediaModels={state.mediaModels}
+          mediaGenerations={state.mediaGenerations}
+          mediaPreviews={state.mediaPreviews}
+          mediaStudioIntent={mediaStudioIntent}
+          onOpenMediaSettings={openMediaSettings}
         />
         {shownRoom && (
           <RoomCanvas
@@ -1232,6 +1282,9 @@ export function App() {
           promptTemplates={state.promptTemplates}
           voiceSettings={state.voiceSettings}
           voiceEngine={state.voiceEngine}
+          mediaGenSettings={state.mediaGenSettings}
+          mediaModels={state.mediaModels}
+          onOpenMediaStudio={openMediaStudio}
           userPicture={state.avatar}
           people={state.people}
           ownerId={state.ownerId}
@@ -1276,6 +1329,9 @@ export function App() {
                           promptTemplates={state.promptTemplates}
                           voiceSettings={state.voiceSettings}
                           voiceEngine={state.voiceEngine}
+                          mediaGenSettings={state.mediaGenSettings}
+                          mediaModels={state.mediaModels}
+                          onOpenMediaStudio={openMediaStudio}
                           userPicture={state.avatar}
                           people={state.people}
                           ownerId={state.ownerId}
@@ -1341,9 +1397,42 @@ export function App() {
           status={status}
           onPopOut={canPopOutCanvas ? openPluginWindow : undefined}
         />
+        {shownMediaStudio && (
+          <div className="plugin-tool-pane media-studio-main-pane">
+            <header className="tool-pane-bar" data-pane-bar>
+              <LayoutToggles />
+              <span className="tool-pane-heading">
+                <span className="media-studio-tool-icon" aria-hidden="true">✦</span>
+                <h2>{t.media.studio.title}</h2>
+              </span>
+              {canPopOutCanvas && (
+                <button
+                  type="button"
+                  className="icon tool-pane-popout"
+                  aria-label={t.media.studio.popOut}
+                  data-hint={t.media.studio.popOut}
+                  onClick={openMediaWindow}
+                >
+                  ↗
+                </button>
+              )}
+            </header>
+            <div className="tool-pane-body">
+              <MediaStudio
+                settings={state.mediaGenSettings}
+                models={state.mediaModels}
+                generations={state.mediaGenerations}
+                previews={state.mediaPreviews}
+                intent={mediaStudioIntent}
+                onOpenSettings={openMediaSettings}
+              />
+            </div>
+          </div>
+        )}
         {!(conversation && open) &&
           !shownRoom &&
           !shownTool &&
+          !shownMediaStudio &&
           (shownKnock ? (
             <KnockView {...shownKnock} />
           ) : state.profiles.length === 0 ? (
@@ -1384,7 +1473,12 @@ export function App() {
       >
         {!sidebarHidden && (
           <>
-            <Sidebar state={state} dispatch={dispatch} onOpenJoinedRoom={showsMachinesHere() ? openJoinedRoom : undefined} />
+            <Sidebar
+              state={state}
+              dispatch={dispatch}
+              onOpenJoinedRoom={showsMachinesHere() ? openJoinedRoom : undefined}
+              onOpenMediaStudio={() => openMediaStudio()}
+            />
             <Splitter
               label={t.shell.panes.resizeSidebar}
               share={sidebarWidth / layoutWidth}
@@ -1493,6 +1587,7 @@ export function App() {
               setFullscreen,
               swap: (first, second) => changeLayout((current) => swapPanes(current, first, second)),
               resetLayout: () => state.selectedConversationId && conversationLayouts.reset(state.selectedConversationId),
+              openMediaStudio: () => openMediaStudio(),
             },
             showMachine,
           )}
@@ -1590,6 +1685,8 @@ export function App() {
           ownerId={state.ownerId}
           voiceSettings={state.voiceSettings}
           voiceEngine={state.voiceEngine}
+          mediaGenSettings={state.mediaGenSettings}
+          mediaModels={state.mediaModels}
           profiles={state.profiles}
           workspaces={state.workspaces}
           rooms={state.rooms}

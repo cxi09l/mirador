@@ -9,6 +9,7 @@ import type {
 import type { ConversationReply, PluginItemPlacement, StatuslineChip } from "./canvas-plugins.ts";
 import type { MachineEditorSetting } from "./editors.ts";
 import type { HostProblem } from "./host-problems.ts";
+import type { MediaGeneration } from "./media-gen.ts";
 import type { Reminder } from "./reminders.ts";
 import type { EditDiff } from "./review.ts";
 import type { SandboxSetting } from "./sandbox.ts";
@@ -1157,7 +1158,7 @@ export interface CanvasAnswer {
   answeredBy?: string;
 }
 
-export type CanvasItemKind = "show" | "ask" | "plugin";
+export type CanvasItemKind = "show" | "ask" | "plugin" | "media";
 
 /** What every canvas item carries, whatever its kind. */
 /** Where a room's agent was when it made a page or question: the room message its turn answered, and the number of the room's latest message by then. */
@@ -1245,4 +1246,10 @@ export interface PluginCanvasItem extends CanvasItemBase {
   roomSetting?: string;
 }
 
-export type CanvasItem = ShowItem | AskItem | PluginCanvasItem;
+export interface MediaCanvasItem extends CanvasItemBase {
+  kind: "media";
+  generationId: string;
+  generation: MediaGeneration;
+}
+
+export type CanvasItem = ShowItem | AskItem | PluginCanvasItem | MediaCanvasItem;

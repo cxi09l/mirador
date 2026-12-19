@@ -339,6 +339,8 @@ export const chat: Messages["chat"] = {
     later: "Félreteszi ezt a beszélgetést egy időpontig: /later tomorrow 9, utána egy jegyzet, ha kell",
     remind: "Emlékeztet erre a beszélgetésre egy időpontban, a listában hagyva: /remind 3h",
     btw: "Kérdezz erről a beszélgetésről egy mellékszálban, megszakítás nélkül: /btw kérdés",
+    image: "Kép generálása vagy szerkesztése a vásznon: /image leírás",
+    video: "Videó generálása a vásznon: /video leírás",
     plugin: "Bővítmények telepítése, engedélyezése és letiltása egy terminállapon",
     hooks: "A parancsok, amelyeket a Claude Code az ágens körül futtat: megnézheted és módosíthatod egy terminállapon",
     permissions: "Mit tehet az ágens kérdezés nélkül: megnézheted és módosíthatod egy terminállapon",
@@ -348,6 +350,10 @@ export const chat: Messages["chat"] = {
     help: "A Claude Code saját súgója egy terminállapon",
     ide: "A Claude Code csatlakoztatása egy szerkesztőhöz egy terminállapon",
     "terminal-setup": "Egy terminál billentyűinek beállítása a Claude Code-hoz egy terminállapon",
+  },
+  mediaCommands: {
+    notConfigured: "A médiagenerálás még nincs beállítva. Állíts be egy szervert a Beállítások > Média menüpontban.",
+    emptyPrompt: "Adj meg egy leírást a parancs után, vagy futtasd argumentumok nélkül a Média Stúdió megnyitásához.",
   },
   duration: {
     seconds: (seconds) => `${seconds} mp`,

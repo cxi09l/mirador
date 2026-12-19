@@ -1,7 +1,7 @@
 import type { ToolCallUpdate } from "@agentclientprotocol/sdk/unstable";
 import type { AskOption, AskQuestion, StoredEvent } from "../../shared/model.ts";
 import { mcpArgumentsOf, toolNameOf, useToolPayloadOf } from "../../shared/tool-title.ts";
-import { canvasToolName, USE_TOOL_TOOL } from "./tool-names.ts";
+import { canvasToolName, MEDIA_CANVAS_TOOLS, USE_TOOL_TOOL } from "./tool-names.ts";
 import type { LoadedSession } from "../conversations.ts";
 import type { Store } from "../store.ts";
 import type { CanvasPlugins } from "./plugins.ts";
@@ -68,6 +68,8 @@ export async function rebuildCanvas(conversationId: string, events: StoredEvent[
       const shownBefore = pagesSinceQuestion.filter(({ userMessagesBefore }) => userMessagesBefore === call.userMessagesBefore).map(({ id }) => id);
       canvas.restoreAsk(conversationId, withSomethingElse(request), { shownBefore, toolResult: call.result, nextUserMessage: call.nextUserMessage });
       pagesSinceQuestion = [];
+    } else if (MEDIA_CANVAS_TOOLS.includes(call.tool)) {
+      continue;
     } else {
       await plugins.replay(conversationId, call.tool, call.input);
     }

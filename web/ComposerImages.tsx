@@ -11,6 +11,7 @@ import {
   discardRoomImages,
   imageFilesIn,
   imagesToPaste,
+  nextNumber,
   placeholder,
   referencedAttachments,
   restoredDraft,
@@ -79,6 +80,22 @@ export function useComposerImages(
     /** Images picked with the attach button. */
     onPicked(images: File[]) {
       if (images.length > 0) attach(images);
+    },
+    /** Already-uploaded image ids relayed from a popped-out canvas window. */
+    onUploaded(imageIds: string[]) {
+      if (imageIds.length === 0) return;
+      const takenNumbers = [
+        ...readDraftAttachments(conversationId).map(({ number }) => number),
+        ...draftUploads.stateOf(conversationId).uploadingNumbers,
+      ];
+      const tokens: string[] = [];
+      for (const imageId of imageIds) {
+        const number = nextNumber(takenNumbers);
+        takenNumbers.push(number);
+        addDraftAttachment(conversationId, { number, imageId });
+        tokens.push(`${placeholder(number)} `);
+      }
+      insertAtCaret(textarea.current, setText, tokens.join(""));
     },
     detach(attachment: Attachment) {
       setText((current) => withoutPlaceholder(current, attachment.number));

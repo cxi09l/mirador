@@ -7,6 +7,7 @@ import type { HostProblem } from "./host-problems.ts";
 import type { RoomInviteConnect } from "./machines.ts";
 import type { SandboxSetting } from "./sandbox.ts";
 import type { CustomEndpoint, ReplyVoiceSource, VoiceModelSource, VoiceSettings, VoiceSource } from "./voice.ts";
+import type { MediaGenSettings, MediaProviderEndpoint } from "./media-gen.ts";
 
 /** A change that older Miradors would read wrong raises it, and the reader then brings older files up to date. */
 export const SETTINGS_SCHEMA_VERSION = 1;
@@ -99,6 +100,13 @@ export type FileVoiceSettings = Omit<VoiceSettings, "recognition" | "voiceModel"
   replyVoice: WithFileEndpoint<ReplyVoiceSource>;
 };
 
+export type FileMediaProviderEndpoint = Omit<MediaProviderEndpoint, "apiKey"> & { apiKey?: string | NeedsValue };
+
+export type FileMediaGenSettings = Omit<MediaGenSettings, "server" | "videoServer"> & {
+  server: FileMediaProviderEndpoint | null;
+  videoServer: FileMediaProviderEndpoint | null;
+};
+
 export interface FilePreferences {
   canvasUse?: CanvasUse;
   keepDeletedCanvas?: KeepDeletedCanvas;
@@ -120,6 +128,7 @@ export interface FilePreferences {
   /** The base image of the sandboxes that name none of their own; null for Mirador's own. */
   sandboxBaseImage?: string | null;
   voice?: FileVoiceSettings;
+  mediaGen?: FileMediaGenSettings;
 }
 
 /** What `mirador export-settings` writes and `mirador import-settings` reads, and the config file Mirador reads as it starts. */

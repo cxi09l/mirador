@@ -1,0 +1,309 @@
+import type { McpServer, ServerContext } from "@modelcontextprotocol/server";
+import * as z from "zod/v4";
+import { isMediaId, type MediaGeneration } from "../../shared/media-gen.ts";
+import type { HarnessId } from "../../shared/model.ts";
+import { ANTIGRAVITY_ASK_WAIT_MS, DEEPSEEK_ASK_WAIT_MS } from "../config.ts";
+import type { MediaGenService } from "../media-gen.ts";
+import type { Store } from "../store.ts";
+import { withProgressHeartbeat } from "./progress-heartbeat.ts";
+import { EDIT_IMAGE_TOOL, GENERATE_IMAGE_TOOL, GENERATE_VIDEO_TOOL } from "./tool-names.ts";
+
+const toolError = (text: string) => ({ isError: true, content: [{ type: "text" as const, text }] });
+
+const errorText = (error: unknown) => (error instanceof Error ? error.message : String(error));
+
+const MEDIA_TOOL_ANNOTATIONS = {
+  readOnlyHint: false,
+  destructiveHint: false,
+  idempotentHint: false,
+  openWorldHint: true,
+};
+
+const imageWaitMs = (harness: HarnessId | undefined): number => {
+  if (harness === "deepseek") return Math.max(1_000, DEEPSEEK_ASK_WAIT_MS - 5_000);
+  if (harness === "antigravity") return Math.max(1_000, ANTIGRAVITY_ASK_WAIT_MS - 10_000);
+  return 220_000;
+};
+
+const isExistingMediaFile = (mediaGen: MediaGenService, ref: string): boolean =>
+  isMediaId(ref) && mediaGen.mediaFile(ref, "main") !== null;
+
+const formatImageReady = (gen: MediaGeneration): string => {
+  const details = [`mediaId ${gen.id}`, `model ${gen.model}`];
+  if (gen.size) details.push(`size ${gen.size}`);
+  if (gen.mimeType) details.push(gen.mimeType);
+  if (gen.seed !== null) details.push(`seed ${gen.seed}`);
+  const lines = [`Image generated (${details.join(", ")}) and displayed on the canvas.`];
+  if (gen.savedPaths.length > 0) lines.push(`Saved to: ${gen.savedPaths.join(", ")}`);
+  if (gen.error) lines.push(gen.error);
+  return lines.join(" ");
+};
+
+/**
+ * Registers built-in image and video generation tools only when the media server is configured and supports them.
+ * Uses min(1)/min(0.1) instead of positive() so Zod v4 does not emit exclusiveMinimum, which Gemini/Antigravity rejects.
+ */
+export function registerMediaTools(
+  server: McpServer,
+  mediaGen: MediaGenService,
+  store: Store | null,
+  callingConversation: (ctx: ServerContext) => Promise<string>,
+  toolConfig: { _meta: Record<string, unknown> },
+): void {
+  const registeredToolConfig = { _meta: toolConfig._meta, annotations: MEDIA_TOOL_ANNOTATIONS };
+  const availability = mediaGen.availability();
+  if (!availability.configured || (!availability.image && !availability.video)) return;
+
+  const resolveCaller = async (ctx: ServerContext) => {
+    const conversationId = await callingConversation(ctx);
+    const conversation = store?.findConversation(conversationId);
+    const workspace = conversation?.workspaceId ? store?.findWorkspace(conversation.workspaceId) : undefined;
+    return { conversationId, conversation, workspace };
+  };
+
+  const refuseReadOnlySave = (saveTo: string | undefined, conversation: ReturnType<Store["findConversation"]>) =>
+    saveTo?.trim() && conversation?.sideChatOf && !conversation.sideChatMayChangeFiles
+      ? toolError("Read-only side chats cannot save files into the workspace.")
+      : null;
+
+  const runImageTool = async (
+    ctx: ServerContext,
+    harness: HarnessId | undefined,
+    work: () => Promise<MediaGeneration>,
+  ) => {
+    try {
+      const gen = await work();
+      const { generation, timedOut } = await withProgressHeartbeat(ctx, "Generating image…", () =>
+        mediaGen.awaitGeneration(gen.id, imageWaitMs(harness)),
+      );
+      if (timedOut) {
+        return {
+          content: [
+            {
+              type: "text" as const,
+              text: `Image generation is still running on the canvas (mediaId ${generation.id}, model ${generation.model}).`,
+            },
+          ],
+        };
+      }
+      if (generation.state === "ready") {
+        return { content: [{ type: "text" as const, text: formatImageReady(generation) }] };
+      }
+      if (generation.state === "cancelled") {
+        return toolError(`Image generation was cancelled (mediaId ${generation.id}).`);
+      }
+      return toolError(`Image generation failed (${generation.model}, mediaId ${generation.id}): ${generation.error ?? "unknown error"}`);
+    } catch (error) {
+      return toolError(errorText(error));
+    }
+  };
+
+  if (availability.image) {
+    server.registerTool(
+      GENERATE_IMAGE_TOOL,
+      {
+        description: "Generate an image on the configured media server and preview it on the canvas.",
+        inputSchema: z.object({
+          prompt: z.string().min(1).describe("Description of the image to generate."),
+          model: z.string().optional().describe("Optional model ID; defaults to the configured/discovered image model."),
+          size: z.string().optional().describe("Optional pixel size such as 1024x1024."),
+          aspect_ratio: z.string().optional().describe("Optional aspect ratio such as 16:9 or 1:1."),
+          steps: z.number().int().min(1).optional().describe("Optional inference step count."),
+          guidance_scale: z.number().min(0).optional().describe("Optional classifier-free guidance scale."),
+          negative_prompt: z.string().optional().describe("Optional negative prompt describing what to avoid."),
+          seed: z.number().int().optional().describe("Optional integer seed for reproducibility."),
+          background: z.enum(["auto", "transparent", "opaque"]).optional().describe("Optional background mode."),
+          output_format: z.enum(["png", "webp", "jpeg"]).optional().describe("Optional output image format."),
+          save_to: z.string().optional().describe("Relative workspace path to save the generated image; will not overwrite existing files."),
+          title: z.string().optional().describe("Optional short title for the canvas preview."),
+        }),
+        ...registeredToolConfig,
+      },
+      async (input, ctx) => {
+        const { conversationId, conversation, workspace } = await resolveCaller(ctx);
+        const refused = refuseReadOnlySave(input.save_to, conversation);
+        if (refused) return refused;
+        return runImageTool(ctx, conversation?.harness, () =>
+          mediaGen.startGeneration(
+            {
+              kind: "image",
+              mode: "generate",
+              prompt: input.prompt,
+              model: input.model,
+              size: input.size,
+              aspectRatio: input.aspect_ratio,
+              steps: input.steps,
+              guidanceScale: input.guidance_scale,
+              negativePrompt: input.negative_prompt,
+              seed: input.seed,
+              background: input.background,
+              outputFormat: input.output_format,
+              saveTo: input.save_to,
+              title: input.title,
+              caller: "agent",
+              conversationId,
+              workspaceId: workspace?.id,
+              resume: false,
+            },
+            { workspace, conversation },
+          ),
+        );
+      },
+    );
+
+    server.registerTool(
+      EDIT_IMAGE_TOOL,
+      {
+        description: "Edit one or more images (referenced by mediaId or workspace-relative path) on the configured media server and preview the result on the canvas.",
+        inputSchema: z.object({
+          prompt: z.string().min(1).describe("Instructions describing how to edit the image."),
+          image: z.string().min(1).describe("Primary image to edit: an existing mediaId or a workspace-relative image path."),
+          additional_images: z.array(z.string().min(1)).max(8).optional().describe("Optional additional reference images (mediaIds or workspace-relative paths)."),
+          mask: z.string().min(1).optional().describe("Optional mask image (mediaId or workspace-relative path)."),
+          model: z.string().optional().describe("Optional model ID; defaults to the configured/discovered image model."),
+          size: z.string().optional().describe("Optional output pixel size such as 1024x1024."),
+          steps: z.number().int().min(1).optional().describe("Optional inference step count."),
+          guidance_scale: z.number().min(0).optional().describe("Optional classifier-free guidance scale."),
+          negative_prompt: z.string().optional().describe("Optional negative prompt describing what to avoid."),
+          seed: z.number().int().optional().describe("Optional integer seed for reproducibility."),
+          background: z.enum(["auto", "transparent", "opaque"]).optional().describe("Optional background mode."),
+          output_format: z.enum(["png", "webp", "jpeg"]).optional().describe("Optional output image format."),
+          save_to: z.string().optional().describe("Relative workspace path to save the edited image; will not overwrite existing files."),
+          title: z.string().optional().describe("Optional short title for the canvas preview."),
+        }),
+        ...registeredToolConfig,
+      },
+      async (input, ctx) => {
+        const { conversationId, conversation, workspace } = await resolveCaller(ctx);
+        const refused = refuseReadOnlySave(input.save_to, conversation);
+        if (refused) return refused;
+
+        const allRefs = [input.image, ...(input.additional_images ?? [])];
+        const referenceMediaIds: string[] = [];
+        const workspaceImagePaths: string[] = [];
+        for (const ref of allRefs) {
+          if (isExistingMediaFile(mediaGen, ref)) referenceMediaIds.push(ref);
+          else workspaceImagePaths.push(ref);
+        }
+
+        const primaryIsMedia = isExistingMediaFile(mediaGen, input.image);
+        const referenceMediaId = primaryIsMedia ? referenceMediaIds.shift() : undefined;
+        const maskMediaId = input.mask && isExistingMediaFile(mediaGen, input.mask) ? input.mask : undefined;
+        const maskWorkspacePath = input.mask && !maskMediaId ? input.mask : undefined;
+
+        return runImageTool(ctx, conversation?.harness, () =>
+          mediaGen.startGeneration(
+            {
+              kind: "image",
+              mode: "edit",
+              prompt: input.prompt,
+              model: input.model,
+              size: input.size,
+              steps: input.steps,
+              guidanceScale: input.guidance_scale,
+              negativePrompt: input.negative_prompt,
+              seed: input.seed,
+              background: input.background,
+              outputFormat: input.output_format,
+              referenceMediaId,
+              referenceMediaIds: referenceMediaIds.length > 0 ? referenceMediaIds : undefined,
+              maskMediaId,
+              saveTo: input.save_to,
+              title: input.title,
+              caller: "agent",
+              conversationId,
+              workspaceId: workspace?.id,
+              resume: false,
+            },
+            {
+              workspace,
+              conversation,
+              workspaceImagePaths: workspaceImagePaths.length > 0 ? workspaceImagePaths : undefined,
+              maskWorkspacePath,
+            },
+          ),
+        );
+      },
+    );
+  }
+
+  if (availability.video) {
+    server.registerTool(
+      GENERATE_VIDEO_TOOL,
+      {
+        description:
+          "Start generating a video asynchronously on the configured media server and display live progress on the canvas. Returns immediately; by default Mirador wakes you when the video finishes or fails.",
+        inputSchema: z.object({
+          prompt: z.string().min(1).describe("Description of the video scene and motion."),
+          model: z.string().optional().describe("Optional model ID; defaults to the configured/discovered video model."),
+          input_image: z.string().min(1).optional().describe("Optional starting image (mediaId from generate_image/edit_image, or workspace-relative path) for image-to-video."),
+          last_frame: z.string().min(1).optional().describe("Optional ending keyframe image (mediaId or workspace-relative path)."),
+          seconds: z.number().min(0.1).optional().describe("Video duration in seconds. Omit for the model's default or automatic duration."),
+          size: z.string().optional().describe("Optional pixel size such as 1280x720."),
+          aspect_ratio: z.string().optional().describe("Optional aspect ratio such as 16:9."),
+          steps: z.number().int().min(1).optional().describe("Optional inference step count."),
+          guidance_scale: z.number().min(0).optional().describe("Optional classifier-free guidance scale."),
+          negative_prompt: z.string().optional().describe("Optional negative prompt describing what to avoid."),
+          seed: z.number().int().optional().describe("Optional integer seed for reproducibility."),
+          decoder: z.string().optional().describe("Optional video decoder name."),
+          latent_upscale: z.number().min(0.1).optional().describe("Optional latent upscale factor."),
+          save_to: z.string().optional().describe("Relative workspace path to save the generated video; will not overwrite existing files."),
+          resume: z.boolean().optional().describe("When true (default), Mirador messages you when generation finishes or fails. Set false to update only the canvas."),
+          title: z.string().optional().describe("Optional short title for the canvas preview."),
+        }),
+        ...registeredToolConfig,
+      },
+      async (input, ctx) => {
+        const { conversationId, conversation, workspace } = await resolveCaller(ctx);
+        const refused = refuseReadOnlySave(input.save_to, conversation);
+        if (refused) return refused;
+
+        const inputImageMediaId = input.input_image && isExistingMediaFile(mediaGen, input.input_image) ? input.input_image : undefined;
+        const inputImageWorkspacePath = input.input_image && !inputImageMediaId ? input.input_image : undefined;
+        const lastFrameMediaId = input.last_frame && isExistingMediaFile(mediaGen, input.last_frame) ? input.last_frame : undefined;
+        const lastFrameWorkspacePath = input.last_frame && !lastFrameMediaId ? input.last_frame : undefined;
+        const resume = input.resume ?? true;
+
+        try {
+          const gen = await mediaGen.startGeneration(
+            {
+              kind: "video",
+              mode: input.input_image || input.last_frame ? "i2v" : "t2v",
+              prompt: input.prompt,
+              model: input.model,
+              size: input.size,
+              aspectRatio: input.aspect_ratio,
+              seconds: input.seconds,
+              steps: input.steps,
+              guidanceScale: input.guidance_scale,
+              negativePrompt: input.negative_prompt,
+              seed: input.seed,
+              decoder: input.decoder,
+              latentUpscale: input.latent_upscale,
+              referenceMediaId: inputImageMediaId,
+              lastFrameMediaId,
+              saveTo: input.save_to,
+              title: input.title,
+              caller: "agent",
+              conversationId,
+              workspaceId: workspace?.id,
+              resume,
+            },
+            {
+              workspace,
+              conversation,
+              workspaceImagePaths: inputImageWorkspacePath ? [inputImageWorkspacePath] : undefined,
+              lastFrameWorkspacePath,
+            },
+          );
+          const text = resume
+            ? `Video generation started (mediaId ${gen.id}, model ${gen.model}) and is showing live progress on the canvas. Mirador is polling the server and will message you when it finishes. End your turn now unless you have independent work.`
+            : `Video generation started (mediaId ${gen.id}, model ${gen.model}) and is showing live progress on the canvas. Mirador will update the canvas when it finishes without messaging you.`;
+          return { content: [{ type: "text" as const, text }] };
+        } catch (error) {
+          return toolError(errorText(error));
+        }
+      },
+    );
+  }
+}

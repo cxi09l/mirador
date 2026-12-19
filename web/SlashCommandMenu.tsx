@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState, type KeyboardEvent } from "react";
 import type { HarnessId, StoredEvent } from "../shared/model.ts";
 import { panelSlashCommands } from "../shared/panel-commands.ts";
 import { clearSlashCommand, latestSlashCommands, matchingCommands, reloadSlashCommand, runsOnEnter, slashQuery, type SlashCommand } from "../shared/slash-commands.ts";
+import { IMAGE_COMMAND, isMediaGenConfigured, isMediaProviderConfigured, VIDEO_COMMAND, type MediaGenSettings, type MediaModelsSnapshot } from "../shared/media-gen.ts";
 import { connection } from "./connection.ts";
 import { loginSlashCommand } from "./login-request.ts";
 import { laterSlashCommand, remindSlashCommand } from "./reminders.ts";
@@ -43,13 +44,37 @@ function useSlashCommands({ conversationId, harness, profileId }: AgentOfConvers
   return listed ?? (hasGuess ? guessed.commands : []);
 }
 
+export const imageSlashCommand: SlashCommand = {
+  name: IMAGE_COMMAND,
+  description: "Generate or edit an image on the canvas",
+  hint: "prompt",
+};
+
+export const videoSlashCommand: SlashCommand = {
+  name: VIDEO_COMMAND,
+  description: "Generate a video on the canvas",
+  hint: "prompt",
+};
+
 const inPageLanguage = (command: SlashCommand) => ({ ...command, description: t.chat.slashCommandDescriptions[command.name] ?? command.description });
 
 const miradorCommands = [clearSlashCommand, reloadSlashCommand, loginSlashCommand, laterSlashCommand, remindSlashCommand, sideChatSlashCommand].map(inPageLanguage);
 
+const mediaSlashCommandsFor = (settings?: MediaGenSettings, models?: MediaModelsSnapshot | null): SlashCommand[] => {
+  if (!settings || !isMediaGenConfigured(settings)) return [];
+  const list: SlashCommand[] = [imageSlashCommand];
+  const supportsVideo =
+    isMediaProviderConfigured(settings.videoServer) ||
+    settings.defaultVideoModel.trim() !== "" ||
+    (models?.models.some((model) => model.kinds.includes("video")) ?? false);
+  if (supportsVideo) list.push(videoSlashCommand);
+  return list.map(inPageLanguage);
+};
+
 /** The commands Mirador runs itself, so they stand even where the agent does not list them; the plugins' but those the profile turned off. */
-const miradorCommandsFor = (harness: HarnessId, pluginsOff: string[]) => [
+const miradorCommandsFor = (harness: HarnessId, pluginsOff: string[], mediaGenSettings?: MediaGenSettings, mediaModels?: MediaModelsSnapshot | null) => [
   ...miradorCommands,
+  ...mediaSlashCommandsFor(mediaGenSettings, mediaModels),
   ...(harness === "claude" ? panelSlashCommands.map(inPageLanguage) : []),
   ...pluginCommands(pluginsOff),
 ];
@@ -69,12 +94,16 @@ export function useSlashCommandMenu({
   harness,
   profileId,
   pluginsOff,
+  mediaGenSettings,
+  mediaModels,
   events,
   text,
   setText,
   run,
 }: AgentOfConversation & {
   pluginsOff: string[];
+  mediaGenSettings?: MediaGenSettings;
+  mediaModels?: MediaModelsSnapshot | null;
   events: StoredEvent[];
   text: string;
   setText: (text: string) => void;
@@ -83,8 +112,8 @@ export function useSlashCommandMenu({
   const query = slashQuery(text);
   const commands = useSlashCommands({ conversationId, harness, profileId }, events, query !== null);
   const matches = useMemo(
-    () => (query === null ? [] : matchingCommands(withMiradorCommands(commands, miradorCommandsFor(harness, pluginsOff)), query)),
-    [commands, harness, pluginsOff, query],
+    () => (query === null ? [] : matchingCommands(withMiradorCommands(commands, miradorCommandsFor(harness, pluginsOff, mediaGenSettings, mediaModels)), query)),
+    [commands, harness, pluginsOff, mediaGenSettings, mediaModels, query],
   );
   const [dismissedAt, setDismissedAt] = useState<string | null>(null);
   const { pickedIndex, move } = usePickedSuggestion(matches.length, query);
@@ -101,7 +130,8 @@ export function useSlashCommandMenu({
     else if (key === "previous") move(-1);
     else if (key === "complete") writeOut(command);
     else if (key === "choose") {
-      if (runsOnEnter(command, text)) run(`/${command.name}`, event);
+      const bareMediaCommand = (command.name === IMAGE_COMMAND || command.name === VIDEO_COMMAND) && text === `/${command.name}`;
+      if (runsOnEnter(command, text) || bareMediaCommand) run(`/${command.name}`, event);
       else writeOut(command);
     } else setDismissedAt(text);
     event.preventDefault();

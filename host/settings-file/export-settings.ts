@@ -7,6 +7,8 @@ import { imageSetupOf } from "../../shared/sandbox.ts";
 import {
   SETTINGS_SCHEMA_VERSION,
   type FileEnvironmentValue,
+  type FileMediaGenSettings,
+  type FileMediaProviderEndpoint,
   type FilePlugin,
   type FilePluginSettingValue,
   type FilePreferences,
@@ -20,6 +22,7 @@ import {
 } from "../../shared/settings-file.ts";
 import { sidebarItems, type SidebarItem } from "../../shared/sidebar-order.ts";
 import type { CustomEndpoint, VoiceSettings } from "../../shared/voice.ts";
+import type { MediaGenSettings, MediaProviderEndpoint } from "../../shared/media-gen.ts";
 import { sourceOf, withoutCredentials } from "../apps/installed-plugins.ts";
 import { pluginFolders, readManifest } from "../apps/plugins.ts";
 import { errorMessage } from "../conversations.ts";
@@ -274,8 +277,23 @@ class SettingsExport {
       pluginWorkspaceDefaults: this.store.pluginWorkspaceDefaults(),
       sandboxBaseImage: this.store.sandboxBaseImageSetting(),
       voice: this.voice(this.store.voiceSettings()),
+      mediaGen: this.mediaGen(this.store.mediaGenSettings()),
     };
   }
+
+  private mediaGen({ server, videoServer, ...rest }: MediaGenSettings): FileMediaGenSettings {
+    return {
+      ...rest,
+      server: server ? this.mediaEndpoint(server) : null,
+      videoServer: videoServer ? this.mediaEndpoint(videoServer) : null,
+    };
+  }
+
+  private mediaEndpoint = ({ provider, url, apiKey }: MediaProviderEndpoint): FileMediaProviderEndpoint => ({
+    provider,
+    url: this.includeSecrets ? url : withoutCredentials(url),
+    apiKey: this.unlessSecret(apiKey),
+  });
 
   private voice({ recognition, voiceModel, replyVoice, ...rest }: VoiceSettings): FileVoiceSettings {
     return {

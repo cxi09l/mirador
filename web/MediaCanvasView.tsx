@@ -1,0 +1,357 @@
+import { useEffect, useRef, useState, type FormEvent } from "react";
+import { mediaFilenameSlug, type MediaGeneration, type MediaGenerationMode } from "../shared/media-gen.ts";
+import type { MediaCanvasItem } from "../shared/model.ts";
+import { randomId } from "../shared/random-id.ts";
+import { besideThePage, connection } from "./connection.ts";
+import { hostErrorText } from "./host-error.ts";
+import { t } from "./i18n/index.ts";
+import { attachImagesToComposer } from "./tab-handoffs.ts";
+
+export const mediaExtension = (gen: MediaGeneration): string => {
+  if (gen.fileName) {
+    const dot = gen.fileName.lastIndexOf(".");
+    if (dot >= 0 && dot < gen.fileName.length - 1) return gen.fileName.slice(dot + 1);
+  }
+  switch (gen.mimeType) {
+    case "image/webp":
+      return "webp";
+    case "image/jpeg":
+      return "jpg";
+    case "image/gif":
+      return "gif";
+    case "video/webm":
+      return "webm";
+    case "video/mp4":
+      return "mp4";
+    default:
+      return gen.kind === "video" ? "mp4" : "png";
+  }
+};
+
+/** Captures the current video frame onto a DOM canvas as a PNG File, falling back to the server thumbnail if unloaded. */
+export async function extractVideoFrame(video: HTMLVideoElement, fallbackThumbUrl?: string): Promise<File> {
+  if (video.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA && video.videoWidth > 0 && video.videoHeight > 0) {
+    const canvas = document.createElement("canvas");
+    canvas.width = video.videoWidth;
+    canvas.height = video.videoHeight;
+    const ctx = canvas.getContext("2d");
+    if (ctx) {
+      ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+      const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, "image/png"));
+      if (blob) return new File([blob], "frame.png", { type: "image/png" });
+    }
+  }
+  if (fallbackThumbUrl) {
+    const response = await fetch(fallbackThumbUrl);
+    if (!response.ok) throw new Error(t.canvas.media.loadThumbnailFailed(response.status));
+    const blob = await response.blob();
+    const ext = blob.type === "image/png" ? "png" : blob.type === "image/jpeg" ? "jpg" : "webp";
+    return new File([blob], `frame.${ext}`, { type: blob.type || "image/webp" });
+  }
+  throw new Error(t.canvas.media.captureFrameFailed);
+}
+
+export function MediaCanvasView({
+  item,
+  livePreview,
+  conversationId,
+  workspaceId,
+  readOnly = false,
+  onOpenInStudio,
+}: {
+  item: MediaCanvasItem;
+  livePreview?: string;
+  conversationId?: string;
+  workspaceId?: string;
+  readOnly?: boolean;
+  onOpenInStudio?: (generation: MediaGeneration, mode?: MediaGenerationMode) => void;
+}) {
+  const words = t.canvas.media;
+  const gen = item.generation;
+  const ext = mediaExtension(gen);
+  const slug = mediaFilenameSlug(gen.prompt, gen.kind === "video" ? "video" : "image");
+  const downloadName = `${slug}.${ext}`;
+  const mediaUrl = besideThePage(`media-library/${gen.id}`).toString();
+  const thumbUrl = besideThePage(`media-library/${gen.id}/thumbnail`).toString();
+
+  const videoRef = useRef<HTMLVideoElement>(null);
+  const [attachState, setAttachState] = useState<"idle" | "busy" | "done">("idle");
+  const [actionError, setActionError] = useState<string | null>(null);
+  const [saveOpen, setSaveOpen] = useState(false);
+  const [savePath, setSavePath] = useState(() => `generated/${downloadName}`);
+  const [saving, setSaving] = useState(false);
+  const [saveNotice, setSaveNotice] = useState<string | null>(null);
+  const [alreadyThere, setAlreadyThere] = useState(false);
+  const [cancelling, setCancelling] = useState(false);
+
+  useEffect(() => {
+    setSavePath(`generated/${downloadName}`);
+    setAlreadyThere(false);
+    setSaveNotice(null);
+    setActionError(null);
+    setAttachState("idle");
+    setCancelling(false);
+  }, [gen.id, downloadName]);
+
+  useEffect(() => {
+    if (attachState !== "done") return;
+    const timer = setTimeout(() => setAttachState("idle"), 2500);
+    return () => clearTimeout(timer);
+  }, [attachState]);
+
+  const isActive = gen.state === "queued" || gen.state === "generating";
+  const progressPercent = gen.progress === null ? null : Math.max(0, Math.min(100, Math.round(gen.progress)));
+  const statusLabel =
+    gen.progressText?.trim() ||
+    (gen.state === "queued"
+      ? words.queued
+      : progressPercent !== null
+        ? `${words.generating} ${progressPercent}%`
+        : words.generating);
+
+  const handleCancel = () => {
+    if (cancelling) return;
+    setCancelling(true);
+    connection.send({ type: "media.cancel", requestId: randomId(), id: gen.id });
+  };
+
+  const handleAttach = async () => {
+    if (!conversationId || attachState === "busy") return;
+    setAttachState("busy");
+    setActionError(null);
+    try {
+      let file: File;
+      if (gen.kind === "video") {
+        if (!videoRef.current) throw new Error(words.videoNotReady);
+        file = await extractVideoFrame(videoRef.current, gen.hasThumbnail ? thumbUrl : undefined);
+      } else {
+        const response = await fetch(mediaUrl);
+        if (!response.ok) throw new Error(words.loadImageFailed(response.status));
+        const blob = await response.blob();
+        file = new File([blob], downloadName, { type: blob.type || gen.mimeType || "image/png" });
+      }
+      await attachImagesToComposer(conversationId, [file]);
+      setAttachState("done");
+    } catch (error) {
+      setActionError(error instanceof Error ? error.message : String(error));
+      setAttachState("idle");
+    }
+  };
+
+  const performSave = (replace: boolean) => {
+    if (!workspaceId || saving) return;
+    const trimmed = savePath.trim();
+    if (!trimmed) return;
+    setSaving(true);
+    setActionError(null);
+    setSaveNotice(null);
+    const requestId = randomId();
+
+    const finish = (unsubscribe: () => void) => {
+      unsubscribe();
+      clearTimeout(timer);
+      setSaving(false);
+    };
+
+    const unsubscribe = connection.onMessage((message) => {
+      if (message.type === "media.saved" && message.requestId === requestId) {
+        finish(unsubscribe);
+        setAlreadyThere(false);
+        setSaveNotice(words.saved(message.path));
+        setSaveOpen(false);
+        return;
+      }
+      if (message.type === "error" && message.requestId === requestId) {
+        finish(unsubscribe);
+        if (message.problem?.code === "save-already-there") {
+          setAlreadyThere(true);
+          setActionError(words.fileExistsReplace);
+        } else {
+          setAlreadyThere(false);
+          setActionError(hostErrorText(message));
+        }
+      }
+    });
+
+    const timer = setTimeout(() => {
+      finish(unsubscribe);
+      setActionError(words.saveTimeout);
+    }, 15_000);
+
+    connection.send({
+      type: "media.saveToWorkspace",
+      requestId,
+      id: gen.id,
+      workspaceId,
+      conversationId,
+      relativePath: trimmed,
+      replace,
+    });
+  };
+
+  const handleSaveSubmit = (event: FormEvent) => {
+    event.preventDefault();
+    performSave(alreadyThere);
+  };
+
+  const chips: string[] = [gen.model];
+  if (gen.size) chips.push(gen.size);
+  else if (gen.aspectRatio) chips.push(gen.aspectRatio);
+  if (gen.kind === "video" && gen.seconds !== null) {
+    chips.push(gen.seconds === "auto" ? words.autoLength : t.media.studio.seconds(gen.seconds));
+  }
+  if (gen.steps !== null) chips.push(words.stepsCount(gen.steps));
+  if (gen.seed !== null) chips.push(words.seedLabel(gen.seed));
+
+  return (
+    <div className="media-canvas-view" data-media-generation-id={gen.id} data-media-state={gen.state}>
+      <div className="media-canvas-stage">
+        {isActive && (
+          <div className="media-canvas-pending">
+            {livePreview && <img className="media-canvas-live-preview" src={livePreview} alt={words.livePreviewAlt} />}
+            <div className="media-canvas-progress-card">
+              <div className="media-canvas-progress-track" role="progressbar" aria-valuenow={progressPercent ?? undefined} aria-valuemin={0} aria-valuemax={100}>
+                <div
+                  className={progressPercent !== null ? "media-canvas-progress-fill" : "media-canvas-progress-fill indeterminate"}
+                  style={progressPercent !== null ? { width: `${progressPercent}%` } : undefined}
+                />
+              </div>
+              <div className="media-canvas-progress-row">
+                <span className="media-canvas-status-text">{statusLabel}</span>
+                {!readOnly && (
+                  <button type="button" className="media-canvas-btn" onClick={handleCancel} disabled={cancelling}>
+                    {words.cancel}
+                  </button>
+                )}
+              </div>
+            </div>
+          </div>
+        )}
+
+        {gen.state === "ready" && gen.kind === "image" && <img className="media-canvas-image" src={mediaUrl} alt={gen.prompt} />}
+
+        {gen.state === "ready" && gen.kind === "video" && (
+          <video
+            ref={videoRef}
+            className="media-canvas-video"
+            controls
+            preload="metadata"
+            poster={gen.hasThumbnail ? thumbUrl : undefined}
+            src={mediaUrl}
+          />
+        )}
+
+        {(gen.state === "failed" || gen.state === "cancelled") && (
+          <div className={`media-canvas-banner ${gen.state}`} role="alert">
+            <strong>{gen.state === "failed" ? words.failed : words.cancelled}</strong>
+            {gen.error && <p>{gen.error}</p>}
+          </div>
+        )}
+      </div>
+
+      <div className="media-canvas-details">
+        {gen.prompt && <p className="media-canvas-prompt">{gen.prompt}</p>}
+
+        <div className="media-canvas-chips">
+          {chips.map((chip) => (
+            <span key={chip} className="media-canvas-chip">
+              {chip}
+            </span>
+          ))}
+          {gen.savedPaths.map((savedPath) => (
+            <span key={savedPath} className="media-canvas-chip saved" title={savedPath}>
+              {words.savedLabel}: {savedPath}
+            </span>
+          ))}
+        </div>
+
+        {gen.state === "ready" && gen.error && (
+          <div className="media-canvas-notice error" role="alert">
+            {gen.error}
+          </div>
+        )}
+
+        {saveNotice && (
+          <div className="media-canvas-notice ok" role="status">
+            {saveNotice}
+          </div>
+        )}
+
+        {actionError && (
+          <div className="media-canvas-notice error" role="alert">
+            <span>{actionError}</span>
+            {alreadyThere && (
+              <button type="button" className="media-canvas-btn primary" onClick={() => performSave(true)} disabled={saving}>
+                {words.replace}
+              </button>
+            )}
+          </div>
+        )}
+
+        {gen.state === "ready" && (
+          <div className="media-canvas-actions">
+            {conversationId && !readOnly && (
+              <button type="button" className="media-canvas-btn primary" onClick={() => void handleAttach()} disabled={attachState === "busy"}>
+                {attachState === "busy" ? words.attaching : attachState === "done" ? words.attached : words.attachToChat}
+              </button>
+            )}
+            {gen.kind === "image" && onOpenInStudio && (
+              <>
+                <button type="button" className="media-canvas-btn" onClick={() => onOpenInStudio(gen, "i2v")}>
+                  {words.animateToVideo}
+                </button>
+                <button type="button" className="media-canvas-btn" onClick={() => onOpenInStudio(gen, "edit")}>
+                  {words.editImage}
+                </button>
+              </>
+            )}
+            {workspaceId && !readOnly && (
+              <button
+                type="button"
+                className="media-canvas-btn"
+                onClick={() => {
+                  setSaveOpen((open) => !open);
+                  setAlreadyThere(false);
+                  setActionError(null);
+                }}
+              >
+                {words.saveToWorkspace}
+              </button>
+            )}
+            <a className="media-canvas-btn" href={mediaUrl} download={downloadName}>
+              {words.download}
+            </a>
+            {onOpenInStudio && (
+              <button type="button" className="media-canvas-btn" onClick={() => onOpenInStudio(gen)}>
+                {words.openInStudio}
+              </button>
+            )}
+          </div>
+        )}
+
+        {saveOpen && gen.state === "ready" && workspaceId && !readOnly && (
+          <form className="media-canvas-save-form" onSubmit={handleSaveSubmit}>
+            <input
+              type="text"
+              className="media-canvas-save-input"
+              value={savePath}
+              placeholder={words.pathPlaceholder}
+              spellCheck={false}
+              onChange={(event) => {
+                setSavePath(event.target.value);
+                setAlreadyThere(false);
+                setActionError(null);
+              }}
+            />
+            <button type="submit" className="media-canvas-btn primary" disabled={saving || !savePath.trim()}>
+              {saving ? words.saving : alreadyThere ? words.replace : words.save}
+            </button>
+            <button type="button" className="media-canvas-btn" onClick={() => setSaveOpen(false)}>
+              {words.cancel}
+            </button>
+          </form>
+        )}
+      </div>
+    </div>
+  );
+}

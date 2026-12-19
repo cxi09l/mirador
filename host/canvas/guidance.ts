@@ -82,12 +82,28 @@ export function canvasPluginInstructions(plugins = NO_CANVAS_PLUGINS) {
   return lines === "" ? "" : `# Canvas plugins\nMirador's plugins add these to the canvas server, whose tools are named mcp__canvas__<tool>.${lines}`;
 }
 
+export interface MediaGuidanceAvailability {
+  image: boolean;
+  video: boolean;
+}
+
+const mediaGuidanceLine = (mediaAvailability?: MediaGuidanceAvailability): string => {
+  if (!mediaAvailability || (!mediaAvailability.image && !mediaAvailability.video)) return "";
+  if (mediaAvailability.image && mediaAvailability.video) {
+    return "\n- generate_image / edit_image / generate_video: generate or edit images and generate videos (async; wakes you when finished) on the configured media server, previewing them on the canvas.";
+  }
+  if (mediaAvailability.image) {
+    return "\n- generate_image / edit_image: generate or edit images on the configured media server and preview them on the canvas.";
+  }
+  return "\n- generate_video: generate videos asynchronously on the configured media server, previewing live progress on the canvas and waking you when finished.";
+};
+
 /**
  * The canvas MCP server's instructions: how its tools are meant to be used, and how pages render. Claude Code keeps only
  * their first 4,096 characters, so the plugins' lines come last, where a long list of them can't push out how pages render,
  * and the short lines of the plugins that load on request come before the longer ones of those sent up front.
  */
-export function canvasInstructions(assetsOrigin: string, plugins = NO_CANVAS_PLUGINS) {
+export function canvasInstructions(assetsOrigin: string, plugins = NO_CANVAS_PLUGINS, mediaAvailability?: MediaGuidanceAvailability) {
   return `The canvas is a browser panel next to this conversation. The user finds long terminal text and ASCII diagrams hard to read, so prefer the canvas for anything visual.
 
 - show: render an HTML page: architecture or flow diagrams, UI mockups, side-by-side comparisons, charts, 3D scenes, visual explanations.
@@ -97,7 +113,7 @@ Rendering environment: every page renders in a sandboxed iframe with NO network 
 - three.js (ES modules): <script type="module">import * as THREE from "three"; import { OrbitControls } from "three/addons/controls/OrbitControls.js";</script>
 - D3 v7: <script src="${assetsOrigin}/d3.min.js"></script> (global d3)
 - Mermaid: <script src="${assetsOrigin}/mermaid.min.js"></script><script>mermaid.initialize({ startOnLoad: true, theme: getComputedStyle(document.documentElement).colorScheme === "dark" ? "dark" : "default" })</script> with <pre class="mermaid">...</pre>
-When someone is viewing the conversation, show and ask report back script errors and failed Mermaid diagrams on their pages so you can fix them.${pluginsOnRequest(plugins.onRequest)}${pluginToolLines(plugins)}`;
+When someone is viewing the conversation, show and ask report back script errors and failed Mermaid diagrams on their pages so you can fix them.${mediaGuidanceLine(mediaAvailability)}${pluginsOnRequest(plugins.onRequest)}${pluginToolLines(plugins)}`;
 }
 
 /** Claude Code, Codex and Vibe publish a title after their first turn; the others are asked to name their conversation instead. */

@@ -102,6 +102,7 @@ export function importInto(
     pluginWorkspaceDefaults: (value) => store.setPluginWorkspaceDefaults(value),
     sandboxBaseImage: (value) => store.setSandboxBaseImageSetting(value),
     voice: (settings) => store.setVoiceSettings(settings),
+    mediaGen: (settings) => store.saveMediaGenSettings(settings),
     updatesByItself: async (folder, updatesByItself) => store.setPluginUpdatesByItself(folder, updatesByItself),
     ...(enableWorkspacePlugin && { enableWorkspacePlugin }),
   };

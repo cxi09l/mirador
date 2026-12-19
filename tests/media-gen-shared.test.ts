@@ -1,0 +1,242 @@
+import { describe, expect, test } from "bun:test";
+import {
+  defaultMediaGenSettings,
+  GEMINI_DEFAULT_BASE_URL,
+  IMAGE_COMMAND,
+  isMediaGenConfigured,
+  isMediaId,
+  isMediaProviderConfigured,
+  mediaFilenameSlug,
+  mediaGenSettingsProblem,
+  mediaGenSettingsWithoutKeys,
+  mediaProviderBaseUrl,
+  parseMediaSlashArgs,
+  VIDEO_COMMAND,
+  type MediaGeneration,
+  type MediaGenSettings,
+} from "../shared/media-gen.ts";
+import type { MediaCanvasItem, ShowItem } from "../shared/model.ts";
+import { formatRoomCanvas } from "../shared/room-canvas.ts";
+import { shownOnRoomCanvas } from "../shared/rooms.ts";
+import { canvasItemWithAssetsAt, sharedCanvasItemSeen } from "../host/shared-view.ts";
+
+const makeGeneration = (overrides: Partial<MediaGeneration> = {}): MediaGeneration => ({
+  id: "media_12345678",
+  kind: "image",
+  mode: "generate",
+  state: "ready",
+  progress: 100,
+  progressText: null,
+  prompt: "A sunny mountain cabin",
+  negativePrompt: null,
+  model: "gpt-image-1",
+  provider: "openai",
+  size: "1024x1024",
+  aspectRatio: null,
+  seconds: null,
+  steps: 20,
+  guidanceScale: 4,
+  seed: 42,
+  background: "auto",
+  decoder: null,
+  latentUpscale: null,
+  sourceMediaId: null,
+  sourceLabel: null,
+  remoteJobId: null,
+  remoteEndpointSource: "shared",
+  fileName: "cabin.png",
+  mimeType: "image/png",
+  byteSize: 12345,
+  hasThumbnail: true,
+  savedPaths: [],
+  workspaceId: "w1",
+  conversationId: "c1",
+  canvasItemId: "canvas-1",
+  caller: "studio",
+  resumeConversation: false,
+  saveToOnComplete: null,
+  error: null,
+  createdAt: 1000,
+  completedAt: 2000,
+  ...overrides,
+});
+
+const makeMediaItem = (overrides: Partial<MediaGeneration> = {}): MediaCanvasItem => {
+  const generation = makeGeneration(overrides);
+  return {
+    id: generation.canvasItemId ?? "canvas-1",
+    conversationId: "c1",
+    kind: "media",
+    title: generation.prompt,
+    status: generation.state === "cancelled" ? "cancelled" : "shown",
+    createdAt: generation.createdAt,
+    updatedAt: generation.completedAt ?? generation.createdAt,
+    generationId: generation.id,
+    generation,
+  };
+};
+
+describe("media-gen configuration helpers", () => {
+  test("isMediaProviderConfigured and isMediaGenConfigured", () => {
+    expect(isMediaProviderConfigured(null)).toBe(false);
+    expect(isMediaProviderConfigured({ provider: "openai", url: "   ", apiKey: "sk-1" })).toBe(false);
+    expect(isMediaProviderConfigured({ provider: "openai", url: "http://127.0.0.1:8080", apiKey: "" })).toBe(true);
+    expect(isMediaProviderConfigured({ provider: "gemini", url: "", apiKey: "  " })).toBe(false);
+    expect(isMediaProviderConfigured({ provider: "gemini", url: "", apiKey: "AIza-key" })).toBe(true);
+
+    expect(isMediaGenConfigured(defaultMediaGenSettings)).toBe(false);
+    expect(isMediaGenConfigured({ ...defaultMediaGenSettings, server: { provider: "openai", url: "http://localhost:8000", apiKey: "" } })).toBe(true);
+    expect(isMediaGenConfigured({ ...defaultMediaGenSettings, videoServer: { provider: "gemini", url: "", apiKey: "key" } })).toBe(true);
+  });
+
+  test("mediaGenSettingsWithoutKeys strips API keys without mutating input", () => {
+    const settings: MediaGenSettings = {
+      server: { provider: "openai", url: "https://api.openai.com/v1", apiKey: "sk-image" },
+      videoServer: { provider: "gemini", url: "", apiKey: "AIza-video" },
+      defaultImageModel: "gpt-image-1",
+      defaultVideoModel: "veo-2",
+    };
+
+    const stripped = mediaGenSettingsWithoutKeys(settings);
+    expect(stripped.server?.apiKey).toBe("");
+    expect(stripped.videoServer?.apiKey).toBe("");
+    expect(stripped.defaultImageModel).toBe("gpt-image-1");
+    expect(settings.server?.apiKey).toBe("sk-image");
+  });
+
+  test("mediaProviderBaseUrl normalizes openai and gemini endpoints", () => {
+    expect(mediaProviderBaseUrl({ provider: "openai", url: "http://127.0.0.1:8080" })).toBe("http://127.0.0.1:8080/v1");
+    expect(mediaProviderBaseUrl({ provider: "openai", url: "http://127.0.0.1:8080/" })).toBe("http://127.0.0.1:8080/v1");
+    expect(mediaProviderBaseUrl({ provider: "openai", url: "https://api.openai.com/v1///" })).toBe("https://api.openai.com/v1");
+    expect(mediaProviderBaseUrl({ provider: "openai", url: "https://api.openai.com/v1/v1/" })).toBe("https://api.openai.com/v1");
+    expect(mediaProviderBaseUrl({ provider: "openai", url: "  " })).toBe("");
+
+    expect(mediaProviderBaseUrl({ provider: "gemini", url: "" })).toBe(GEMINI_DEFAULT_BASE_URL);
+    expect(mediaProviderBaseUrl({ provider: "gemini", url: "https://proxy.example.com/v1beta///" })).toBe("https://proxy.example.com/v1beta");
+  });
+
+  test("mediaGenSettingsProblem validates openai and gemini servers", () => {
+    expect(mediaGenSettingsProblem(defaultMediaGenSettings)).toBeNull();
+    expect(mediaGenSettingsProblem({ ...defaultMediaGenSettings, server: { provider: "openai", url: "http://127.0.0.1:8080", apiKey: "" } })).toBeNull();
+    expect(mediaGenSettingsProblem({ ...defaultMediaGenSettings, server: { provider: "gemini", url: "", apiKey: "AIza-123" } })).toBeNull();
+    expect(mediaGenSettingsProblem({ ...defaultMediaGenSettings, videoServer: { provider: "gemini", url: "https://proxy.test/v1beta", apiKey: "AIza-456" } })).toBeNull();
+
+    expect(mediaGenSettingsProblem({ ...defaultMediaGenSettings, server: { provider: "openai", url: " ", apiKey: "k" } })).toEqual({ code: "media-server-needs-address" });
+    expect(mediaGenSettingsProblem({ ...defaultMediaGenSettings, server: { provider: "openai", url: "ftp://box/v1", apiKey: "" } })).toEqual({ code: "media-server-address-not-http" });
+    expect(mediaGenSettingsProblem({ ...defaultMediaGenSettings, server: { provider: "gemini", url: "not-a-url", apiKey: "k" } })).toEqual({ code: "media-server-address-not-http" });
+    expect(mediaGenSettingsProblem({ ...defaultMediaGenSettings, server: { provider: "gemini", url: "", apiKey: "  " } })).toEqual({ code: "media-server-needs-api-key" });
+
+    expect(mediaGenSettingsProblem({ ...defaultMediaGenSettings, videoServer: { provider: "openai", url: "", apiKey: "" } })).toEqual({ code: "media-video-server-needs-address" });
+    expect(mediaGenSettingsProblem({ ...defaultMediaGenSettings, videoServer: { provider: "openai", url: "ws://box", apiKey: "" } })).toEqual({ code: "media-video-server-address-not-http" });
+    expect(mediaGenSettingsProblem({ ...defaultMediaGenSettings, videoServer: { provider: "gemini", url: "", apiKey: "" } })).toEqual({ code: "media-video-server-needs-api-key" });
+    expect(
+      mediaGenSettingsProblem({
+        ...defaultMediaGenSettings,
+        server: { provider: "bogus", url: "http://x", apiKey: "" } as unknown as MediaGenSettings["server"],
+      }),
+    ).toEqual({ code: "media-server-provider-invalid" });
+  });
+});
+
+describe("media-gen ids, slugs and slash command parsing", () => {
+  test("isMediaId validates length and characters", () => {
+    expect(isMediaId("abc12345")).toBe(true);
+    expect(isMediaId("media_2026-abcDEF")).toBe(true);
+    expect(isMediaId("short")).toBe(false);
+    expect(isMediaId("a".repeat(65))).toBe(false);
+    expect(isMediaId("bad/id/here")).toBe(false);
+  });
+
+  test("mediaFilenameSlug produces safe slugs capped at 48 chars", () => {
+    expect(mediaFilenameSlug("A Bright Red Fox!!")).toBe("a-bright-red-fox");
+    expect(mediaFilenameSlug("   !!!   ")).toBe("media");
+    expect(mediaFilenameSlug("   !!!   ", "clip")).toBe("clip");
+    const long = mediaFilenameSlug("word ".repeat(20));
+    expect(long.length).toBeLessThanOrEqual(48);
+    expect(long.endsWith("-")).toBe(false);
+  });
+
+  test("parseMediaSlashArgs extracts inline options and strips [Image #n] tokens", () => {
+    expect(IMAGE_COMMAND).toBe("image");
+    expect(VIDEO_COMMAND).toBe("video");
+
+    const img = parseMediaSlashArgs(
+      "image",
+      '[Image #1] size=1024x1024 a neon city at dusk cfg=4.5 steps=24 seed=42 model=flux-dev bg=transparent negative="blurry, low quality" [Image #2]',
+    );
+    expect(img).toEqual({
+      kind: "image",
+      prompt: "a neon city at dusk",
+      size: "1024x1024",
+      guidanceScale: 4.5,
+      steps: 24,
+      seed: 42,
+      model: "flux-dev",
+      background: "transparent",
+      negativePrompt: "blurry, low quality",
+    });
+
+    const vid = parseMediaSlashArgs("video", "waves crashing aspect=16:9 seconds=auto guidance=3.5 background=opaque");
+    expect(vid).toEqual({
+      kind: "video",
+      prompt: "waves crashing",
+      aspectRatio: "16:9",
+      seconds: "auto",
+      guidanceScale: 3.5,
+      background: "opaque",
+    });
+
+    const numericSeconds = parseMediaSlashArgs("video", "cat jumping seconds=5");
+    expect(numericSeconds.seconds).toBe(5);
+    expect(numericSeconds.prompt).toBe("cat jumping");
+
+    const keepsUnknownAndInvalid = parseMediaSlashArgs("image", "diagram key=value steps=0 bg=neon");
+    expect(keepsUnknownAndInvalid.prompt).toBe("diagram key=value steps=0 bg=neon");
+    expect(keepsUnknownAndInvalid.steps).toBeUndefined();
+    expect(keepsUnknownAndInvalid.background).toBeUndefined();
+  });
+});
+
+describe("media CanvasItem room & share compatibility", () => {
+  const showItem: ShowItem = {
+    id: "show-1",
+    conversationId: "c1",
+    kind: "show",
+    title: "Diagram",
+    html: "<p>hello</p>",
+    status: "shown",
+    createdAt: 500,
+  };
+  const mediaItem = makeMediaItem({ error: "GPU out of memory" });
+  const scrubbing = { secrets: ["sk-secret-value"], places: [] };
+
+  test("shownOnRoomCanvas excludes media items", () => {
+    expect(shownOnRoomCanvas(showItem)).toBe(true);
+    expect(shownOnRoomCanvas(mediaItem)).toBe(false);
+  });
+
+  test("sharedCanvasItemSeen returns null for media and canvasItemWithAssetsAt returns it untouched", () => {
+    expect(sharedCanvasItemSeen(mediaItem, scrubbing)).toBeNull();
+    expect(canvasItemWithAssetsAt(mediaItem, ["http://127.0.0.1:4601"], "https://assets.example")).toBe(mediaItem);
+  });
+
+  test("formatRoomCanvas labels and formats media items explicitly", () => {
+    const entry = { item: mediaItem, author: { role: "agent" as const, name: "Artist" } };
+    const listed = formatRoomCanvas([entry], {});
+    expect(listed.ok).toBe(true);
+    expect(listed.text).toContain("| image |");
+    expect(listed.text).not.toContain("plugin:");
+
+    const detail = formatRoomCanvas([entry], { itemId: mediaItem.id });
+    expect(detail.ok).toBe(true);
+    expect(detail.text).toContain("Kind: image");
+    expect(detail.text).toContain("Kind: image (generate)");
+    expect(detail.text).toContain("Model: gpt-image-1");
+    expect(detail.text).toContain("Prompt: A sunny mountain cabin");
+    expect(detail.text).toContain("Error: GPU out of memory");
+
+    const raw = formatRoomCanvas([entry], { itemId: mediaItem.id, raw: true });
+    expect(raw.ok).toBe(true);
+    expect(JSON.parse(raw.text.slice(raw.text.indexOf("{")))).toMatchObject({ id: mediaItem.generation.id, kind: "image" });
+  });
+});

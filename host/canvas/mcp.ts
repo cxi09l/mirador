@@ -13,6 +13,7 @@ import {
   withoutPluginLines,
   type CanvasPluginGuidance,
   type EnableablePlugin,
+  type MediaGuidanceAvailability,
 } from "./guidance.ts";
 import { TITLE_CONVERSATION_TOOL } from "./tool-names.ts";
 import { registerPluginGuideTool } from "./plugin-guide-tool.ts";
@@ -36,6 +37,8 @@ import { registerPlanUsageAlertTool } from "./plan-usage-alert-tool.ts";
 import { registerPlanUsageTool } from "./plan-usage-tool.ts";
 import { registerProfilesTool } from "./profiles-tool.ts";
 import { registerLandTool } from "./land-tool.ts";
+import { registerMediaTools } from "./media-tools.ts";
+import type { MediaGenService } from "../media-gen.ts";
 import { registerRoomTools, type RoomTools } from "./room-tools.ts";
 import { registerRoomWorkspaceTools, type RoomsWorkspaces } from "./room-workspace-tools.ts";
 import { registerBroughtPluginTools, type BroughtRoomPlugins } from "./brought-plugin-tools.ts";
@@ -220,8 +223,14 @@ class CutInstructionsWarning {
  * Copilot and DeepSeek Harness have no system prompt Mirador can append to, so the canvas use guidance Claude Code,
  * pi, Codex and Antigravity get there comes in the canvas server's instructions.
  */
-export function canvasServerInstructions(harness: HarnessId | undefined, canvasUse: CanvasUse, assetsOrigin: string, plugins: CanvasPluginGuidance) {
-  const parts = [canvasInstructions(assetsOrigin, plugins)];
+export function canvasServerInstructions(
+  harness: HarnessId | undefined,
+  canvasUse: CanvasUse,
+  assetsOrigin: string,
+  plugins: CanvasPluginGuidance,
+  mediaAvailability?: MediaGuidanceAvailability,
+) {
+  const parts = [canvasInstructions(assetsOrigin, plugins, mediaAvailability)];
   if ((harness === "copilot" || harness === "deepseek") && canvasUse === "often") parts.push(canvasUseGuidance(plugins));
   if (!namesItsOwnConversation(harness)) parts.push(titleGuidance());
   return parts.join("\n\n");
@@ -247,6 +256,7 @@ export interface CanvasServerParts {
   broughtCanvas?: BroughtCanvasForwarder | null;
   broughtPlugins?: BroughtRoomPlugins | null;
   approveHostAction?: ApproveHostAction | null;
+  mediaGen?: MediaGenService | null;
   antigravityAskWaitMs?: number;
   deepseekAskWaitMs?: number;
   keepWarmAskWaitMs?: number;
@@ -452,12 +462,13 @@ function registerOwnerTools(
   if (store) registerPlanUsageAlertTool(server, conversations, callingConversation, reviewFree);
   if (store) registerProfilesTool(server, store, conversations, callingConversation, reviewFree);
   if (includeLand) registerLandTool(server, conversations, callingConversation, loadedUpFront);
+  if (parts.mediaGen) registerMediaTools(server, parts.mediaGen, store, callingConversation, { _meta: loadedUpFront });
 }
 
 function buildOpencodeProfileCanvasServer(profileId: string, worktree: boolean, parts: CanvasServerParts, cutInstructionsWarning: CutInstructionsWarning) {
-  const { conversations, assetsOrigin, apps = null, canvasPlugins = null, catalog = null, store = null } = parts;
+  const { conversations, assetsOrigin, apps = null, canvasPlugins = null, catalog = null, store = null, mediaGen = null } = parts;
   const plugins = canvasPlugins?.guidanceForProfile(profileId) ?? NO_CANVAS_PLUGINS;
-  const instructions = canvasServerInstructions("opencode", store?.canvasUse() ?? "often", assetsOrigin, withAppTools(plugins, apps, catalog));
+  const instructions = canvasServerInstructions("opencode", store?.canvasUse() ?? "often", assetsOrigin, withAppTools(plugins, apps, catalog), mediaGen?.availability());
   cutInstructionsWarning.check("opencode", instructions);
   const server = new McpServer({ name: CANVAS_SERVER_NAME, version: MIRADOR_VERSION }, { instructions });
 
@@ -538,7 +549,13 @@ function buildCanvasServer(conversationId: string, parts: CanvasServerParts, cut
         ? canvasInstructions(assetsOrigin, broughtGuidance)
         : showAndAskAlone
           ? canvasInstructions(assetsOrigin)
-          : canvasServerInstructions(harness, store?.canvasUse() ?? "often", assetsOrigin, withAppTools(pluginsHere, apps, catalog, workspaceApps));
+          : canvasServerInstructions(
+              harness,
+              store?.canvasUse() ?? "often",
+              assetsOrigin,
+              withAppTools(pluginsHere, apps, catalog, workspaceApps),
+              parts.mediaGen?.availability(),
+            );
   cutInstructionsWarning.check(harness, instructions);
   const server = new McpServer({ name: CANVAS_SERVER_NAME, version: MIRADOR_VERSION }, { instructions });
 
@@ -608,6 +625,10 @@ export class CanvasMcpEndpoints {
   private readonly cutInstructionsWarning = new CutInstructionsWarning();
 
   constructor(private readonly parts: CanvasServerParts) {}
+
+  setMediaGen(mediaGen: MediaGenService | null) {
+    this.parts.mediaGen = mediaGen;
+  }
 
   handle(conversationId: string, request: Request) {
     return this.handlerFor(conversationId, "this-computer").fetch(request);

@@ -471,6 +471,7 @@ export const hints: Messages["hints"] = {
   canvasApp: "Az alkalmazás, amelyet ez a beszélgetés tart nyitva, és amelyet te és az ágense együtt módosítotok. A munkaterület egy másik beszélgetésének saját dokumentuma van.",
   canvasWorkspaceTab: "Egy bővítmény lapja ehhez a munkaterülethez, amely a munkaterület minden beszélgetésében ugyanaz.",
   canvasRoomTab: "Egy bővítmény lapja ehhez a szobához, amelyet a szobában mindenki lát.",
+  canvasMedia: "Képek és videók generálása, szerkesztése és böngészése a beszélgetés mellett.",
   canvasChecklist:
     "Az ágens munkájának lépései, kipipálva, ahogy végez velük. Te is kipipálhatod bármelyiket: az ágens a következő üzeneteddel értesül a pipáidról.",
   checklistDismiss: "Az ellenőrzőlista végleges levétele a vászonról. Addig nem jön vissza, amíg az ágens újat nem tesz közzé.",

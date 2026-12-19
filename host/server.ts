@@ -154,6 +154,8 @@ import type { KeepAwakeHold } from "./keep-awake.ts";
 import { computerName } from "./machine-name.ts";
 import { TunnelRefused, type PeerToPeer, type TunnelEnd, type TunnelListener } from "./p2p/service.ts";
 import { thisMacModelsInUse, voiceSettingsProblem, voiceSettingsWithoutKeys, type VoiceSettings } from "../shared/voice.ts";
+import { mediaGenSettingsProblem, mediaGenSettingsWithoutKeys, type MediaGenSettings } from "../shared/media-gen.ts";
+import type { MediaGenService } from "./media-gen.ts";
 import { described, englishProblem, HostProblemError, problemFieldsOf, problemOf, type DescribedProblem, type HostProblem } from "../shared/host-problems.ts";
 import { conversationCanvasToken, opencodeProfileCanvasToken } from "./canvas-token.ts";
 import { isImageName, isSandboxNetwork, isSandboxOwner, roomSandbox, workspaceSandbox, type SandboxEngines, type SandboxKind, type SandboxOwner } from "../shared/sandbox.ts";
@@ -226,6 +228,7 @@ export interface HostServices {
   roomReading: RoomReadingService;
   broughtAgents: BroughtAgents;
   settingsImport: SettingsImport;
+  mediaGen?: MediaGenService;
   /** As it was read at this start; null when there is to be none. */
   configFile: ConfigFileStatus | null;
 }
@@ -239,7 +242,12 @@ const MOST_PROFILE_CHANGES_A_MINUTE = 10;
 const MOST_JOINS_PER_SENDER_A_MINUTE = 60;
 const MOST_JOINS_A_MINUTE = 120;
 const MOST_JOIN_POLLS_PER_SENDER_A_MINUTE = 180;
-const problemReply = (problem: HostProblem): ServerMessage => ({ type: "error", message: englishProblem(problem), problem });
+const problemReply = (problem: HostProblem, requestId?: string): ServerMessage => ({
+  type: "error",
+  message: englishProblem(problem),
+  problem,
+  ...(requestId !== undefined && { requestId }),
+});
 type FileLink = Extract<ClientMessage, { type: "files.open" }>;
 
 const ONLY_OWN_PAGES_SET_UP_VOICE = problemReply({ code: "only-own-pages-set-up-voice" });
@@ -285,6 +293,17 @@ function decodedHeader(value: string | null) {
 /** A workspace file served for an app's view: sandboxed so workspace HTML or SVG can never run as Mirador if opened directly. */
 export const appFileResponse = (filePath: string) =>
   new Response(Bun.file(filePath), { headers: { "Cache-Control": "no-store", "Content-Security-Policy": "sandbox", "X-Content-Type-Options": "nosniff" } });
+
+/** A generated image or video served from the host's media library with Range support and strict sandbox headers. */
+export const mediaLibraryFileResponse = (file: { path: string; mimeType: string }) =>
+  new Response(Bun.file(file.path), {
+    headers: {
+      "Content-Type": file.mimeType,
+      "Cache-Control": "private, max-age=31536000, immutable",
+      "Content-Security-Policy": "sandbox; default-src 'none'",
+      "X-Content-Type-Options": "nosniff",
+    },
+  });
 
 /** Who acts on a plugin canvas item for a page's action: owners and approvers of the item's room (including brought agents' items) may approve. */
 export function pluginActionActor(
@@ -355,6 +374,7 @@ export function startServer(services: HostServices) {
     roomReading,
     broughtAgents,
     settingsImport,
+    mediaGen,
     configFile,
   } = services;
   const appStorage = new AppStorage(store, (name) => apps.installed().some((app) => app.name === name));
@@ -1325,6 +1345,40 @@ export function startServer(services: HostServices) {
     return { type: "voice.settings", settings: socket.data.readsProfileLaunch ? settings : voiceSettingsWithoutKeys(settings) };
   };
 
+  const mediaGenSettingsValueFor = (socket: BrowserSocket): MediaGenSettings => {
+    const settings = store.mediaGenSettings();
+    return socket.data.readsProfileLaunch ? settings : mediaGenSettingsWithoutKeys(settings);
+  };
+
+  const mediaSettingsFor = (socket: BrowserSocket, requestId?: string): ServerMessage => ({
+    type: "media.settings",
+    settings: mediaGenSettingsValueFor(socket),
+    models: mediaGen?.cachedModels() ?? null,
+    ...(requestId !== undefined && { requestId }),
+  });
+
+  function saveMediaGenSettings(settings: MediaGenSettings) {
+    if (mediaGen) {
+      mediaGen.saveSettings(settings);
+    } else {
+      const problem = mediaGenSettingsProblem(settings);
+      if (problem) throw new HostProblemError(problem);
+      store.saveMediaGenSettings(settings);
+    }
+    hub.sendEach((target) => mediaSettingsFor(target));
+    void mediaGen?.refreshModelsIfConfigured().catch(() => {});
+  }
+
+  function saveMediaGenSettingsFrom(socket: BrowserSocket, settings: MediaGenSettings): DescribedProblem | { problem: null } {
+    if (!socket.data.readsProfileLaunch) return described({ code: "only-own-pages-change-media-settings" });
+    try {
+      saveMediaGenSettings(settings);
+      return { problem: null };
+    } catch (error) {
+      return problemFieldsOf(error, errorMessage(error));
+    }
+  }
+
   /** Says what is wrong instead of saving, as a problem for Settings to show; settings of another shape, as from an older page, get an answer too. */
   function saveVoiceSettingsFrom(socket: BrowserSocket, settings: VoiceSettings): DescribedProblem | { problem: null } {
     if (!socket.data.readsProfileLaunch) return described({ code: "only-own-pages-change-voice-settings" });
@@ -1371,6 +1425,35 @@ export function startServer(services: HostServices) {
     const file = isImageId(imageId) ? images.file(conversationId, imageId) : null;
     if (!file || !(await file.exists())) return new Response("not found", { status: 404 });
     return new Response(file, { headers: { "Cache-Control": "private, max-age=31536000, immutable", "X-Content-Type-Options": "nosniff" } });
+  }
+
+  function serveMediaLibrary(request: Request, mediaId: string, variant: "main" | "thumbnail") {
+    const refused = refusedPageRequest(request);
+    if (refused) return refused;
+    const file = mediaGen?.mediaFile(mediaId, variant) ?? null;
+    if (!file) return new Response("not found", { status: 404 });
+    return mediaLibraryFileResponse(file);
+  }
+
+  const MAX_MEDIA_REF_UPLOAD_BYTES = 20 * 1024 * 1024;
+  async function uploadMediaReference(request: Request, server: Bun.Server<SocketData>) {
+    const refused = refusedPageRequest(request);
+    if (refused) return refused;
+    if (!mediaGen) return new Response("media generation is not enabled on this host", { status: 503 });
+    letUploadTakeItsTime(request, server);
+    if (Number(request.headers.get("content-length") ?? 0) > MAX_MEDIA_REF_UPLOAD_BYTES) {
+      return problemResponse({ code: "image-at-most", megabytes: MAX_MEDIA_REF_UPLOAD_BYTES / 1024 / 1024 }, 413);
+    }
+    try {
+      const bytes = new Uint8Array(await request.arrayBuffer());
+      if (bytes.byteLength > MAX_MEDIA_REF_UPLOAD_BYTES) {
+        return problemResponse({ code: "image-at-most", megabytes: MAX_MEDIA_REF_UPLOAD_BYTES / 1024 / 1024 }, 413);
+      }
+      const stored = await mediaGen.storeUploadedReference(bytes);
+      return Response.json(stored);
+    } catch (error) {
+      return errorResponse(error, 400);
+    }
   }
 
   const gifSearchLimiter = new SenderLimit(Date.now, 60);
@@ -2403,6 +2486,7 @@ export function startServer(services: HostServices) {
     pluginWorkspaceDefaults: setPluginWorkspaceDefaults,
     sandboxBaseImage: setSandboxBaseImage,
     voice: saveVoiceSettings,
+    mediaGen: saveMediaGenSettings,
     updatesByItself: setUpdatesByItself,
     enableWorkspacePlugin: (workspaceId, plugin) => setWorkspacePlugin(workspaceId, plugin, true),
   });
@@ -3286,6 +3370,68 @@ export function startServer(services: HostServices) {
         if (!socket.data.readsProfileLaunch) return reply(ONLY_OWN_PAGES_SET_UP_VOICE);
         if (thisMacModelsInUse(store.voiceSettings()).includes(message.model)) return reply(MODEL_IN_USE);
         return await voiceEngine.removeModel(message.model);
+      case "media.settings.save":
+        return reply({ type: "settings.saved", requestId: message.requestId, ...saveMediaGenSettingsFrom(socket, message.settings) });
+      case "media.models.discover": {
+        if (message.settings !== undefined && !socket.data.readsProfileLaunch) {
+          return reply(problemReply({ code: "only-own-pages-change-media-settings" }, message.requestId));
+        }
+        if (!mediaGen) {
+          return reply({ type: "media.models", requestId: message.requestId, models: { models: [], fetchedAt: Date.now(), error: "Media generation is not enabled on this host." } });
+        }
+        const isOverride = message.settings !== undefined;
+        return void mediaGen
+          .discoverModels(message.settings)
+          .then((models) => {
+            if (isOverride) {
+              reply({ type: "media.models", requestId: message.requestId, models });
+            } else {
+              hub.sendEach((target) => ({
+                type: "media.models",
+                models,
+                ...(target === socket && { requestId: message.requestId }),
+              }));
+            }
+          })
+          .catch((error) => reply({ type: "error", requestId: message.requestId, ...failure(error) }));
+      }
+      case "media.list":
+        return reply({ type: "media.list", requestId: message.requestId, generations: store.listMediaGenerations({ limit: message.limit, kind: message.kind }) });
+      case "media.generate": {
+        if (!mediaGen) return reply({ type: "error", requestId: message.requestId, message: "Media generation is not enabled on this host." });
+        const safeInput = {
+          ...message.input,
+          caller: message.input.caller === "slash" ? ("slash" as const) : ("studio" as const),
+          resume: false,
+        };
+        const conversation = safeInput.conversationId ? store.findConversation(safeInput.conversationId) : undefined;
+        const workspaceId = safeInput.workspaceId ?? conversation?.workspaceId;
+        const workspace = workspaceId ? store.findWorkspace(workspaceId) : undefined;
+        return void mediaGen
+          .startGeneration(safeInput, { workspace, conversation })
+          .then((generation) => reply({ type: "media.update", generation, requestId: message.requestId }))
+          .catch((error) => reply({ type: "error", requestId: message.requestId, ...failure(error) }));
+      }
+      case "media.cancel": {
+        if (!mediaGen) return reply({ type: "error", requestId: message.requestId, message: "Media generation is not enabled on this host." });
+        return void mediaGen.cancel(message.id).catch((error) => reply({ type: "error", requestId: message.requestId, ...failure(error) }));
+      }
+      case "media.saveToWorkspace": {
+        if (!mediaGen) return reply({ type: "error", requestId: message.requestId, message: "Media generation is not enabled on this host." });
+        const workspace = store.findWorkspace(message.workspaceId);
+        if (!workspace) return reply(problemReply({ code: "unknown-workspace", id: message.workspaceId }, message.requestId));
+        const conversation = message.conversationId ? store.findConversation(message.conversationId) : undefined;
+        return void mediaGen
+          .saveToWorkspace(message.id, workspace, conversation, message.relativePath, { replace: message.replace ?? false })
+          .then((saved) => reply({ type: "media.saved", id: message.id, path: saved.path, savedPaths: saved.savedPaths, requestId: message.requestId }))
+          .catch((error) => reply({ type: "error", requestId: message.requestId, ...failure(error) }));
+      }
+      case "media.delete":
+        if (mediaGen) {
+          return void mediaGen.delete(message.id).catch((error) => reply({ type: "error", requestId: message.requestId, ...failure(error) }));
+        }
+        if (store.deleteMediaGeneration(message.id)) hub.broadcast({ type: "media.deleted", id: message.id });
+        return;
       case "machine.add": {
         const added = await addMachine(message.name, message.address).catch((error) => ({ machineId: null, roomId: null, waiting: false, ...problemFieldsOf(error, errorMessage(error)) }));
         return reply({ type: "machine.added", requestId: message.requestId, ...added });
@@ -3695,6 +3841,9 @@ export function startServer(services: HostServices) {
     "/conversations/:conversationId/events/:seq/images/:index": { GET: serveEventImage },
     "/conversations/:conversationId/local-image": { GET: serveLocalImage },
     "/conversations/:conversationId/files/:grant": { GET: serveShownFile },
+    "/media-library/reference": { POST: uploadMediaReference },
+    "/media-library/:mediaId": { GET: (request: Bun.BunRequest<"/media-library/:mediaId">) => serveMediaLibrary(request, request.params.mediaId, "main") },
+    "/media-library/:mediaId/thumbnail": { GET: (request: Bun.BunRequest<"/media-library/:mediaId/thumbnail">) => serveMediaLibrary(request, request.params.mediaId, "thumbnail") },
     "/plugin-screenshot": { GET: servePluginScreenshot },
     "/plugin-picture": { GET: serveInstalledPluginPicture },
     "/workspaces/:workspaceId/apps/:app/file": { GET: serveAppFile },
@@ -3780,6 +3929,8 @@ export function startServer(services: HostServices) {
       computerName: computerName(),
       pushRelay: pushes.relaySetting(),
       gifSearch: roomGifs.setting(),
+      mediaGenSettings: mediaGenSettingsValueFor(socket),
+      mediaModels: mediaGen?.cachedModels() ?? null,
       avatar: store.avatarSetting(),
       people: store.listPeople(),
       ownerId: store.ownerId(),

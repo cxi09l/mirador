@@ -2,7 +2,7 @@
 export type AppTab = `app:${string}`;
 /** A plugin's tab in the workspace, named after the plugin. */
 export type PluginTab = `tab:${string}`;
-export type CoveringTab = "changes" | "checklist" | "file" | AppTab | PluginTab | null;
+export type CoveringTab = "changes" | "checklist" | "file" | "media" | AppTab | PluginTab | null;
 
 /** What the canvas still has behind each kind of tab. */
 export interface TabsThere {
@@ -10,6 +10,7 @@ export interface TabsThere {
   pluginTabs: readonly string[];
   checklist: boolean;
   file: boolean;
+  media?: boolean;
 }
 
 /** Whether a tab still has something to show: its app may have closed, its plugin's tab, checklist or file gone. */
@@ -17,6 +18,7 @@ function tabStillThere(tab: Exclude<CoveringTab, null>, there: TabsThere): boole
   if (tab === "changes") return true;
   if (tab === "checklist") return there.checklist;
   if (tab === "file") return there.file;
+  if (tab === "media") return Boolean(there.media);
   if (tab.startsWith("app:")) return there.apps.includes(tab.slice("app:".length));
   return there.pluginTabs.includes(tab.slice("tab:".length));
 }

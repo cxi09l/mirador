@@ -44,3 +44,9 @@ export const pluginWindowName = (plugin: string) => `mirador-plugin-${plugin}`;
 
 /** Named by the plugin's name, not its title, so window rules keep matching whatever its title becomes. */
 export const pluginWindowTitle = (plugin: string) => `Mirador: ${plugin}`;
+
+/** The standalone Media Studio window route. */
+export const MEDIA_WINDOW_ROUTE = "#/media";
+export const isMediaWindowRoute = (hash: string) => hash === MEDIA_WINDOW_ROUTE;
+export const MEDIA_WINDOW_NAME = "mirador-media";
+export const MEDIA_WINDOW_TITLE = "Mirador: Media Studio";

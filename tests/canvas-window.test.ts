@@ -80,6 +80,9 @@ describe("separate canvas window", () => {
       { kind: "add-to-composer", requestId: "req-1", conversationId: "c-1", text: "Look at this" },
       { kind: "add-to-composer-result", requestId: "req-1", ok: true },
       { kind: "add-to-composer-result", requestId: "req-1", ok: false, error: "Not open" },
+      { kind: "attach-images", requestId: "req-2", conversationId: "c-1", imageIds: ["img-1", "img-2"] },
+      { kind: "attach-images-result", requestId: "req-2", ok: true },
+      { kind: "attach-images-result", requestId: "req-2", ok: false, error: "Not open" },
       {
         kind: "show-file",
         canvasId: "c-1",
@@ -118,6 +121,9 @@ describe("separate canvas window", () => {
       { kind: "add-to-composer", requestId: "", conversationId: "c-1", text: "empty requestId" },
       { kind: "add-to-composer-result", requestId: "req-1", ok: "yes" },
       { kind: "add-to-composer-result", requestId: "req-1", ok: false, error: 7 },
+      { kind: "attach-images", requestId: "req-2", conversationId: "c-1", imageIds: ["img-1", ""] },
+      { kind: "attach-images", requestId: "req-2", conversationId: "c-1", imageIds: "img-1" },
+      { kind: "attach-images-result", requestId: "req-2", ok: "yes" },
       { kind: "show-file", canvasId: "c-1", file: { conversationId: "c-1", name: "a", path: "/a", size: 1, view: { kind: "image" }, grant: "g-1" } },
       { kind: "show-file", canvasId: "c-1", file: { conversationId: "c-1", name: "a", path: "/a", size: 1, view: { kind: "download", because: "other" }, grant: "g-1" } },
     ];

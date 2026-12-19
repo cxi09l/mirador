@@ -63,8 +63,11 @@ import type { RoomMention } from "../shared/room-mentions.ts";
 import type { RoomBallot } from "../shared/room-votes.ts";
 import type { TerminalLayout } from "../shared/terminal-layout.ts";
 import { defaultVoiceSettings, withThisMacModels, type VoiceSettings } from "../shared/voice.ts";
+import { defaultMediaGenSettings, type MediaGeneration, type MediaGenSettings, type MediaKind } from "../shared/media-gen.ts";
 
 const TYPED_IN_WORKSPACE_LIMIT = 100;
+const SQLITE_NO_LIMIT = -1;
+const mediaGenerationOfRow = (row: unknown) => JSON.parse((row as { data: string }).data) as MediaGeneration;
 
 /** A host made before hosts kept track was offered these when it was created, so one the user deleted since stays deleted. */
 const TEMPLATES_OFFERED_BEFORE_TRACKING = ["default-deep-pr-review"];
@@ -301,6 +304,10 @@ const schema = `
     address TEXT, refused TEXT, place_to_list TEXT, sent INTEGER NOT NULL DEFAULT 0, received INTEGER NOT NULL DEFAULT 0);
   CREATE INDEX IF NOT EXISTS sandbox_connections_of_owner ON sandbox_connections (owner_kind, owner_id, id);
   CREATE INDEX IF NOT EXISTS sandbox_connections_of_conversation ON sandbox_connections (conversation_id, id);
+  CREATE TABLE IF NOT EXISTS media_generations (
+    id TEXT PRIMARY KEY, created_at INTEGER NOT NULL, kind TEXT NOT NULL, state TEXT NOT NULL, data TEXT NOT NULL);
+  CREATE INDEX IF NOT EXISTS media_generations_by_created_at ON media_generations (created_at DESC);
+  CREATE INDEX IF NOT EXISTS media_generations_by_state ON media_generations (state);
 `;
 
 /** A conversation's terminal tab as the host left it, with what each of its terminals showed by then. */
@@ -3616,6 +3623,49 @@ export class Store {
 
   setVoiceSettings(settings: VoiceSettings) {
     this.setSetting("voice", JSON.stringify(settings));
+  }
+
+  mediaGenSettings(): MediaGenSettings {
+    const value = this.setting("mediaGen");
+    return value ? { ...defaultMediaGenSettings, ...(JSON.parse(value) as Partial<MediaGenSettings>) } : defaultMediaGenSettings;
+  }
+
+  saveMediaGenSettings(settings: MediaGenSettings) {
+    this.setSetting("mediaGen", JSON.stringify(settings));
+  }
+
+  upsertMediaGeneration(gen: MediaGeneration) {
+    this.db
+      .query(
+        `INSERT INTO media_generations (id, created_at, kind, state, data) VALUES (?, ?, ?, ?, ?)
+         ON CONFLICT(id) DO UPDATE SET created_at = excluded.created_at, kind = excluded.kind, state = excluded.state, data = excluded.data`,
+      )
+      .run(gen.id, gen.createdAt, gen.kind, gen.state, JSON.stringify(gen));
+  }
+
+  findMediaGeneration(id: string): MediaGeneration | null {
+    const row = this.db.query("SELECT data FROM media_generations WHERE id = ?").get(id) as { data: string } | null;
+    return row ? (JSON.parse(row.data) as MediaGeneration) : null;
+  }
+
+  listMediaGenerations({ limit, kind }: { limit?: number; kind?: MediaKind } = {}): MediaGeneration[] {
+    const rowLimit = limit !== undefined && Number.isInteger(limit) && limit >= 0 ? limit : SQLITE_NO_LIMIT;
+    return this.db
+      .query("SELECT data FROM media_generations WHERE (?1 IS NULL OR kind = ?1) ORDER BY created_at DESC LIMIT ?2")
+      .all(kind ?? null, rowLimit)
+      .map(mediaGenerationOfRow);
+  }
+
+  deleteMediaGeneration(id: string): boolean {
+    const result = this.db.query("DELETE FROM media_generations WHERE id = ?").run(id);
+    return result.changes > 0;
+  }
+
+  pendingMediaGenerations(): MediaGeneration[] {
+    return this.db
+      .query("SELECT data FROM media_generations WHERE state IN ('queued', 'generating') ORDER BY created_at ASC")
+      .all()
+      .map(mediaGenerationOfRow);
   }
 
   private setting(key: string) {

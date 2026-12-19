@@ -10,6 +10,7 @@ import { shell } from "./shell.ts";
 import { terminals } from "./terminals.ts";
 import { devices } from "./devices.ts";
 import { voice } from "./voice.ts";
+import { media } from "./media.ts";
 import { profiles } from "./profiles.ts";
 import { plugins } from "./plugins.ts";
 import { desktop } from "./desktop.ts";
@@ -20,4 +21,4 @@ import { rooms } from "./rooms.ts";
 import { emojis } from "./emojis.ts";
 import { shares } from "./shares.ts";
 
-export const zh: Messages = { hints, waitingHints, statusHints, labels, settings, chat, revert, dictation, shell, canvas, terminals, devices, voice, profiles, plugins, desktop, problems, reminders, sideChat, rooms, emojis, shares };
+export const zh: Messages = { hints, waitingHints, statusHints, labels, settings, chat, revert, dictation, shell, canvas, terminals, devices, voice, media, profiles, plugins, desktop, problems, reminders, sideChat, rooms, emojis, shares };
