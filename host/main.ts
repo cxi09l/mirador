@@ -627,18 +627,19 @@ const mediaGen = new MediaGenService({
   dataDir: config.dataDir,
   forbiddenPorts: [config.port, config.canvasAssetsPort, ...(network ? [network.port, network.canvasPort] : [])],
   onAvailabilityChanged: () => mcp.toolsChangedForAllWorkspaces(),
-  onVideoFinished: (gen) => {
+  onGenerationFinished: (gen) => {
     if (!gen.conversationId) return;
+    const kindWord = gen.kind === "audio" ? "sound" : gen.kind;
     let summary: string;
     if (gen.state === "failed") {
-      summary = `Your video generation failed (${gen.model}, mediaId ${gen.id}): ${gen.error ?? "unknown error"}.`;
+      summary = `Your ${kindWord} generation failed (${gen.model}, mediaId ${gen.id}): ${gen.error ?? "unknown error"}.`;
     } else {
       const details = [`${gen.model}`, `mediaId ${gen.id}`];
       if (gen.size) details.push(gen.size);
       if (gen.seconds !== null) details.push(gen.seconds === "auto" ? "auto length" : `${gen.seconds}s`);
       const promptPreview = gen.prompt.length > 120 ? `${gen.prompt.slice(0, 120)}…` : gen.prompt;
       const saved = gen.savedPaths.length > 0 ? ` Saved to: ${gen.savedPaths.join(", ")}.` : "";
-      summary = `Your video generation finished (${details.join(", ")}, prompt: "${promptPreview}").${saved}`;
+      summary = `Your ${kindWord} generation finished (${details.join(", ")}, prompt: "${promptPreview}").${saved}`;
     }
     conversations.send(gen.conversationId, summary, [], { fromScript: true, fromMirador: true, afterTurn: true }).catch(() => {});
   },

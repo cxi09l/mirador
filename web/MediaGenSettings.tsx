@@ -35,6 +35,7 @@ const capabilityLabels = (model: DiscoveredMediaModel): string[] => {
   if (caps.videoImageCond) pills.push(words.capabilities.i2v);
   if (caps.videoKeyframes) pills.push(words.capabilities.keyframes);
   if (caps.videoGuideAudio) pills.push(words.capabilities.audio);
+  if (model.kinds.includes("audio") || caps.audioGeneration) pills.push(words.capabilities.sound);
   return pills;
 };
 
@@ -303,6 +304,7 @@ export function MediaGenSettings({
   const allModels = discovered?.models ?? [];
   const imageModels = modelsForMediaKind(draft, discovered, "image");
   const videoModels = modelsForMediaKind(draft, discovered, "video");
+  const audioModels = modelsForMediaKind(draft, discovered, "audio");
   const hasServerDraft = draft.server !== null || draft.videoServer !== null;
 
   return (
@@ -437,7 +439,7 @@ export function MediaGenSettings({
 
       <fieldset
         className="voice-service media-settings-card"
-        {...row(words.defaultsSection, words.defaultsHint, words.defaultImageModel, words.defaultVideoModel)}
+        {...row(words.defaultsSection, words.defaultsHint, words.defaultImageModel, words.defaultVideoModel, words.defaultAudioModel)}
       >
         <legend>{words.defaultsSection}</legend>
         <p className="hint">{words.defaultsHint}</p>
@@ -460,6 +462,19 @@ export function MediaGenSettings({
               setDraft((current) => ({ ...current, defaultVideoModel }));
             }}
           />
+          {draft.server?.provider === "openai" ? (
+            <DefaultModelField
+              label={words.defaultAudioModel}
+              value={draft.defaultAudioModel}
+              discovered={audioModels}
+              onChange={(defaultAudioModel) => {
+                setSaveOutcome(null);
+                setDraft((current) => ({ ...current, defaultAudioModel }));
+              }}
+            />
+          ) : (
+            <p className="hint">{words.soundNeedsOpenAI}</p>
+          )}
         </div>
       </fieldset>
 

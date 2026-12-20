@@ -2,19 +2,23 @@ import { describe, expect, test } from "bun:test";
 import {
   activeMediaEndpointSource,
   defaultMediaGenSettings,
+  defaultMediaModel,
   GEMINI_DEFAULT_BASE_URL,
   IMAGE_COMMAND,
   isMediaGenConfigured,
   isMediaId,
   isMediaProviderConfigured,
+  mediaAudioAvailable,
   mediaFilenameSlug,
   mediaGenSettingsProblem,
   mediaGenSettingsWithoutKeys,
   mediaImageEditAvailable,
   mediaImageToVideoAvailable,
+  mediaKindOfMode,
   mediaProviderBaseUrl,
   modelsForMediaKind,
   parseMediaSlashArgs,
+  SOUND_COMMAND,
   VIDEO_COMMAND,
   type DiscoveredMediaModel,
   type MediaGeneration,
@@ -101,6 +105,7 @@ describe("media-gen configuration helpers", () => {
       videoServer: { provider: "gemini", url: "", apiKey: "AIza-video" },
       defaultImageModel: "gpt-image-1",
       defaultVideoModel: "veo-2",
+      defaultAudioModel: "",
     };
 
     const stripped = mediaGenSettingsWithoutKeys(settings);
@@ -148,6 +153,7 @@ describe("media-gen configuration helpers", () => {
       videoServer: { provider: "openai", url: "http://127.0.0.1:8001", apiKey: "" },
       defaultImageModel: "",
       defaultVideoModel: "",
+      defaultAudioModel: "",
     };
     const model = (id: string, source: "shared" | "video", kinds: DiscoveredMediaModel["kinds"]): DiscoveredMediaModel => ({
       id,
@@ -187,6 +193,7 @@ describe("media-gen configuration helpers", () => {
       videoServer: { provider: "openai", url: "http://127.0.0.1:8001", apiKey: "" },
       defaultImageModel: "",
       defaultVideoModel: "",
+      defaultAudioModel: "",
     };
     const snapshotWith = (capabilities: DiscoveredMediaModel["capabilities"]): MediaModelsSnapshot => ({
       models: [
@@ -219,6 +226,41 @@ describe("media-gen configuration helpers", () => {
     expect(mediaImageToVideoAvailable(settings, videoSnapshotWith({ videoImageCond: true }, { videoImageCond: false }))).toBe(false);
     expect(mediaImageToVideoAvailable({ ...settings, videoServer: null }, videoSnapshotWith({ videoImageCond: false }, { videoImageCond: true }))).toBe(false);
     expect(mediaImageToVideoAvailable({ ...settings, videoServer: null }, videoSnapshotWith({ videoImageCond: true }, { videoImageCond: false }))).toBe(true);
+  });
+
+  test("sound runs on the shared server only when it speaks the OpenAI protocol, with a default or a discovered sound model", () => {
+    const settings: MediaGenSettings = {
+      server: { provider: "openai", url: "http://127.0.0.1:8000", apiKey: "" },
+      videoServer: { provider: "openai", url: "http://127.0.0.1:8001", apiKey: "" },
+      defaultImageModel: "qwen-image-2.1",
+      defaultVideoModel: "ltx-2.5",
+      defaultAudioModel: "",
+    };
+    const soundSnapshot = (source: "shared" | "video"): MediaModelsSnapshot => ({
+      models: [{ id: "minimax-music3", provider: "openai", source, kinds: ["audio"], capabilities: { audioGeneration: true } }],
+      fetchedAt: 1,
+      error: null,
+    });
+    const gemini = { ...settings, server: { provider: "gemini" as const, url: "", apiKey: "key" } };
+
+    expect(activeMediaEndpointSource(settings, "audio")).toBe("shared");
+    expect(activeMediaEndpointSource(gemini, "audio")).toBeNull();
+    expect(activeMediaEndpointSource({ ...settings, server: null }, "audio")).toBeNull();
+
+    expect(mediaAudioAvailable(settings, null)).toBe(false);
+    expect(mediaAudioAvailable(settings, soundSnapshot("shared"))).toBe(true);
+    expect(mediaAudioAvailable(settings, soundSnapshot("video"))).toBe(false);
+    expect(mediaAudioAvailable({ ...settings, defaultAudioModel: " minimax-music3 " }, null)).toBe(true);
+    expect(mediaAudioAvailable({ ...gemini, defaultAudioModel: "minimax-music3" }, soundSnapshot("shared"))).toBe(false);
+    expect(modelsForMediaKind(settings, soundSnapshot("shared"), "audio").map((entry) => entry.id)).toEqual(["minimax-music3"]);
+
+    expect(defaultMediaModel({ ...settings, defaultAudioModel: " minimax-music3 " }, "audio")).toBe("minimax-music3");
+    expect(defaultMediaModel(settings, "audio")).toBe("");
+    expect(defaultMediaModel(settings, "image")).toBe("qwen-image-2.1");
+    expect(defaultMediaModel(settings, "video")).toBe("ltx-2.5");
+    expect(mediaKindOfMode("t2a")).toBe("audio");
+    expect(mediaKindOfMode("edit")).toBe("image");
+    expect(mediaKindOfMode("i2v")).toBe("video");
   });
 });
 
@@ -278,6 +320,21 @@ describe("media-gen ids, slugs and slash command parsing", () => {
     expect(keepsUnknownAndInvalid.prompt).toBe("diagram key=value steps=0 bg=neon");
     expect(keepsUnknownAndInvalid.steps).toBeUndefined();
     expect(keepsUnknownAndInvalid.background).toBeUndefined();
+  });
+
+  test("parseMediaSlashArgs for sound takes the first line as the description and the rest as lyrics", () => {
+    expect(SOUND_COMMAND).toBe("sound");
+
+    expect(parseMediaSlashArgs("audio", "dreamy synth pop seconds=30 seed=7\n[verse]\nNeon rain on the window\n\n[chorus]\nStay  ")).toEqual({
+      kind: "audio",
+      prompt: "dreamy synth pop",
+      seconds: 30,
+      seed: 7,
+      lyrics: "[verse]\nNeon rain on the window\n\n[chorus]\nStay",
+    });
+    expect(parseMediaSlashArgs("audio", "a calm lullaby")).toEqual({ kind: "audio", prompt: "a calm lullaby" });
+    expect(parseMediaSlashArgs("audio", "a calm lullaby\n   ")).toEqual({ kind: "audio", prompt: "a calm lullaby" });
+    expect(parseMediaSlashArgs("audio", "steps=0 rock\nseconds=5 stays in the lyrics").lyrics).toBe("seconds=5 stays in the lyrics");
   });
 });
 

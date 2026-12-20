@@ -85,9 +85,13 @@ export function canvasPluginInstructions(plugins = NO_CANVAS_PLUGINS) {
 export interface MediaGuidanceAvailability {
   image: boolean;
   video: boolean;
+  audio: boolean;
 }
 
-const mediaGuidanceLine = (mediaAvailability?: MediaGuidanceAvailability): string => {
+const mediaGuidanceLine = (mediaAvailability?: MediaGuidanceAvailability): string =>
+  `${pictureGuidanceLine(mediaAvailability)}${mediaAvailability?.audio ? "\n- generate_audio: make a song, or speech, from a description and lyrics on the configured media server (async; plays on the canvas and wakes you when finished)." : ""}`;
+
+const pictureGuidanceLine = (mediaAvailability?: MediaGuidanceAvailability): string => {
   if (!mediaAvailability || (!mediaAvailability.image && !mediaAvailability.video)) return "";
   if (mediaAvailability.image && mediaAvailability.video) {
     return "\n- generate_image / edit_image / generate_video: generate or edit images and generate videos (async; wakes you when finished) on the configured media server, previewing them on the canvas.";

@@ -343,6 +343,7 @@ export const chat: Messages["chat"] = {
     btw: "在旁聊中就这个对话提问，不打断它：/btw 问题",
     image: "在画布上生成或编辑图片：/image 提示词",
     video: "在画布上生成视频：/video 提示词",
+    sound: "在画布上生成歌曲：/sound 描述，下一行起写歌词",
     plugin: "安装、启用和停用插件，在终端标签页中进行",
     hooks: "查看和更改 Claude Code 围绕 Agent 运行的命令，在终端标签页中进行",
     permissions: "查看和更改 Agent 无需询问就能做的事，在终端标签页中进行",
@@ -357,6 +358,8 @@ export const chat: Messages["chat"] = {
     notConfigured: "媒体生成尚未配置。请在 设置 > 媒体 中配置服务器。",
     noImageServer: "图像生成尚未配置主服务器。请在 设置 > 媒体 中配置一个。",
     emptyPrompt: "请在命令后添加提示词，或不带参数运行以打开媒体工作室。",
+    noSoundServer: "声音需要兼容 OpenAI 的媒体服务器和声音模型。请在 设置 > 媒体 中配置。",
+    emptyLyrics: "请在描述之后的行中写歌词或要朗读的文字。",
   },
   duration: {
     seconds: (seconds) => `${seconds} 秒`,

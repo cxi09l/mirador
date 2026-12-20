@@ -348,6 +348,7 @@ export const chat: Messages["chat"] = {
     btw: "Pregunta sobre esta conversación en un chat lateral, sin interrumpirla: /btw pregunta",
     image: "Genera o edita una imagen en el lienzo: /image descripción",
     video: "Genera un video en el lienzo: /video descripción",
+    sound: "Crea una canción en el lienzo: /sound descripción, y la letra en las líneas siguientes",
     plugin: "Instala, activa y desactiva plugins, en una pestaña de terminal",
     hooks: "Muestra y cambia los comandos que Claude Code ejecuta alrededor del agente, en una pestaña de terminal",
     permissions: "Muestra y cambia lo que el agente puede hacer sin preguntar, en una pestaña de terminal",
@@ -362,6 +363,8 @@ export const chat: Messages["chat"] = {
     notConfigured: "La generación de medios aún no está configurada. Configura un servidor en Ajustes > Medios.",
     noImageServer: "La generación de imágenes aún no tiene servidor principal. Configura uno en Ajustes > Medios.",
     emptyPrompt: "Añade una descripción después del comando, o ejecútalo sin argumentos para abrir el Estudio de medios.",
+    noSoundServer: "El sonido necesita un servidor de medios compatible con OpenAI con un modelo de sonido. Configura uno en Ajustes > Medios.",
+    emptyLyrics: "Escribe la letra, o las palabras que se dirán, en las líneas después de la descripción.",
   },
   duration: {
     seconds: (seconds) => `${seconds} s`,

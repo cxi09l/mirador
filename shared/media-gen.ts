@@ -15,6 +15,7 @@ export interface MediaGenSettings {
   videoServer: MediaProviderEndpoint | null;
   defaultImageModel: string;
   defaultVideoModel: string;
+  defaultAudioModel: string;
 }
 
 export const defaultMediaGenSettings: MediaGenSettings = {
@@ -22,6 +23,7 @@ export const defaultMediaGenSettings: MediaGenSettings = {
   videoServer: null,
   defaultImageModel: "",
   defaultVideoModel: "",
+  defaultAudioModel: "",
 };
 
 const isHttpUrl = (value: string) => URL.canParse(value) && /^https?:$/.test(new URL(value).protocol);
@@ -94,8 +96,8 @@ export function mediaGenSettingsProblem(settings: MediaGenSettings): HostProblem
   return endpointProblem("server", settings.server) ?? endpointProblem("videoServer", settings.videoServer);
 }
 
-export type MediaKind = "image" | "video";
-export type MediaGenerationMode = "generate" | "edit" | "t2v" | "i2v";
+export type MediaKind = "image" | "video" | "audio";
+export type MediaGenerationMode = "generate" | "edit" | "t2v" | "i2v" | "t2a";
 export type MediaGenerationState = "queued" | "generating" | "ready" | "failed" | "cancelled";
 export type GeminiModelMethod = "generateContent" | "predict" | "predictLongRunning" | "interactions";
 
@@ -134,6 +136,8 @@ export interface DiscoveredMediaCapabilities {
   videoLatentUpscaleMax?: number;
   videoRecommendedSteps?: [number, number];
   videoRecommendedGuidance?: [number, number];
+  // Audio
+  audioGeneration?: boolean;
 }
 
 export interface DiscoveredMediaModel {
@@ -154,13 +158,40 @@ export interface MediaModelsSnapshot {
   videoError?: string | null;
 }
 
-export function activeMediaEndpointSource(settings: MediaGenSettings, kind: MediaKind): "shared" | "video" | null {
-  if (kind === "video") {
-    if (isMediaProviderConfigured(settings.videoServer)) return "video";
-    if (isMediaProviderConfigured(settings.server)) return "shared";
-    return null;
+export function mediaKindOfMode(mode: MediaGenerationMode): MediaKind {
+  switch (mode) {
+    case "generate":
+    case "edit":
+      return "image";
+    case "t2v":
+    case "i2v":
+      return "video";
+    case "t2a":
+      return "audio";
   }
-  return isMediaProviderConfigured(settings.server) ? "shared" : null;
+}
+
+export function defaultMediaModel(settings: MediaGenSettings, kind: MediaKind): string {
+  switch (kind) {
+    case "image":
+      return settings.defaultImageModel.trim();
+    case "video":
+      return settings.defaultVideoModel.trim();
+    case "audio":
+      return settings.defaultAudioModel.trim();
+  }
+}
+
+export function activeMediaEndpointSource(settings: MediaGenSettings, kind: MediaKind): "shared" | "video" | null {
+  switch (kind) {
+    case "video":
+      if (isMediaProviderConfigured(settings.videoServer)) return "video";
+      return isMediaProviderConfigured(settings.server) ? "shared" : null;
+    case "image":
+      return isMediaProviderConfigured(settings.server) ? "shared" : null;
+    case "audio":
+      return settings.server?.provider === "openai" && isMediaProviderConfigured(settings.server) ? "shared" : null;
+  }
 }
 
 export function modelsForMediaKind(
@@ -191,6 +222,12 @@ export function mediaImageToVideoAvailable(
   return models.length === 0 || models.some((model) => model.capabilities.videoImageCond !== false);
 }
 
+/** Sound needs a positive sign that the server makes it: a default sound model, or one discovered. */
+export function mediaAudioAvailable(settings: MediaGenSettings, snapshot: MediaModelsSnapshot | null | undefined): boolean {
+  if (!activeMediaEndpointSource(settings, "audio")) return false;
+  return settings.defaultAudioModel.trim() !== "" || modelsForMediaKind(settings, snapshot, "audio").length > 0;
+}
+
 export type MediaGenerationCaller = "studio" | "agent" | "slash";
 
 export interface MediaGeneration {
@@ -201,6 +238,7 @@ export interface MediaGeneration {
   progress: number | null;
   progressText: string | null;
   prompt: string;
+  lyrics?: string;
   negativePrompt: string | null;
   model: string;
   provider: MediaProviderKind;
@@ -237,6 +275,7 @@ export interface MediaGenerateInput {
   kind: MediaKind;
   mode?: MediaGenerationMode;
   prompt: string;
+  lyrics?: string;
   model?: string;
   size?: string;
   aspectRatio?: string;
@@ -284,10 +323,12 @@ export function mediaFilenameSlug(prompt: string, fallback = "media"): string {
 
 export const IMAGE_COMMAND = "image";
 export const VIDEO_COMMAND = "video";
+export const SOUND_COMMAND = "sound";
 
 export interface ParsedMediaSlashArgs {
   kind: MediaKind;
   prompt: string;
+  lyrics?: string;
   model?: string;
   size?: string;
   aspectRatio?: string;
@@ -306,7 +347,18 @@ const unescapeQuoted = (value: string) => value.replace(/\\(["'\\])/g, "$1");
 
 const VALID_BACKGROUNDS = new Set<NonNullable<ParsedMediaSlashArgs["background"]>>(["auto", "transparent", "opaque"]);
 
+/** A sound's description is its first line; the lines after it are the lyrics, or the words to speak. */
 export function parseMediaSlashArgs(kind: MediaKind, raw: string): ParsedMediaSlashArgs {
+  if (kind === "audio") {
+    const lineBreak = raw.indexOf("\n");
+    const lyrics = lineBreak === -1 ? "" : raw.slice(lineBreak + 1).trim();
+    const described = parseSlashPromptAndOptions(kind, lineBreak === -1 ? raw : raw.slice(0, lineBreak));
+    return lyrics ? { ...described, lyrics } : described;
+  }
+  return parseSlashPromptAndOptions(kind, raw);
+}
+
+function parseSlashPromptAndOptions(kind: MediaKind, raw: string): ParsedMediaSlashArgs {
   const parsed: ParsedMediaSlashArgs = { kind, prompt: "" };
   const promptParts: string[] = [];
   let cursor = 0;

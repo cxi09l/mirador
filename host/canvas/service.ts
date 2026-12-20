@@ -174,7 +174,7 @@ export class CanvasService {
     const existingId = generation.canvasItemId;
     const existing = existingId ? this.store.findCanvasItem(existingId) : undefined;
     const id = existing?.kind === "media" ? existing.id : (existingId ?? crypto.randomUUID());
-    const fallbackTitle = generation.kind === "video" ? "Generated video" : "Generated image";
+    const fallbackTitle = { image: "Generated image", video: "Generated video", audio: "Generated sound" }[generation.kind];
     const itemTitle = title?.trim() || (existing?.kind === "media" ? existing.title : generation.prompt.trim().slice(0, 80) || fallbackTitle);
     const createdAt = existing?.kind === "media" ? existing.createdAt : generation.createdAt;
     return this.save({

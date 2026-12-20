@@ -2,7 +2,17 @@ import { useEffect, useMemo, useState, type KeyboardEvent } from "react";
 import type { HarnessId, StoredEvent } from "../shared/model.ts";
 import { panelSlashCommands } from "../shared/panel-commands.ts";
 import { clearSlashCommand, latestSlashCommands, matchingCommands, reloadSlashCommand, runsOnEnter, slashQuery, type SlashCommand } from "../shared/slash-commands.ts";
-import { IMAGE_COMMAND, isMediaGenConfigured, isMediaProviderConfigured, modelsForMediaKind, VIDEO_COMMAND, type MediaGenSettings, type MediaModelsSnapshot } from "../shared/media-gen.ts";
+import {
+  IMAGE_COMMAND,
+  isMediaGenConfigured,
+  isMediaProviderConfigured,
+  mediaAudioAvailable,
+  modelsForMediaKind,
+  SOUND_COMMAND,
+  VIDEO_COMMAND,
+  type MediaGenSettings,
+  type MediaModelsSnapshot,
+} from "../shared/media-gen.ts";
 import { connection } from "./connection.ts";
 import { loginSlashCommand } from "./login-request.ts";
 import { laterSlashCommand, remindSlashCommand } from "./reminders.ts";
@@ -56,6 +66,14 @@ export const videoSlashCommand: SlashCommand = {
   hint: "prompt",
 };
 
+export const soundSlashCommand: SlashCommand = {
+  name: SOUND_COMMAND,
+  description: "Make a song on the canvas",
+  hint: "description, then lyrics",
+};
+
+const MEDIA_COMMAND_NAMES = new Set([IMAGE_COMMAND, VIDEO_COMMAND, SOUND_COMMAND]);
+
 const inPageLanguage = (command: SlashCommand) => ({ ...command, description: t.chat.slashCommandDescriptions[command.name] ?? command.description });
 
 const miradorCommands = [clearSlashCommand, reloadSlashCommand, loginSlashCommand, laterSlashCommand, remindSlashCommand, sideChatSlashCommand].map(inPageLanguage);
@@ -69,6 +87,7 @@ const mediaSlashCommandsFor = (settings?: MediaGenSettings, models?: MediaModels
     settings.defaultVideoModel.trim() !== "" ||
     modelsForMediaKind(settings, models, "video").length > 0;
   if (supportsVideo) list.push(videoSlashCommand);
+  if (mediaAudioAvailable(settings, models)) list.push(soundSlashCommand);
   return list.map(inPageLanguage);
 };
 
@@ -131,7 +150,7 @@ export function useSlashCommandMenu({
     else if (key === "previous") move(-1);
     else if (key === "complete") writeOut(command);
     else if (key === "choose") {
-      const bareMediaCommand = (command.name === IMAGE_COMMAND || command.name === VIDEO_COMMAND) && text === `/${command.name}`;
+      const bareMediaCommand = MEDIA_COMMAND_NAMES.has(command.name) && text === `/${command.name}`;
       if (runsOnEnter(command, text) || bareMediaCommand) run(`/${command.name}`, event);
       else writeOut(command);
     } else setDismissedAt(text);

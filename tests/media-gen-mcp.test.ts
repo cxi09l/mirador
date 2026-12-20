@@ -9,6 +9,7 @@ import { CanvasService } from "../host/canvas/service.ts";
 import {
   BUILT_IN_CANVAS_TOOLS,
   EDIT_IMAGE_TOOL,
+  GENERATE_AUDIO_TOOL,
   GENERATE_IMAGE_TOOL,
   GENERATE_VIDEO_TOOL,
   PRE_ALLOWED_CANVAS_TOOLS,
@@ -34,7 +35,27 @@ const MP4_BYTES = new Uint8Array([
 ]);
 const b64 = (bytes: Uint8Array) => Buffer.from(bytes).toString("base64");
 
-const MEDIA_TOOLS = [GENERATE_IMAGE_TOOL, EDIT_IMAGE_TOOL, GENERATE_VIDEO_TOOL] as const;
+const MEDIA_TOOLS = [GENERATE_IMAGE_TOOL, EDIT_IMAGE_TOOL, GENERATE_VIDEO_TOOL, GENERATE_AUDIO_TOOL] as const;
+
+function silentWav(sampleCount: number): Uint8Array<ArrayBuffer> {
+  const bytes = new Uint8Array(44 + sampleCount * 2);
+  const view = new DataView(bytes.buffer);
+  const writeAscii = (at: number, text: string) => [...text].forEach((ch, i) => view.setUint8(at + i, ch.charCodeAt(0)));
+  writeAscii(0, "RIFF");
+  view.setUint32(4, bytes.byteLength - 8, true);
+  writeAscii(8, "WAVE");
+  writeAscii(12, "fmt ");
+  view.setUint32(16, 16, true);
+  view.setUint16(20, 1, true);
+  view.setUint16(22, 1, true);
+  view.setUint32(24, 8000, true);
+  view.setUint32(28, 16000, true);
+  view.setUint16(32, 2, true);
+  view.setUint16(34, 16, true);
+  writeAscii(36, "data");
+  view.setUint32(40, sampleCount * 2, true);
+  return bytes;
+}
 
 const tempDirs: string[] = [];
 const activeServers: ReturnType<typeof Bun.serve>[] = [];
@@ -142,7 +163,7 @@ function setupMcpEnv(options: { pollIntervalMs?: number } = {}) {
   const canvas = new CanvasService(store, hub, conversations, notifications, ["http://127.0.0.1:4601"]);
 
   let availabilityChanges = 0;
-  const finishedVideos: MediaGeneration[] = [];
+  const finishedGenerations: MediaGeneration[] = [];
 
   const endpoints = new CanvasMcpEndpoints({
     canvas,
@@ -163,8 +184,8 @@ function setupMcpEnv(options: { pollIntervalMs?: number } = {}) {
       availabilityChanges += 1;
       endpoints.toolsChangedForAllWorkspaces();
     },
-    onVideoFinished: (gen) => {
-      finishedVideos.push(gen);
+    onGenerationFinished: (gen) => {
+      finishedGenerations.push(gen);
     },
   });
   endpoints.setMediaGen(mediaGen);
@@ -215,7 +236,7 @@ function setupMcpEnv(options: { pollIntervalMs?: number } = {}) {
     initialize,
     callTool,
     getAvailabilityChanges: () => availabilityChanges,
-    finishedVideos,
+    finishedGenerations,
   };
 }
 
@@ -245,9 +266,9 @@ describe("media generation MCP tools", () => {
     const env = setupMcpEnv();
 
     const baseInstructions = canvasInstructions("http://127.0.0.1:4601");
-    expect(canvasInstructions("http://127.0.0.1:4601", undefined, { image: false, video: false })).toBe(baseInstructions);
+    expect(canvasInstructions("http://127.0.0.1:4601", undefined, { image: false, video: false, audio: false })).toBe(baseInstructions);
     expect(canvasServerInstructions("claude", "often", "http://127.0.0.1:4601", { toolNames: [], instructions: [], often: [] })).toBe(
-      canvasServerInstructions("claude", "often", "http://127.0.0.1:4601", { toolNames: [], instructions: [], often: [] }, { image: false, video: false }),
+      canvasServerInstructions("claude", "often", "http://127.0.0.1:4601", { toolNames: [], instructions: [], often: [] }, { image: false, video: false, audio: false }),
     );
 
     const tools = await env.listTools("this-computer", env.ownerConvId);
@@ -255,7 +276,7 @@ describe("media generation MCP tools", () => {
     for (const tool of MEDIA_TOOLS) expect(names).not.toContain(tool);
 
     const init = await env.initialize("this-computer", env.ownerConvId);
-    expect(init.instructions ?? "").not.toMatch(/generate_image|edit_image|generate_video|media server/i);
+    expect(init.instructions ?? "").not.toMatch(/generate_image|edit_image|generate_video|generate_audio|media server/i);
   });
 
   test("dynamic availability: Qwen Image 2.1 -> LTX 2.5 -> cleared, with Gemini-safe schemas", async () => {
@@ -482,7 +503,7 @@ describe("media generation MCP tools", () => {
     expect(editCalls).toBe(2);
   });
 
-  test("generate_video returns immediately, chains mediaId from generate_image, polls, and calls onVideoFinished on ready and failed", async () => {
+  test("generate_video returns immediately, chains mediaId from generate_image, polls, and calls onGenerationFinished on ready and failed", async () => {
     let pollCount = 0;
     let shouldFail = false;
     let receivedInputImage = false;
@@ -553,17 +574,75 @@ describe("media generation MCP tools", () => {
     expect(finished.state).toBe("ready");
     expect(receivedInputImage).toBe(true);
     expect(finished.savedPaths).toEqual(["videos/robot.mp4"]);
-    expect(env.finishedVideos.some((g) => g.id === vidMediaId && g.state === "ready" && g.savedPaths.includes("videos/robot.mp4"))).toBe(true);
+    expect(env.finishedGenerations.some((g) => g.id === vidMediaId && g.state === "ready" && g.savedPaths.includes("videos/robot.mp4"))).toBe(true);
 
     const videoItem = env.store.listCanvasItems(env.ownerConvId).find((item): item is MediaCanvasItem => item.kind === "media" && item.generationId === vidMediaId);
     expect(videoItem?.generation.state).toBe("ready");
 
-    // Failed video job must also wake the agent via onVideoFinished.
+    // Failed video job must also wake the agent via onGenerationFinished.
     shouldFail = true;
     const failRes = await env.callTool(env.ownerConvId, GENERATE_VIDEO_TOOL, { prompt: "Too big video" });
     const failMediaId = parseMediaId(failRes.content[0]!.text);
     const { generation: failed } = await env.mediaGen.awaitGeneration(failMediaId, 3_000);
     expect(failed.state).toBe("failed");
-    expect(env.finishedVideos.some((g) => g.id === failMediaId && g.state === "failed" && g.error?.includes("GPU OOM"))).toBe(true);
+    expect(env.finishedGenerations.some((g) => g.id === failMediaId && g.state === "failed" && g.error?.includes("GPU OOM"))).toBe(true);
+  });
+
+  test("generate_audio appears with a music model, returns at once, saves the song and wakes the agent", async () => {
+    let serveMusicModel = false;
+    const songRequests: Record<string, unknown>[] = [];
+    const radiance = serve(async (req) => {
+      const url = new URL(req.url);
+      if (url.pathname === "/v1/models") {
+        return Response.json({ object: "list", data: [{ id: "qwen-image-2.1" }, ...(serveMusicModel ? [{ id: "minimax-music3" }] : [])] });
+      }
+      if (url.pathname === "/v1/audio/speech" && req.method === "POST") {
+        songRequests.push((await req.json()) as Record<string, unknown>);
+        return new Response(silentWav(800), { headers: { "Content-Type": "audio/wav" } });
+      }
+      return new Response("not found", { status: 404 });
+    });
+
+    const env = setupMcpEnv();
+    env.mediaGen.saveSettings({
+      ...defaultMediaGenSettings,
+      server: { provider: "openai", url: `http://127.0.0.1:${radiance.port}`, apiKey: "" },
+    });
+    await env.mediaGen.discoverModels();
+    expect((await env.listTools("this-computer", env.ownerConvId)).map((t) => t.name)).not.toContain(GENERATE_AUDIO_TOOL);
+    expect((await env.initialize("this-computer", env.ownerConvId)).instructions).not.toContain("generate_audio");
+
+    serveMusicModel = true;
+    await env.mediaGen.discoverModels();
+    const tools = await env.listTools("this-computer", env.ownerConvId);
+    const audioTool = tools.find((t) => t.name === GENERATE_AUDIO_TOOL) as { inputSchema: { required?: string[] } } | undefined;
+    expect(audioTool?.inputSchema.required).toEqual(["prompt", "lyrics"]);
+    expect(JSON.stringify(audioTool?.inputSchema)).not.toMatch(/"exclusiveMinimum"|"anyOf"|"oneOf"|"const"/);
+    expect((await env.initialize("this-computer", env.ownerConvId)).instructions).toContain("generate_audio");
+    expect((await env.listTools("this-computer", env.roomConvId)).map((t) => t.name)).not.toContain(GENERATE_AUDIO_TOOL);
+
+    const start = Date.now();
+    const res = await env.callTool(env.ownerConvId, GENERATE_AUDIO_TOOL, {
+      prompt: "upbeat synth pop",
+      lyrics: "[verse]\nNeon rain",
+      seconds: 30,
+      save_to: "music/neon.wav",
+    });
+    expect(res.isError).toBeUndefined();
+    expect(Date.now() - start).toBeLessThan(1_000);
+    expect(res.content[0]!.text).toContain("will message you when it finishes");
+    const mediaId = parseMediaId(res.content[0]!.text);
+
+    const { generation } = await env.mediaGen.awaitGeneration(mediaId, 3_000);
+    expect(generation.state).toBe("ready");
+    expect(generation.kind).toBe("audio");
+    expect(generation.model).toBe("minimax-music3");
+    expect(generation.savedPaths).toEqual(["music/neon.wav"]);
+    expect(existsSync(join(env.workspaceDir, "music/neon.wav"))).toBe(true);
+    expect(songRequests[0]).toMatchObject({ model: "minimax-music3", input: "[verse]\nNeon rain", instructions: "upbeat synth pop", duration: 30 });
+    expect(env.finishedGenerations.some((g) => g.id === mediaId && g.state === "ready")).toBe(true);
+
+    const missingLyrics = await env.callTool(env.ownerConvId, GENERATE_AUDIO_TOOL, { prompt: "instrumental" });
+    expect(missingLyrics.isError).toBe(true);
   });
 });

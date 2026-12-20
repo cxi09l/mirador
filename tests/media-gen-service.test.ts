@@ -24,6 +24,26 @@ const MP4_BYTES = new Uint8Array([
 ]);
 const b64 = (bytes: Uint8Array) => Buffer.from(bytes).toString("base64");
 
+function silentWav(sampleRate: number, sampleCount: number): Uint8Array<ArrayBuffer> {
+  const bytes = new Uint8Array(44 + sampleCount * 2);
+  const view = new DataView(bytes.buffer);
+  const writeAscii = (at: number, text: string) => [...text].forEach((ch, i) => view.setUint8(at + i, ch.charCodeAt(0)));
+  writeAscii(0, "RIFF");
+  view.setUint32(4, 0xffffffff, true);
+  writeAscii(8, "WAVE");
+  writeAscii(12, "fmt ");
+  view.setUint32(16, 16, true);
+  view.setUint16(20, 1, true);
+  view.setUint16(22, 1, true);
+  view.setUint32(24, sampleRate, true);
+  view.setUint32(28, sampleRate * 2, true);
+  view.setUint16(32, 2, true);
+  view.setUint16(34, 16, true);
+  writeAscii(36, "data");
+  view.setUint32(40, 0xffffffff, true);
+  return bytes;
+}
+
 const tempDirs: string[] = [];
 const activeServers: ReturnType<typeof Bun.serve>[] = [];
 const activeServices: MediaGenService[] = [];
@@ -51,7 +71,7 @@ function expectNoMediaFiles(service: MediaGenService, dataDir: string, id: strin
 function setupEnv(options: {
   pollIntervalMs?: number;
   onAvailabilityChanged?: () => void;
-  onVideoFinished?: (id: string) => void;
+  onGenerationFinished?: (id: string) => void;
 } = {}) {
   const dataDir = makeTempDir("mirador-media-data-");
   const workspaceDir = makeTempDir("mirador-media-ws-");
@@ -122,7 +142,7 @@ function setupEnv(options: {
     dataDir,
     pollIntervalMs: options.pollIntervalMs ?? 15,
     onAvailabilityChanged: options.onAvailabilityChanged,
-    onVideoFinished: options.onVideoFinished ? (gen) => options.onVideoFinished!(gen.id) : undefined,
+    onGenerationFinished: options.onGenerationFinished ? (gen) => options.onGenerationFinished!(gen.id) : undefined,
     allowCrossOriginLoopback: true,
   });
   activeServices.push(service);
@@ -154,8 +174,10 @@ describe("MediaGenService availability", () => {
       configured: false,
       image: false,
       video: false,
+      audio: false,
       imageModels: [],
       videoModels: [],
+      audioModels: [],
     });
 
     service.saveSettings({
@@ -163,6 +185,7 @@ describe("MediaGenService availability", () => {
       videoServer: null,
       defaultImageModel: "",
       defaultVideoModel: "",
+      defaultAudioModel: "",
     });
     expect(availabilityChanges).toBe(1);
 
@@ -177,6 +200,41 @@ describe("MediaGenService availability", () => {
     expect(second.models.map((m) => m.id)).toEqual(["qwen-image-2.1", "ltx-2.5"]);
     expect(service.availability().video).toBe(true);
     expect(availabilityChanges).toBeGreaterThan(changesBeforeVideo);
+  });
+
+  test("offers sound once a music model is discovered on an OpenAI-protocol server, and never on Gemini", async () => {
+    let includeMusic = false;
+    const server = serve(() =>
+      Response.json({ data: [{ id: "qwen-image-2.1" }, ...(includeMusic ? [{ id: "minimax-music3" }] : [])] }),
+    );
+    let availabilityChanges = 0;
+    const { service } = setupEnv({ onAvailabilityChanged: () => availabilityChanges++ });
+    service.saveSettings({
+      server: { provider: "openai", url: `http://127.0.0.1:${server.port}`, apiKey: "" },
+      videoServer: null,
+      defaultImageModel: "",
+      defaultVideoModel: "",
+      defaultAudioModel: "",
+    });
+    await service.discoverModels();
+    expect(service.availability().audio).toBe(false);
+
+    const changesBeforeMusic = availabilityChanges;
+    includeMusic = true;
+    await service.discoverModels();
+    expect(service.availability().audio).toBe(true);
+    expect(service.availability().audioModels.map((m) => m.id)).toEqual(["minimax-music3"]);
+    expect(availabilityChanges).toBeGreaterThan(changesBeforeMusic);
+
+    service.saveSettings({
+      server: { provider: "gemini", url: "", apiKey: "key" },
+      videoServer: null,
+      defaultImageModel: "",
+      defaultVideoModel: "",
+      defaultAudioModel: "minimax-music3",
+    });
+    expect(service.availability().audio).toBe(false);
+    await expect(service.startGeneration({ kind: "audio", prompt: "pop", lyrics: "la la" })).rejects.toThrow(/No sound generation server/);
   });
 });
 
@@ -200,6 +258,7 @@ describe("MediaGenService generation & lifecycle", () => {
       videoServer: null,
       defaultImageModel: "qwen-image-2.1",
       defaultVideoModel: "",
+      defaultAudioModel: "",
     });
 
     const started = await service.startGeneration({
@@ -284,6 +343,7 @@ describe("MediaGenService generation & lifecycle", () => {
       videoServer: videoEndpoint,
       defaultImageModel: "",
       defaultVideoModel: "",
+      defaultAudioModel: "",
     });
     const snapshot = await service.discoverModels();
     expect(snapshot.models.map((model) => [model.id, model.source, model.kinds])).toEqual([
@@ -302,7 +362,7 @@ describe("MediaGenService generation & lifecycle", () => {
     expect(primaryVideoPosts).toBe(0);
     expect(videoServerVideoPosts).toBe(1);
 
-    service.saveSettings({ server: null, videoServer: videoEndpoint, defaultImageModel: "", defaultVideoModel: "" });
+    service.saveSettings({ server: null, videoServer: videoEndpoint, defaultImageModel: "", defaultVideoModel: "", defaultAudioModel: "" });
     await service.discoverModels();
     expect(service.availability().image).toBe(false);
     expect(service.availability().video).toBe(true);
@@ -336,12 +396,13 @@ describe("MediaGenService generation & lifecycle", () => {
     });
 
     const woken: string[] = [];
-    const { service, store, conversation } = setupEnv({ onVideoFinished: (id) => woken.push(id) });
+    const { service, store, conversation } = setupEnv({ onGenerationFinished: (id) => woken.push(id) });
     service.saveSettings({
       server: { provider: "openai", url: `http://127.0.0.1:${server.port}`, apiKey: "" },
       videoServer: null,
       defaultImageModel: "",
       defaultVideoModel: "ltx-2.5",
+      defaultAudioModel: "",
     });
 
     const v1 = await service.startGeneration({
@@ -402,6 +463,91 @@ describe("MediaGenService generation & lifecycle", () => {
     expect(resumed.generation.state).toBe("ready");
   });
 
+  test("makes a song with the default sound model, stores its lyrics, shows progress, saves the WAV and wakes the conversation", async () => {
+    const bodies: Record<string, unknown>[] = [];
+    const server = serve(async (req) => {
+      const url = new URL(req.url);
+      if (url.pathname === "/v1/models") return Response.json({ data: [{ id: "qwen-image-2.1" }, { id: "minimax-music3" }] });
+      if (url.pathname !== "/v1/audio/speech") return new Response("not found", { status: 404 });
+      bodies.push((await req.json()) as Record<string, unknown>);
+      const wav = silentWav(8000, 16000);
+      const stream = new ReadableStream<Uint8Array>({
+        async start(controller) {
+          controller.enqueue(wav.subarray(0, 44 + 8000));
+          await Bun.sleep(30);
+          controller.enqueue(wav.subarray(44 + 8000));
+          controller.close();
+        },
+      });
+      return new Response(stream, { headers: { "Content-Type": "audio/wav", "X-Seed": "31" } });
+    });
+
+    const woken: string[] = [];
+    const { service, store, broadcasts, conversation, workspace, workspaceDir } = setupEnv({ onGenerationFinished: (id) => woken.push(id) });
+    service.saveSettings({
+      server: { provider: "openai", url: `http://127.0.0.1:${server.port}`, apiKey: "" },
+      videoServer: null,
+      defaultImageModel: "qwen-image-2.1",
+      defaultVideoModel: "",
+      defaultAudioModel: "minimax-music3",
+    });
+
+    await expect(service.startGeneration({ kind: "audio", prompt: "synth pop", lyrics: "   " })).rejects.toThrow(/Lyrics/);
+
+    const started = await service.startGeneration({
+      kind: "audio",
+      prompt: "synth pop",
+      lyrics: "  [verse]\nNeon rain  ",
+      seconds: 2,
+      conversationId: conversation.id,
+      workspaceId: workspace.id,
+      saveTo: "songs/neon.wav",
+      resume: true,
+    });
+    expect(started.mode).toBe("t2a");
+    expect(started.state).toBe("generating");
+    expect(started.lyrics).toBe("[verse]\nNeon rain");
+
+    const { generation, timedOut } = await service.awaitGeneration(started.id, 5000);
+    expect(timedOut).toBe(false);
+    expect(generation.state).toBe("ready");
+    expect(generation.mimeType).toBe("audio/wav");
+    expect(generation.seed).toBe(31);
+    expect(generation.savedPaths).toEqual(["songs/neon.wav"]);
+    expect(existsSync(join(workspaceDir, "songs/neon.wav"))).toBe(true);
+    expect(bodies).toHaveLength(1);
+    expect(bodies[0]).toMatchObject({ model: "minimax-music3", input: "[verse]\nNeon rain", instructions: "synth pop", duration: 2 });
+    expect(woken).toEqual([started.id]);
+
+    const progress = broadcasts.flatMap((m) => (m.type === "media.update" && m.generation.id === started.id ? [m.generation.progress] : []));
+    expect(progress.some((percent) => percent !== null && percent > 0 && percent < 100)).toBe(true);
+    expect(progress.at(-1)).toBe(100);
+
+    const canvasItem = store.findCanvasItem(generation.canvasItemId!);
+    expect(canvasItem?.kind === "media" && canvasItem.generation.lyrics).toBe("[verse]\nNeon rain");
+
+    await expect(service.saveToWorkspace(started.id, workspace, conversation, "songs/neon.png")).rejects.toThrow(/extensions/i);
+    expect((await service.saveToWorkspace(started.id, workspace, conversation, "songs/copy.wav")).savedPaths).toEqual(["songs/neon.wav", "songs/copy.wav"]);
+  });
+
+  test("a failed song is reported with the server's reason", async () => {
+    const server = serve(() => Response.json({ error: { message: "model minimax-music3 is loading" } }, { status: 503 }));
+    const woken: string[] = [];
+    const { service, conversation } = setupEnv({ onGenerationFinished: (id) => woken.push(id) });
+    service.saveSettings({
+      server: { provider: "openai", url: `http://127.0.0.1:${server.port}`, apiKey: "" },
+      videoServer: null,
+      defaultImageModel: "",
+      defaultVideoModel: "",
+      defaultAudioModel: "minimax-music3",
+    });
+    const started = await service.startGeneration({ kind: "audio", prompt: "ballad", lyrics: "oh", conversationId: conversation.id, resume: true });
+    const { generation } = await service.awaitGeneration(started.id, 5000);
+    expect(generation.state).toBe("failed");
+    expect(generation.error).toContain("model minimax-music3 is loading");
+    expect(woken).toEqual([started.id]);
+  });
+
   test("saveToWorkspace enforces side-chat permissions, traversal/symlink guards, extensions, and replace: false", async () => {
     const server = serve(() => Response.json({ data: [{ b64_json: b64(PNG_BYTES) }] }));
     const { service, workspace, workspaceDir, outsideDir, conversation, store } = setupEnv();
@@ -410,6 +556,7 @@ describe("MediaGenService generation & lifecycle", () => {
       videoServer: null,
       defaultImageModel: "qwen-image-2.1",
       defaultVideoModel: "",
+      defaultAudioModel: "",
     });
 
     const started = await service.startGeneration({ kind: "image", prompt: "icon" });
@@ -463,6 +610,7 @@ describe("MediaGenService generation & lifecycle", () => {
       videoServer: null,
       defaultImageModel: "qwen-image-2.1",
       defaultVideoModel: "",
+      defaultAudioModel: "",
     });
 
     const started = await service.startGeneration({
@@ -496,6 +644,7 @@ describe("MediaGenService generation & lifecycle", () => {
       videoServer: null,
       defaultImageModel: "qwen-image-2.1",
       defaultVideoModel: "",
+      defaultAudioModel: "",
     });
     const started = await service.startGeneration({ kind: "image", prompt: "range test" });
     await service.awaitGeneration(started.id, 5000);
@@ -567,6 +716,7 @@ describe("MediaGenService generation & lifecycle", () => {
       videoServer: null,
       defaultImageModel: "qwen-image-2.1",
       defaultVideoModel: "ltx-2.5",
+      defaultAudioModel: "",
     });
 
     const img = await service.startGeneration({ kind: "image", prompt: "vanishing image", conversationId: conversation.id });
@@ -613,6 +763,7 @@ describe("MediaGenService generation & lifecycle", () => {
       videoServer: null,
       defaultImageModel: "",
       defaultVideoModel: "ltx-2.5",
+      defaultAudioModel: "",
     });
 
     const started = await service.startGeneration({ kind: "video", prompt: "resilient poll" });
@@ -657,6 +808,7 @@ describe("MediaGenService generation & lifecycle", () => {
       videoServer: null,
       defaultImageModel: "",
       defaultVideoModel: "ltx-2.5",
+      defaultAudioModel: "",
     });
 
     const started = await service.startGeneration({ kind: "video", prompt: "cancel in flight" });
@@ -680,6 +832,7 @@ describe("MediaGenService generation & lifecycle", () => {
       videoServer: null,
       defaultImageModel: "qwen-image-2.1",
       defaultVideoModel: "",
+      defaultAudioModel: "",
     });
 
     const started = await service.startGeneration({ kind: "image", prompt: "to delete", conversationId: conversation.id });
@@ -726,12 +879,13 @@ describe("MediaGenService generation & lifecycle", () => {
     });
 
     const woken: string[] = [];
-    const { service, store, dataDir, conversation } = setupEnv({ onVideoFinished: (id) => woken.push(id) });
+    const { service, store, dataDir, conversation } = setupEnv({ onGenerationFinished: (id) => woken.push(id) });
     service.saveSettings({
       server: { provider: "openai", url: `http://127.0.0.1:${server.port}`, apiKey: "" },
       videoServer: null,
       defaultImageModel: "",
       defaultVideoModel: "ltx-2.5",
+      defaultAudioModel: "",
     });
     const started = await service.startGeneration({
       kind: "video",
@@ -785,6 +939,7 @@ describe("MediaGenService generation & lifecycle", () => {
       videoServer: null,
       defaultImageModel: "",
       defaultVideoModel: "ltx-2.5",
+      defaultAudioModel: "",
     });
     const started = await service.startGeneration({
       kind: "video",
@@ -821,12 +976,13 @@ describe("MediaGenService generation & lifecycle", () => {
     });
 
     const woken: string[] = [];
-    const { service, store, dataDir, workspace, conversation, hub } = setupEnv({ onVideoFinished: (id) => woken.push(id) });
+    const { service, store, dataDir, workspace, conversation, hub } = setupEnv({ onGenerationFinished: (id) => woken.push(id) });
     service.saveSettings({
       server: { provider: "openai", url: `http://127.0.0.1:${server.port}`, apiKey: "" },
       videoServer: null,
       defaultImageModel: "",
       defaultVideoModel: "ltx-2.5",
+      defaultAudioModel: "",
     });
     let deleted = false;
     const broadcast = hub.broadcast.bind(hub);
@@ -885,12 +1041,13 @@ describe("MediaGenService generation & lifecycle", () => {
     });
 
     const woken: string[] = [];
-    const { service, store, dataDir, conversation } = setupEnv({ onVideoFinished: (id) => woken.push(id) });
+    const { service, store, dataDir, conversation } = setupEnv({ onGenerationFinished: (id) => woken.push(id) });
     service.saveSettings({
       server: { provider: "gemini", url: `http://127.0.0.1:${server.port}/v1beta`, apiKey: "gem-key" },
       videoServer: null,
       defaultImageModel: "",
       defaultVideoModel: "veo-cancel",
+      defaultAudioModel: "",
     });
     const started = await service.startGeneration({
       kind: "video",
@@ -939,6 +1096,7 @@ describe("MediaGenService generation & lifecycle", () => {
       videoServer: null,
       defaultImageModel: "imagen-3.0-generate-002",
       defaultVideoModel: "",
+      defaultAudioModel: "",
     });
     await service.discoverModels();
     const source = await service.startGeneration({ kind: "image", prompt: "source", model: "gemini-2.5-flash-image" });
@@ -992,6 +1150,7 @@ describe("MediaGenService generation & lifecycle", () => {
       videoServer: null,
       defaultImageModel: "",
       defaultVideoModel: "",
+      defaultAudioModel: "",
     });
     const oldPromise = service.discoverModels();
 
@@ -1000,6 +1159,7 @@ describe("MediaGenService generation & lifecycle", () => {
       videoServer: null,
       defaultImageModel: "",
       defaultVideoModel: "",
+      defaultAudioModel: "",
     });
     await service.discoverModels();
     releaseOld();

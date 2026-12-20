@@ -113,7 +113,8 @@ const isMediaGenSettings: Check = (value) =>
   isMediaEndpoint(value.server) &&
   isMediaEndpoint(value.videoServer) &&
   (value.defaultImageModel === undefined || isText(value.defaultImageModel)) &&
-  (value.defaultVideoModel === undefined || isText(value.defaultVideoModel));
+  (value.defaultVideoModel === undefined || isText(value.defaultVideoModel)) &&
+  (value.defaultAudioModel === undefined || isText(value.defaultAudioModel));
 
 const preferenceFields: Fields<FilePreferences> = {
   canvasUse: isCanvasUse,

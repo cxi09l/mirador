@@ -1,11 +1,12 @@
 import { useEffect, useMemo, useRef, useState, type ClipboardEvent, type DragEvent, type FormEvent, type KeyboardEvent } from "react";
 import {
   activeMediaEndpointSource,
+  defaultMediaModel,
   isMediaGenConfigured,
   isMediaProviderConfigured,
-  mediaFilenameSlug,
   mediaImageEditAvailable,
   mediaImageToVideoAvailable,
+  mediaKindOfMode,
   modelsForMediaKind,
   type DiscoveredMediaModel,
   type MediaGenerateInput,
@@ -19,7 +20,7 @@ import { randomId } from "../shared/random-id.ts";
 import { besideThePage, connection } from "./connection.ts";
 import { hostErrorText } from "./host-error.ts";
 import { t } from "./i18n/index.ts";
-import { extractVideoFrame, mediaExtension } from "./MediaCanvasView.tsx";
+import { extractVideoFrame, mediaDownloadName } from "./MediaCanvasView.tsx";
 import { problemText } from "./problem-text.ts";
 import { isMac } from "./shortcuts.ts";
 import { attachImagesToComposer } from "./tab-handoffs.ts";
@@ -36,6 +37,7 @@ const VIDEO_SIZE_PRESETS = ["16:9", "9:16", "1:1", "1280x704", "1344x768"] as co
 const GEMINI_VIDEO_SIZE_PRESETS = ["16:9", "9:16"] as const;
 const VIDEO_DURATION_PRESETS = [4, 5, 6, 8] as const;
 const GEMINI_VIDEO_DURATION_PRESETS = [4, 6, 8] as const;
+const SOUND_DURATION_PRESETS = [10, 30, 60, 120, 180] as const;
 
 export interface MediaStudioIntent {
   nonce: number;
@@ -57,8 +59,6 @@ export interface MediaStudioProps {
   onOpenSettings: () => void;
   onPopOut?: () => void;
 }
-
-const kindOfMode = (mode: MediaGenerationMode): MediaKind => (mode === "t2v" || mode === "i2v" ? "video" : "image");
 
 const mediaUrlOf = (id: string) => besideThePage(`media-library/${id}`).toString();
 const thumbUrlOf = (id: string) => besideThePage(`media-library/${id}/thumbnail`).toString();
@@ -305,9 +305,7 @@ function StageViewer({
 }) {
   const mediaWords = t.canvas.media;
   const videoRef = useRef<HTMLVideoElement>(null);
-  const ext = mediaExtension(generation);
-  const slug = mediaFilenameSlug(generation.prompt, generation.kind === "video" ? "video" : "image");
-  const downloadName = `${slug}.${ext}`;
+  const downloadName = mediaDownloadName(generation);
   const mediaUrl = mediaUrlOf(generation.id);
   const thumbUrl = thumbUrlOf(generation.id);
 
@@ -450,7 +448,7 @@ function StageViewer({
   const chips: string[] = [generation.model];
   if (generation.size) chips.push(generation.size);
   else if (generation.aspectRatio) chips.push(generation.aspectRatio);
-  if (generation.kind === "video" && generation.seconds !== null) {
+  if (generation.kind !== "image" && generation.seconds !== null) {
     chips.push(generation.seconds === "auto" ? words.auto : words.seconds(generation.seconds));
   }
   if (generation.steps !== null) chips.push(`${words.steps} ${generation.steps}`);
@@ -494,6 +492,10 @@ function StageViewer({
           />
         )}
 
+        {generation.state === "ready" && generation.kind === "audio" && (
+          <audio className="media-canvas-audio" controls preload="metadata" src={mediaUrl} />
+        )}
+
         {(generation.state === "failed" || generation.state === "cancelled") && (
           <div className={`media-canvas-banner ${generation.state}`} role="alert">
             <strong>{generation.state === "failed" ? mediaWords.failed : mediaWords.cancelled}</strong>
@@ -504,6 +506,7 @@ function StageViewer({
 
       <div className="media-canvas-details">
         {generation.prompt && <p className="media-canvas-prompt">{generation.prompt}</p>}
+        {generation.lyrics && <p className="media-canvas-lyrics">{generation.lyrics}</p>}
         <div className="media-canvas-chips">
           {chips.map((chip) => (
             <span key={chip} className="media-canvas-chip">
@@ -539,7 +542,7 @@ function StageViewer({
         )}
 
         <div className="media-canvas-actions">
-          {generation.state === "ready" && conversationId && (
+          {generation.state === "ready" && conversationId && generation.kind !== "audio" && (
             <button type="button" className="media-canvas-btn primary" onClick={() => void handleAttach()} disabled={attachState === "busy"}>
               {attachState === "busy" ? mediaWords.attaching : attachState === "done" ? mediaWords.attached : mediaWords.attachToChat}
             </button>
@@ -616,7 +619,7 @@ function StageViewer({
 }
 
 /**
- * Direct Media Studio UI for generating, editing, animating, and browsing images and video.
+ * Direct Media Studio UI for generating, editing, animating, and browsing images, video and sound.
  * Mounted inside the canvas `"media"` tab, the main pane (when no conversation is open), or `#/media`.
  */
 export function MediaStudio({
@@ -632,12 +635,14 @@ export function MediaStudio({
 }: MediaStudioProps) {
   const configured = isMediaGenConfigured(settings);
   const imageAvailable = isMediaProviderConfigured(settings.server);
+  const audioAvailable = activeMediaEndpointSource(settings, "audio") !== null;
   const [mode, setMode] = useState<MediaGenerationMode>(() => (imageAvailable ? "generate" : "t2v"));
-  const kind = kindOfMode(mode);
+  const kind = mediaKindOfMode(mode);
 
   const [modelValue, setModelValue] = useState("");
   const [customModelMode, setCustomModelMode] = useState(false);
   const [prompt, setPrompt] = useState("");
+  const [lyrics, setLyrics] = useState("");
   const [negativePrompt, setNegativePrompt] = useState("");
   const [reference, setReference] = useState<ImageInputValue>(EMPTY_IMAGE_INPUT);
   const [showRefInTextMode, setShowRefInTextMode] = useState(false);
@@ -728,14 +733,16 @@ export function MediaStudio({
   useEffect(() => {
     if (!imageAvailable && kind === "image") {
       switchMode("t2v");
+    } else if (!audioAvailable && kind === "audio") {
+      switchMode(imageAvailable ? "generate" : "t2v");
     } else if (mode === "edit" && editTabDisabled) {
       switchMode("generate");
     } else if (mode === "i2v" && i2vTabDisabled) {
       switchMode("t2v");
     }
-  }, [imageAvailable, kind, mode, editTabDisabled, i2vTabDisabled]);
+  }, [imageAvailable, audioAvailable, kind, mode, editTabDisabled, i2vTabDisabled]);
 
-  const configuredDefaultModel = (kind === "video" ? settings.defaultVideoModel : settings.defaultImageModel).trim();
+  const configuredDefaultModel = defaultMediaModel(settings, kind);
   const needsReference = mode === "edit" || mode === "i2v";
   const activeModelObj = useMemo(() => {
     const requested = modelValue.trim();
@@ -763,7 +770,8 @@ export function MediaStudio({
   const showSeed = effectiveProvider === "openai" || (kind === "image" && activeModelObj?.geminiMethod !== "interactions");
   const showNegativePrompt =
     kind === "video" ||
-    (effectiveProvider === "openai" ? activeModelObj?.capabilities.imageNegativePrompt !== false : Boolean(activeModelObj?.capabilities.imageNegativePrompt));
+    (kind === "image" &&
+      (effectiveProvider === "openai" ? activeModelObj?.capabilities.imageNegativePrompt !== false : Boolean(activeModelObj?.capabilities.imageNegativePrompt)));
   const canAddReferenceInTextMode =
     mode === "generate"
       ? activeModelObj?.capabilities.imageEdit !== false
@@ -823,8 +831,8 @@ export function MediaStudio({
   const switchMode = (next: MediaGenerationMode) => {
     if (next === mode) return;
     if (next === "generate" || next === "t2v") setShowRefInTextMode(false);
-    const prevKind = kindOfMode(mode);
-    const nextKind = kindOfMode(next);
+    const prevKind = mediaKindOfMode(mode);
+    const nextKind = mediaKindOfMode(next);
     setMode(next);
     setComposerError(null);
     if (prevKind !== nextKind) {
@@ -834,6 +842,8 @@ export function MediaStudio({
       setCustomSizeMode(false);
       setAspectRatio("");
       setBackground("auto");
+      setDuration("");
+      setCustomDurationMode(false);
     }
   };
 
@@ -847,6 +857,10 @@ export function MediaStudio({
     }
     if ((mode === "edit" || mode === "i2v") && !reference.mediaId && !reference.uploadId) {
       setComposerError(words.needsReference);
+      return;
+    }
+    if (kind === "audio" && !lyrics.trim()) {
+      setComposerError(words.needsLyrics);
       return;
     }
 
@@ -870,6 +884,10 @@ export function MediaStudio({
       }
       if (showBackground && background !== "auto") input.background = background;
       if (showOutputFormat && outputFormat !== "png") input.outputFormat = outputFormat;
+    } else if (kind === "audio") {
+      input.lyrics = lyrics.trim();
+      const secs = Number(duration);
+      if (duration.trim() !== "" && Number.isFinite(secs) && secs > 0) input.seconds = secs;
     } else {
       if (size.trim()) {
         if (/^\d+:\d+$/.test(size.trim())) input.aspectRatio = size.trim();
@@ -953,9 +971,10 @@ export function MediaStudio({
 
   const handleReuse = (gen: MediaGeneration) => {
     const nextMode: MediaGenerationMode = gen.kind === "image" && !imageAvailable ? "t2v" : gen.mode;
-    const sameKind = kindOfMode(nextMode) === gen.kind;
+    const sameKind = mediaKindOfMode(nextMode) === gen.kind;
     setMode(nextMode);
     setPrompt(gen.prompt);
+    setLyrics(gen.lyrics ?? "");
     setNegativePrompt(gen.negativePrompt ?? "");
     setLastFrame(EMPTY_IMAGE_INPUT);
     setMask(EMPTY_IMAGE_INPUT);
@@ -998,6 +1017,9 @@ export function MediaStudio({
         setCustomSizeMode(false);
       }
       setBackground(gen.background ?? "auto");
+    } else if (sameKind && gen.kind === "audio") {
+      setDuration(typeof gen.seconds === "number" ? String(gen.seconds) : "");
+      setCustomDurationMode(typeof gen.seconds === "number" && !(SOUND_DURATION_PRESETS as readonly number[]).includes(gen.seconds));
     } else if (sameKind) {
       const targetSize = gen.size ?? gen.aspectRatio ?? "";
       setSize(targetSize);
@@ -1045,7 +1067,10 @@ export function MediaStudio({
   }
 
   const activeVideoSizePresets = effectiveProvider === "gemini" ? GEMINI_VIDEO_SIZE_PRESETS : VIDEO_SIZE_PRESETS;
-  const activeVideoDurationPresets = effectiveProvider === "gemini" ? GEMINI_VIDEO_DURATION_PRESETS : VIDEO_DURATION_PRESETS;
+  const activeDurationPresets =
+    kind === "audio" ? SOUND_DURATION_PRESETS : effectiveProvider === "gemini" ? GEMINI_VIDEO_DURATION_PRESETS : VIDEO_DURATION_PRESETS;
+  const galleryFilters: ("all" | MediaKind)[] =
+    audioAvailable || generations.some((gen) => gen.kind === "audio") ? ["all", "image", "video", "audio"] : ["all", "image", "video"];
   const selectModelValue = customModelMode ? "__custom__" : modelValue;
   const selectSizeValue = customSizeMode ? "__custom__" : size;
   const selectDurationValue = customDurationMode ? "__custom__" : duration;
@@ -1085,6 +1110,19 @@ export function MediaStudio({
               </button>
             ))}
           </div>
+          {audioAvailable && (
+            <div className="media-studio-mode-group" role="group" aria-label={words.soundGroup}>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={mode === "t2a"}
+                className={mode === "t2a" ? "active" : undefined}
+                onClick={() => switchMode("t2a")}
+              >
+                {words.modes.t2a}
+              </button>
+            </div>
+          )}
         </div>
         <div className="media-studio-header-actions">
           <button type="button" className="media-canvas-btn" disabled={refreshing} onClick={() => void refreshModels()}>
@@ -1148,9 +1186,9 @@ export function MediaStudio({
           )}
         </div>
 
-        {kind === "video" && modelsForKind.length === 0 && (
+        {kind !== "image" && modelsForKind.length === 0 && (
           <div className="media-settings-hint-box media-studio-video-hint">
-            <span>{words.noVideoModelHint}</span>{" "}
+            <span>{kind === "audio" ? words.noSoundModelHint : words.noVideoModelHint}</span>{" "}
             <button type="button" className="link" onClick={onOpenSettings}>
               {words.openSettings}
             </button>
@@ -1170,6 +1208,20 @@ export function MediaStudio({
             }}
             onKeyDown={handlePromptKeyDown}
           />
+          {kind === "audio" && (
+            <textarea
+              className="media-studio-prompt media-studio-lyrics"
+              rows={6}
+              value={lyrics}
+              aria-label={words.lyrics}
+              placeholder={words.lyricsPlaceholder}
+              onChange={(event) => {
+                setLyrics(event.target.value);
+                if (composerError) setComposerError(null);
+              }}
+              onKeyDown={handlePromptKeyDown}
+            />
+          )}
           <div className="media-studio-prompt-footer">
             <div className="media-studio-prompt-toggles">
               {(mode === "generate" || mode === "t2v") && canAddReferenceInTextMode && (
@@ -1238,41 +1290,43 @@ export function MediaStudio({
                 </select>
               </label>
             )}
-            <label className="media-studio-param">
-              <span>{words.size}</span>
-              <select
-                value={selectSizeValue}
-                onChange={(event) => {
-                  const next = event.target.value;
-                  if (next === "__custom__") {
-                    setCustomSizeMode(true);
-                    setSize("");
-                  } else {
-                    setCustomSizeMode(false);
-                    setSize(next);
-                  }
-                }}
-              >
-                <option value="">{words.auto}</option>
-                {(kind === "video" ? activeVideoSizePresets : IMAGE_SIZE_PRESETS).map((preset) => (
-                  <option key={preset} value={preset}>
-                    {preset}
-                  </option>
-                ))}
-                <option value="__custom__">{words.custom}</option>
-              </select>
-              {customSizeMode && (
-                <input
-                  type="text"
-                  value={size}
-                  placeholder={words.customSizePlaceholder}
-                  spellCheck={false}
-                  onChange={(event) => setSize(event.target.value)}
-                />
-              )}
-            </label>
+            {kind !== "audio" && (
+              <label className="media-studio-param">
+                <span>{words.size}</span>
+                <select
+                  value={selectSizeValue}
+                  onChange={(event) => {
+                    const next = event.target.value;
+                    if (next === "__custom__") {
+                      setCustomSizeMode(true);
+                      setSize("");
+                    } else {
+                      setCustomSizeMode(false);
+                      setSize(next);
+                    }
+                  }}
+                >
+                  <option value="">{words.auto}</option>
+                  {(kind === "video" ? activeVideoSizePresets : IMAGE_SIZE_PRESETS).map((preset) => (
+                    <option key={preset} value={preset}>
+                      {preset}
+                    </option>
+                  ))}
+                  <option value="__custom__">{words.custom}</option>
+                </select>
+                {customSizeMode && (
+                  <input
+                    type="text"
+                    value={size}
+                    placeholder={words.customSizePlaceholder}
+                    spellCheck={false}
+                    onChange={(event) => setSize(event.target.value)}
+                  />
+                )}
+              </label>
+            )}
 
-            {kind === "video" && (
+            {kind !== "image" && (
               <label className="media-studio-param">
                 <span>{words.duration}</span>
                 <select
@@ -1289,7 +1343,7 @@ export function MediaStudio({
                   }}
                 >
                   <option value="">{words.auto}</option>
-                  {activeVideoDurationPresets.map((secs) => (
+                  {activeDurationPresets.map((secs) => (
                     <option key={secs} value={String(secs)}>
                       {words.seconds(secs)}
                     </option>
@@ -1438,7 +1492,7 @@ export function MediaStudio({
       <section className="media-studio-gallery" aria-label={words.galleryTitle}>
         <div className="media-studio-gallery-bar">
           <div className="media-studio-filters" role="group" aria-label={words.galleryTitle}>
-            {(["all", "image", "video"] as const).map((each) => (
+            {galleryFilters.map((each) => (
               <button
                 key={each}
                 type="button"
@@ -1479,12 +1533,17 @@ export function MediaStudio({
                     <img src={previewSrc} alt={gen.prompt} loading="lazy" />
                   ) : (
                     <div className="media-studio-tile-placeholder" aria-hidden="true">
-                      {gen.kind === "video" ? "▶" : "✦"}
+                      {{ image: "✦", video: "▶", audio: "♪" }[gen.kind]}
                     </div>
                   )}
                   {gen.kind === "video" && !active && (
                     <span className="media-studio-tile-badge" aria-label={words.videoGroup}>
                       ▶
+                    </span>
+                  )}
+                  {gen.kind === "audio" && !active && (
+                    <span className="media-studio-tile-badge" aria-label={words.soundGroup}>
+                      ♪
                     </span>
                   )}
                   {active && (

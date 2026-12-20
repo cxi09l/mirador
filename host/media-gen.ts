@@ -2,9 +2,12 @@ import { existsSync, mkdirSync, readdirSync, renameSync, statSync, unlinkSync, w
 import { readFile, realpath } from "node:fs/promises";
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
 import {
+  activeMediaEndpointSource,
+  defaultMediaModel,
   isMediaGenConfigured,
   isMediaId,
   isMediaProviderConfigured,
+  mediaAudioAvailable,
   mediaGenSettingsProblem,
   modelsForMediaKind,
   type DiscoveredMediaModel,
@@ -34,6 +37,7 @@ import {
   downloadOpenAIVideo,
   editOpenAIImage,
   generateGeminiImage,
+  generateOpenAIAudio,
   generateOpenAIImage,
   getGeminiVideoJob,
   getOpenAIVideoJob,
@@ -58,13 +62,48 @@ const THUMB_EXTENSIONS: readonly { ext: string; mimeType: string }[] = [
 ];
 const IMAGE_SAVE_EXTENSIONS = [".png", ".jpg", ".jpeg", ".webp", ".gif"] as const;
 const VIDEO_SAVE_EXTENSIONS = [".mp4", ".webm"] as const;
+const AUDIO_SAVE_EXTENSIONS = [".wav", ".mp3", ".ogg", ".flac"] as const;
+
+const saveExtensionsOf = (kind: MediaKind): readonly string[] => {
+  switch (kind) {
+    case "image":
+      return IMAGE_SAVE_EXTENSIONS;
+    case "video":
+      return VIDEO_SAVE_EXTENSIONS;
+    case "audio":
+      return AUDIO_SAVE_EXTENSIONS;
+  }
+};
+
+function generationModeOf(kind: MediaKind, requested: MediaGenerationMode | undefined, startsFromImage: boolean): MediaGenerationMode {
+  switch (kind) {
+    case "image":
+      return requested === "edit" || startsFromImage ? "edit" : "generate";
+    case "video":
+      return requested === "i2v" || startsFromImage ? "i2v" : "t2v";
+    case "audio":
+      return "t2a";
+  }
+}
+
+const startedStateOf = (kind: MediaKind): Pick<MediaGeneration, "state" | "progress"> => {
+  switch (kind) {
+    case "image":
+    case "audio":
+      return { state: "generating", progress: null };
+    case "video":
+      return { state: "queued", progress: 0 };
+  }
+};
 
 export interface MediaAvailability {
   configured: boolean;
   image: boolean;
   video: boolean;
+  audio: boolean;
   imageModels: DiscoveredMediaModel[];
   videoModels: DiscoveredMediaModel[];
+  audioModels: DiscoveredMediaModel[];
 }
 
 export interface MediaGenerationContext {
@@ -84,7 +123,8 @@ export interface MediaGenServiceOptions {
   forbiddenPorts?: number[];
   pollIntervalMs?: number;
   onAvailabilityChanged?: (availability: MediaAvailability) => void;
-  onVideoFinished?: (generation: MediaGeneration) => void;
+  /** A video or sound the agent asked to be woken for has finished or failed. */
+  onGenerationFinished?: (generation: MediaGeneration) => void;
   allowCrossOriginLoopback?: boolean;
 }
 
@@ -136,7 +176,7 @@ function removeIfPresent(path: string): void {
   }
 }
 
-/** Coordinates image & video generation, model discovery, file storage, async video polling, and safe workspace saving. */
+/** Coordinates image, video & sound generation, model discovery, file storage, async video polling, and safe workspace saving. */
 export class MediaGenService {
   private readonly store: Store;
   private readonly canvas: CanvasService;
@@ -146,7 +186,7 @@ export class MediaGenService {
   private readonly forbiddenPorts: number[];
   private readonly pollIntervalMs: number;
   private readonly onAvailabilityChanged?: (availability: MediaAvailability) => void;
-  private readonly onVideoFinished?: (generation: MediaGeneration) => void;
+  private readonly onGenerationFinished?: (generation: MediaGeneration) => void;
   private readonly allowCrossOriginLoopback: boolean;
 
   private modelsSnapshot: MediaModelsSnapshot | null = null;
@@ -166,7 +206,7 @@ export class MediaGenService {
     this.forbiddenPorts = options.forbiddenPorts ?? [];
     this.pollIntervalMs = options.pollIntervalMs ?? DEFAULT_POLL_INTERVAL_MS;
     this.onAvailabilityChanged = options.onAvailabilityChanged;
-    this.onVideoFinished = options.onVideoFinished;
+    this.onGenerationFinished = options.onGenerationFinished;
     this.allowCrossOriginLoopback = options.allowCrossOriginLoopback ?? false;
     this.lastAvailabilityKey = this.availabilityKey(this.availability());
   }
@@ -194,11 +234,12 @@ export class MediaGenService {
   availability(): MediaAvailability {
     const settings = this.settings();
     if (!isMediaGenConfigured(settings)) {
-      return { configured: false, image: false, video: false, imageModels: [], videoModels: [] };
+      return { configured: false, image: false, video: false, audio: false, imageModels: [], videoModels: [], audioModels: [] };
     }
     const snapshot = this.modelsSnapshot;
     const imageModels = modelsForMediaKind(settings, snapshot, "image");
     const videoModels = modelsForMediaKind(settings, snapshot, "video");
+    const audioModels = modelsForMediaKind(settings, snapshot, "audio");
 
     const image =
       isMediaProviderConfigured(settings.server) &&
@@ -208,7 +249,9 @@ export class MediaGenService {
       settings.defaultVideoModel.trim() !== "" ||
       videoModels.length > 0;
 
-    return { configured: true, image, video, imageModels, videoModels };
+    const audio = mediaAudioAvailable(settings, snapshot);
+
+    return { configured: true, image, video, audio, imageModels, videoModels, audioModels };
   }
 
   async discoverModels(overrideSettings?: MediaGenSettings): Promise<MediaModelsSnapshot> {
@@ -314,6 +357,8 @@ export class MediaGenService {
   async startGeneration(input: MediaGenerateInput, context: MediaGenerationContext = {}): Promise<MediaGeneration> {
     const prompt = input.prompt.trim();
     if (!prompt) throw new Error("Prompt cannot be empty.");
+    const lyrics = input.lyrics?.trim() ?? "";
+    if (input.kind === "audio" && !lyrics) throw new Error("Lyrics, or the words to speak, cannot be empty.");
 
     const settings = this.settings();
     const { endpoint, source } = this.resolveEndpoint(settings, input.kind);
@@ -385,15 +430,7 @@ export class MediaGenService {
       lastFrame = await this.loadWorkspaceImage(workspace, conversation, context.lastFrameWorkspacePath);
     }
 
-    const hasInputImage = referenceImages.length > 0;
-    const mode =
-      input.kind === "image"
-        ? input.mode === "edit" || hasInputImage
-          ? "edit"
-          : "generate"
-        : input.mode === "i2v" || hasInputImage || lastFrame
-          ? "i2v"
-          : "t2v";
+    const mode = generationModeOf(input.kind, input.mode, referenceImages.length > 0 || lastFrame !== undefined);
 
     const model = this.resolveModel(settings, input.kind, source, mode, input.model);
     const discoveredModel = this.findDiscoveredModel(model, endpoint.provider, source);
@@ -403,10 +440,10 @@ export class MediaGenService {
       id,
       kind: input.kind,
       mode,
-      state: input.kind === "image" ? "generating" : "queued",
-      progress: input.kind === "image" ? null : 0,
+      ...startedStateOf(input.kind),
       progressText: null,
       prompt,
+      ...(input.kind === "audio" && { lyrics }),
       negativePrompt: input.negativePrompt?.trim() || null,
       model,
       provider: endpoint.provider,
@@ -451,11 +488,7 @@ export class MediaGenService {
     }
     this.hub.broadcast({ type: "media.update", generation: gen });
 
-    const rawTask =
-      input.kind === "image"
-        ? this.runImageGeneration(gen, endpoint, discoveredModel, input, referenceImages, mask)
-        : this.runVideoGeneration(gen, endpoint, input, referenceImages[0], lastFrame);
-    const task = rawTask.catch((error) => {
+    const task = this.runGeneration(gen, endpoint, discoveredModel, input, referenceImages, mask, lastFrame).catch((error) => {
       console.error("media generation task failed:", error);
       return this.store.findMediaGeneration(id) ?? gen;
     });
@@ -510,12 +543,7 @@ export class MediaGenService {
           this.completionPromises.delete(gen.id);
         });
       } else {
-        this.persistAndBroadcast({
-          ...gen,
-          state: "failed",
-          error: "Mirador restarted before generation finished.",
-          completedAt: Date.now(),
-        });
+        this.failGeneration(gen, "Mirador restarted before generation finished.");
       }
     }
   }
@@ -610,9 +638,8 @@ export class MediaGenService {
 
     const bytes = new Uint8Array(await readFile(file.path));
     const targetWorkspace = conversation ? workingCopyOf(workspace, conversation) : workspace;
-    const allowedExtensions = gen.kind === "image" ? IMAGE_SAVE_EXTENSIONS : VIDEO_SAVE_EXTENSIONS;
     const savedPath = await saveBytesIntoWorkspace(targetWorkspace.path, relativePath, bytes, {
-      allowedExtensions,
+      allowedExtensions: [...saveExtensionsOf(gen.kind)],
       replace: options.replace ?? false,
     });
 
@@ -660,6 +687,88 @@ export class MediaGenService {
   // -------------------------------------------------------------------------
   // Internal execution
   // -------------------------------------------------------------------------
+
+  private runGeneration(
+    gen: MediaGeneration,
+    endpoint: MediaProviderEndpoint,
+    discoveredModel: DiscoveredMediaModel | undefined,
+    input: MediaGenerateInput,
+    referenceImages: MediaBinaryAsset[],
+    mask: MediaBinaryAsset | undefined,
+    lastFrame: MediaBinaryAsset | undefined,
+  ): Promise<MediaGeneration> {
+    switch (gen.kind) {
+      case "image":
+        return this.runImageGeneration(gen, endpoint, discoveredModel, input, referenceImages, mask);
+      case "video":
+        return this.runVideoGeneration(gen, endpoint, input, referenceImages[0], lastFrame);
+      case "audio":
+        return this.runAudioGeneration(gen, endpoint);
+    }
+  }
+
+  private async runAudioGeneration(initial: MediaGeneration, endpoint: MediaProviderEndpoint): Promise<MediaGeneration> {
+    const controller = new AbortController();
+    this.activeControllers.set(initial.id, controller);
+    const requestedSeconds = typeof initial.seconds === "number" ? initial.seconds : null;
+    let shownPercent: number | null = null;
+    const showAudioMade = (seconds: number) => {
+      if (requestedSeconds === null || this.stopped || !this.activeControllers.has(initial.id)) return;
+      const percent = Math.min(99, Math.floor((seconds / requestedSeconds) * 100));
+      if (percent === shownPercent) return;
+      shownPercent = percent;
+      const latest = this.store.findMediaGeneration(initial.id);
+      if (latest && !isTerminalState(latest.state)) this.persistAndBroadcast({ ...latest, progress: percent });
+    };
+    try {
+      const result = await generateOpenAIAudio(
+        endpoint,
+        {
+          model: initial.model,
+          description: initial.prompt,
+          lyrics: initial.lyrics ?? "",
+          seconds: requestedSeconds ?? undefined,
+          steps: initial.steps ?? undefined,
+          guidanceScale: initial.guidanceScale ?? undefined,
+          seed: initial.seed ?? undefined,
+        },
+        {
+          signal: controller.signal,
+          forbiddenPorts: this.forbiddenPorts,
+          allowCrossOriginLoopback: this.allowCrossOriginLoopback,
+          onAudioMade: showAudioMade,
+        },
+      );
+
+      const latest = this.store.findMediaGeneration(initial.id);
+      if (!latest || latest.state === "cancelled" || this.stopped) return latest ?? initial;
+
+      this.ensureMediaDir();
+      const fileName = `${initial.id}.${result.ext}`;
+      writeAtomic(join(this.mediaDir, fileName), result.bytes);
+      const ready = this.persistAndBroadcast({
+        ...latest,
+        state: "ready",
+        progress: 100,
+        seed: result.seed ?? latest.seed,
+        fileName,
+        mimeType: result.mimeType,
+        byteSize: result.bytes.byteLength,
+        hasThumbnail: false,
+        error: null,
+        completedAt: Date.now(),
+      });
+      const completed = await this.maybeAutoSaveToWorkspace(ready);
+      this.notifyFinished(completed);
+      return completed;
+    } catch (error) {
+      const latest = this.store.findMediaGeneration(initial.id);
+      if (!latest || latest.state === "cancelled" || (this.stopped && controller.signal.aborted)) return latest ?? initial;
+      return this.failGeneration(latest, errorText(error));
+    } finally {
+      this.activeControllers.delete(initial.id);
+    }
+  }
 
   private async runImageGeneration(
     initial: MediaGeneration,
@@ -844,7 +953,7 @@ export class MediaGenService {
       if (!latest || latest.state === "cancelled" || (this.stopped && controller.signal.aborted)) {
         return latest ?? initial;
       }
-      return this.failVideo(latest, errorText(error));
+      return this.failGeneration(latest, errorText(error));
     }
   }
 
@@ -861,7 +970,7 @@ export class MediaGenService {
 
         const endpoint = this.endpointBySource(this.settings(), current.remoteEndpointSource);
         if (!endpoint || !isMediaProviderConfigured(endpoint)) {
-          return this.failVideo(current, "The video generation server is no longer configured.");
+          return this.failGeneration(current, "The video generation server is no longer configured.");
         }
 
         const reqOpts = {
@@ -878,7 +987,7 @@ export class MediaGenService {
             if (!latest || latest.state === "cancelled" || this.stopped) return latest ?? current;
 
             if (status.status === "failed") {
-              return this.failVideo(latest, status.error ?? "Video generation failed.");
+              return this.failGeneration(latest, status.error ?? "Video generation failed.");
             }
             if (status.status === "completed") {
               const video = await downloadGeminiVideo(endpoint, status.downloadUri, status.inlineVideoBase64, reqOpts);
@@ -895,7 +1004,7 @@ export class MediaGenService {
 
             const normalized = job.status.toLowerCase();
             if (normalized === "failed" || normalized === "error") {
-              return this.failVideo(latest, job.error ?? "Video generation failed.");
+              return this.failGeneration(latest, job.error ?? "Video generation failed.");
             }
             if (normalized === "cancelled" || normalized === "canceled") {
               return this.persistAndBroadcast({
@@ -918,11 +1027,11 @@ export class MediaGenService {
             return latest ?? current;
           }
           if (!isTransientPollError(error)) {
-            return this.failVideo(latest, errorText(error));
+            return this.failGeneration(latest, errorText(error));
           }
           consecutiveTransientErrors += 1;
           if (consecutiveTransientErrors >= MAX_TRANSIENT_POLL_ERRORS) {
-            return this.failVideo(latest, errorText(error));
+            return this.failGeneration(latest, errorText(error));
           }
           console.warn(`transient media video poll error (${consecutiveTransientErrors}/${MAX_TRANSIENT_POLL_ERRORS}):`, errorText(error));
         }
@@ -935,7 +1044,7 @@ export class MediaGenService {
       if (!latest || latest.state === "cancelled" || controller.signal.aborted) {
         return latest ?? ({ id } as MediaGeneration);
       }
-      return this.failVideo(latest, errorText(error));
+      return this.failGeneration(latest, errorText(error));
     } finally {
       const timer = this.pollTimers.get(id);
       if (timer) {
@@ -946,20 +1055,20 @@ export class MediaGenService {
     }
   }
 
-  private failVideo(latest: MediaGeneration, error: string): MediaGeneration {
+  private failGeneration(latest: MediaGeneration, error: string): MediaGeneration {
     const failed = this.persistAndBroadcast({
       ...latest,
       state: "failed",
       error,
       completedAt: Date.now(),
     });
-    this.notifyVideoFinished(failed);
+    this.notifyFinished(failed);
     return failed;
   }
 
-  private notifyVideoFinished(gen: MediaGeneration): void {
+  private notifyFinished(gen: MediaGeneration): void {
     if (gen.resumeConversation && gen.conversationId && (gen.state === "ready" || gen.state === "failed")) {
-      this.onVideoFinished?.(gen);
+      this.onGenerationFinished?.(gen);
     }
   }
 
@@ -995,7 +1104,7 @@ export class MediaGenService {
 
     completed = await this.maybeAutoSaveToWorkspace(completed);
     const persisted = this.store.findMediaGeneration(completed.id);
-    if (persisted) this.notifyVideoFinished(persisted);
+    if (persisted) this.notifyFinished(persisted);
     return persisted ?? completed;
   }
 
@@ -1053,19 +1162,10 @@ export class MediaGenService {
   }
 
   private resolveEndpoint(settings: MediaGenSettings, kind: MediaKind): { endpoint: MediaProviderEndpoint; source: "shared" | "video" } {
-    if (kind === "video") {
-      if (isMediaProviderConfigured(settings.videoServer)) {
-        return { endpoint: settings.videoServer!, source: "video" };
-      }
-      if (isMediaProviderConfigured(settings.server)) {
-        return { endpoint: settings.server!, source: "shared" };
-      }
-      throw new Error("No video generation server is configured.");
-    }
-    if (isMediaProviderConfigured(settings.server)) {
-      return { endpoint: settings.server!, source: "shared" };
-    }
-    throw new Error("No image generation server is configured.");
+    const source = activeMediaEndpointSource(settings, kind);
+    const endpoint = source ? this.endpointBySource(settings, source) : null;
+    if (source && endpoint) return { endpoint, source };
+    throw new Error(`No ${kind === "audio" ? "sound" : kind} generation server is configured.`);
   }
 
   private endpointBySource(settings: MediaGenSettings, source: "shared" | "video"): MediaProviderEndpoint | null {
@@ -1082,10 +1182,10 @@ export class MediaGenService {
   ): string {
     const explicit = requested?.trim();
     if (explicit) return explicit;
-    const configuredDefault = (kind === "video" ? settings.defaultVideoModel : settings.defaultImageModel).trim();
+    const configuredDefault = defaultMediaModel(settings, kind);
     const discovered = (this.modelsSnapshot?.models ?? []).filter((model) => model.source === source && model.kinds.includes(kind));
     const capable = discovered.filter((model) =>
-      kind === "image" ? model.capabilities.imageEdit !== false : model.capabilities.videoImageCond !== false,
+      kind === "image" ? model.capabilities.imageEdit !== false : kind === "video" ? model.capabilities.videoImageCond !== false : true,
     );
     const needsReference = mode === "edit" || mode === "i2v";
     if (needsReference) {
@@ -1099,7 +1199,7 @@ export class MediaGenService {
     }
     const firstMatch = discovered[0];
     if (firstMatch) return firstMatch.id;
-    throw new Error(`No ${kind} generation model is configured or discovered.`);
+    throw new Error(`No ${kind === "audio" ? "sound" : kind} generation model is configured or discovered.`);
   }
 
   private findDiscoveredModel(modelId: string, provider: MediaProviderEndpoint["provider"], source: "shared" | "video"): DiscoveredMediaModel | undefined {
@@ -1213,7 +1313,7 @@ export class MediaGenService {
   }
 
   private availabilityKey(availability: MediaAvailability): string {
-    return `${availability.configured ? 1 : 0}:${availability.image ? 1 : 0}:${availability.video ? 1 : 0}`;
+    return `${availability.configured ? 1 : 0}:${availability.image ? 1 : 0}:${availability.video ? 1 : 0}:${availability.audio ? 1 : 0}`;
   }
 
   private emitAvailabilityIfChanged(): void {

@@ -19,6 +19,27 @@ const MP4_BYTES = Buffer.from(
 );
 const PNG_B64 = PNG_BYTES.toString("base64");
 
+/** Half a second of a 440 Hz tone, with the unknown-length header Radiance streams (both sizes 0xFFFFFFFF). */
+function streamedWavTone(): Buffer {
+  const sampleRate = 8000;
+  const samples = sampleRate / 2;
+  const wav = Buffer.alloc(44 + samples * 2);
+  wav.write("RIFF", 0, "ascii");
+  wav.writeUInt32LE(0xffffffff, 4);
+  wav.write("WAVEfmt ", 8, "ascii");
+  wav.writeUInt32LE(16, 16);
+  wav.writeUInt16LE(1, 20);
+  wav.writeUInt16LE(1, 22);
+  wav.writeUInt32LE(sampleRate, 24);
+  wav.writeUInt32LE(sampleRate * 2, 28);
+  wav.writeUInt16LE(2, 32);
+  wav.writeUInt16LE(16, 34);
+  wav.write("data", 36, "ascii");
+  wav.writeUInt32LE(0xffffffff, 40);
+  for (let i = 0; i < samples; i++) wav.writeInt16LE(Math.round(8000 * Math.sin((2 * Math.PI * 440 * i) / sampleRate)), 44 + i * 2);
+  return wav;
+}
+
 async function readBody(request: IncomingMessage): Promise<Buffer> {
   const chunks: Buffer[] = [];
   for await (const chunk of request) chunks.push(chunk as Buffer);
@@ -62,6 +83,7 @@ async function expectImageLoaded(image: Locator) {
 const host = new TestHost();
 
 let radianceHasVideo = false;
+let radianceHasMusic = false;
 let radianceVideoImageCond = true;
 let radianceVideoCounter = 0;
 const radianceVideoPolls = new Map<string, number>();
@@ -101,7 +123,16 @@ const radianceServer = createServer(async (request, response) => {
         },
       });
     }
+    if (radianceHasMusic) data.push({ id: "minimax-music3", capabilities: { audio_generation: true } });
     return sendJson(response, { object: "list", data });
+  }
+
+  if (method === "POST" && url.pathname === "/v1/audio/speech") {
+    const parsed = JSON.parse((await readBody(request)).toString("utf8")) as Record<string, unknown>;
+    radianceRequests.push({ method, path: url.pathname, body: parsed });
+    response.writeHead(200, { "Content-Type": "audio/wav", "X-Seed": "11" });
+    response.end(streamedWavTone());
+    return;
   }
 
   if (method === "POST" && url.pathname === "/v1/images/generations") {
@@ -494,6 +525,106 @@ test.describe.serial("Media generation workflows", () => {
     await expect(studio.getByRole("tab", { name: "Text to video" })).toHaveAttribute("aria-selected", "true");
     await expect(page.locator(".timeline:visible .message.user")).toHaveCount(0);
 
+    errors.assertNone();
+  });
+
+  test("a music model on Radiance makes songs from /sound and Media Studio", async ({ page }) => {
+    test.setTimeout(90_000);
+    const errors = watchErrors(page);
+    await signIn(page, host);
+    await page.goto(conversationUrl);
+    const composer = page.locator(".composer:visible textarea");
+    await expect(composer).toBeVisible();
+
+    await composer.fill("/");
+    const menu = page.locator(".slash-command-menu:visible, [role='listbox']:visible").first();
+    await expect(menu.locator(".slash-command-name").getByText("/image", { exact: true })).toBeVisible();
+    await expect(menu.locator(".slash-command-name").getByText("/sound", { exact: true })).toHaveCount(0);
+    await composer.fill("");
+
+    radianceHasMusic = true;
+    const settings = await openSettings(page, "Media");
+    await settings.getByRole("button", { name: "Test & discover models" }).click();
+    const musicRow = settings.locator(".media-settings-models .media-settings-model-row", { hasText: "minimax-music3" });
+    await expect(musicRow.locator(".media-pill")).toContainText(["Sound"]);
+    const soundDefault = (dialog: Locator) =>
+      dialog.locator(".media-settings-defaults-grid .media-settings-field").filter({ hasText: "Default sound model" }).locator("select");
+    await soundDefault(settings).selectOption("minimax-music3");
+    await settings.getByRole("button", { name: "Save", exact: true }).click();
+    await expect(settings.getByRole("status")).toHaveText("Saved.");
+    await settings.getByRole("button", { name: "Close" }).click();
+    await expect(settings).toBeHidden();
+    const reopened = await openSettings(page, "Media");
+    await expect(soundDefault(reopened)).toHaveValue("minimax-music3");
+    await reopened.getByRole("button", { name: "Close" }).click();
+    await expect(reopened).toBeHidden();
+
+    await composer.fill("/");
+    await expect(menu.locator(".slash-command-name").getByText("/sound", { exact: true })).toBeVisible();
+
+    await composer.fill("/sound dreamy synth pop seconds=5\n[verse]\nNeon rain on the window");
+    await composer.press("Enter");
+    await expect(composer).toHaveValue("");
+    await expect(page.locator(".timeline:visible .message.user")).toHaveCount(0);
+    await expect
+      .poll(() => radianceRequests.filter((r) => r.path === "/v1/audio/speech").map((r) => r.body))
+      .toEqual([
+        {
+          model: "minimax-music3",
+          input: "[verse]\nNeon rain on the window",
+          instructions: "dreamy synth pop",
+          response_format: "wav",
+          duration: 5,
+          stream_format: "audio",
+        },
+      ]);
+
+    const song = page.locator(".canvas-panel:visible .media-canvas-view", { hasText: "dreamy synth pop" });
+    await expect(song).toHaveAttribute("data-media-state", "ready", { timeout: 20_000 });
+    await expect(song.locator(".media-canvas-lyrics")).toHaveText("[verse]\nNeon rain on the window");
+    const player = song.locator("audio.media-canvas-audio");
+    await expect(player).toBeVisible();
+    await expect.poll(() => player.evaluate((el) => (el as HTMLAudioElement).duration)).toBeCloseTo(0.5, 1);
+    await expect(song.getByRole("button", { name: "Attach to chat" })).toHaveCount(0);
+
+    await composer.fill("/sound");
+    await composer.press("Enter");
+    await expect(page.locator(".composer-problem:visible")).toHaveCount(0);
+    const studio = page.locator(".canvas-panel:visible .media-studio");
+    await expect(studio).toBeVisible();
+    await expect(studio.getByRole("tab", { name: "Text to sound" })).toHaveAttribute("aria-selected", "true");
+
+    const stage = studio.locator(".media-studio-stage-card");
+    await studio.locator("textarea.media-studio-prompt").first().fill("A calm lullaby");
+    await studio.getByRole("textbox", { name: "Lyrics" }).fill("Hush now");
+    await studio.getByRole("button", { name: "Generate", exact: true }).click();
+    await expect(studio.locator(".media-studio-gallery .media-studio-tile[title='A calm lullaby']")).toHaveCount(1);
+    await expect(stage).toHaveAttribute("data-media-state", "ready", { timeout: 20_000 });
+    await expect(stage.locator(".media-canvas-lyrics")).toHaveText("Hush now");
+
+    await stage.getByRole("button", { name: "Save to workspace" }).click();
+    await stage.locator(".media-canvas-save-form input").fill("music/lullaby.wav");
+    await stage.locator(".media-canvas-save-form").getByRole("button", { name: "Save", exact: true }).click();
+    await expect(stage.getByRole("status")).toContainText("music/lullaby.wav");
+    const saved = readFileSync(join(host.projectDir, "music", "lullaby.wav"));
+    expect(saved.subarray(0, 4).toString("ascii")).toBe("RIFF");
+    expect(saved.readUInt32LE(4)).toBe(saved.length - 8);
+    expect(saved.readUInt32LE(40)).toBe(saved.length - 44);
+
+    await studio.getByRole("button", { name: "Sounds", exact: true }).click();
+    await expect(studio.locator(".media-studio-gallery .media-studio-tile")).toHaveCount(2);
+
+    for (const title of ["A calm lullaby", "dreamy synth pop"]) {
+      const tile = studio.locator(`.media-studio-gallery .media-studio-tile[title='${title}']`);
+      await tile.click();
+      await stage.getByRole("button", { name: "Delete", exact: true }).click();
+      await stage.getByRole("button", { name: "Delete?", exact: true }).click();
+      await expect(tile).toHaveCount(0);
+    }
+    await studio.getByRole("button", { name: "All", exact: true }).click();
+    await expect(studio.locator(".media-studio-gallery .media-studio-tile")).toHaveCount(3);
+
+    radianceHasMusic = false;
     errors.assertNone();
   });
 

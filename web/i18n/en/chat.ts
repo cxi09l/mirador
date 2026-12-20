@@ -352,6 +352,7 @@ export const chat = {
     btw: "Ask about this conversation in a side chat, without interrupting it: /btw question",
     image: "Generate or edit an image on the canvas: /image prompt",
     video: "Generate a video on the canvas: /video prompt",
+    sound: "Make a song on the canvas: /sound description, then the lyrics on the next lines",
     plugin: "Install, enable and disable plugins, in a terminal tab",
     hooks: "See and change the commands Claude Code runs around the agent, in a terminal tab",
     permissions: "See and change what the agent may do without asking, in a terminal tab",
@@ -366,6 +367,8 @@ export const chat = {
     notConfigured: "Media generation is not configured yet. Set up a server in Settings > Media.",
     noImageServer: "Image generation has no primary server yet. Set one up in Settings > Media.",
     emptyPrompt: "Add a prompt after the command, or run it without arguments to open Media Studio.",
+    noSoundServer: "Sound needs an OpenAI-compatible media server with a sound model. Set one up in Settings > Media.",
+    emptyLyrics: "Put the lyrics, or the words to speak, on the lines after the description.",
   },
   duration: {
     seconds: (seconds: number) => `${seconds} s`,

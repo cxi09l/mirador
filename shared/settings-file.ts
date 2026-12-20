@@ -102,9 +102,11 @@ export type FileVoiceSettings = Omit<VoiceSettings, "recognition" | "voiceModel"
 
 export type FileMediaProviderEndpoint = Omit<MediaProviderEndpoint, "apiKey"> & { apiKey?: string | NeedsValue };
 
-export type FileMediaGenSettings = Omit<MediaGenSettings, "server" | "videoServer"> & {
+export type FileMediaGenSettings = Omit<MediaGenSettings, "server" | "videoServer" | "defaultAudioModel"> & {
   server: FileMediaProviderEndpoint | null;
   videoServer: FileMediaProviderEndpoint | null;
+  /** Absent in files written before Mirador made sound. */
+  defaultAudioModel?: string;
 };
 
 export interface FilePreferences {

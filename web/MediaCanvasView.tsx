@@ -23,10 +23,21 @@ export const mediaExtension = (gen: MediaGeneration): string => {
       return "webm";
     case "video/mp4":
       return "mp4";
+    case "audio/mpeg":
+      return "mp3";
+    case "audio/ogg":
+      return "ogg";
+    case "audio/flac":
+      return "flac";
+    case "audio/wav":
+      return "wav";
     default:
-      return gen.kind === "video" ? "mp4" : "png";
+      return { image: "png", video: "mp4", audio: "wav" }[gen.kind];
   }
 };
+
+export const mediaDownloadName = (gen: MediaGeneration): string =>
+  `${mediaFilenameSlug(gen.prompt, { image: "image", video: "video", audio: "sound" }[gen.kind])}.${mediaExtension(gen)}`;
 
 /** Captures the current video frame onto a DOM canvas as a PNG File, falling back to the server thumbnail if unloaded. */
 export async function extractVideoFrame(video: HTMLVideoElement, fallbackThumbUrl?: string): Promise<File> {
@@ -72,9 +83,7 @@ export function MediaCanvasView({
 }) {
   const words = t.canvas.media;
   const gen = item.generation;
-  const ext = mediaExtension(gen);
-  const slug = mediaFilenameSlug(gen.prompt, gen.kind === "video" ? "video" : "image");
-  const downloadName = `${slug}.${ext}`;
+  const downloadName = mediaDownloadName(gen);
   const mediaUrl = besideThePage(`media-library/${gen.id}`).toString();
   const thumbUrl = besideThePage(`media-library/${gen.id}/thumbnail`).toString();
 
@@ -201,7 +210,7 @@ export function MediaCanvasView({
   const chips: string[] = [gen.model];
   if (gen.size) chips.push(gen.size);
   else if (gen.aspectRatio) chips.push(gen.aspectRatio);
-  if (gen.kind === "video" && gen.seconds !== null) {
+  if (gen.kind !== "image" && gen.seconds !== null) {
     chips.push(gen.seconds === "auto" ? words.autoLength : t.media.studio.seconds(gen.seconds));
   }
   if (gen.steps !== null) chips.push(words.stepsCount(gen.steps));
@@ -245,6 +254,8 @@ export function MediaCanvasView({
           />
         )}
 
+        {gen.state === "ready" && gen.kind === "audio" && <audio className="media-canvas-audio" controls preload="metadata" src={mediaUrl} />}
+
         {(gen.state === "failed" || gen.state === "cancelled") && (
           <div className={`media-canvas-banner ${gen.state}`} role="alert">
             <strong>{gen.state === "failed" ? words.failed : words.cancelled}</strong>
@@ -255,6 +266,7 @@ export function MediaCanvasView({
 
       <div className="media-canvas-details">
         {gen.prompt && <p className="media-canvas-prompt">{gen.prompt}</p>}
+        {gen.lyrics && <p className="media-canvas-lyrics">{gen.lyrics}</p>}
 
         <div className="media-canvas-chips">
           {chips.map((chip) => (
@@ -294,7 +306,7 @@ export function MediaCanvasView({
 
         {gen.state === "ready" && (
           <div className="media-canvas-actions">
-            {conversationId && !readOnly && (
+            {conversationId && !readOnly && gen.kind !== "audio" && (
               <button type="button" className="media-canvas-btn primary" onClick={() => void handleAttach()} disabled={attachState === "busy"}>
                 {attachState === "busy" ? words.attaching : attachState === "done" ? words.attached : words.attachToChat}
               </button>

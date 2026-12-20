@@ -6,6 +6,7 @@ import {
   cancelOpenAIVideoJob,
   createGeminiVideo,
   createOpenAIVideo,
+  detectAudioFormat,
   detectImageFormat,
   detectVideoFormat,
   discoverGeminiModels,
@@ -14,11 +15,14 @@ import {
   downloadOpenAIVideo,
   editOpenAIImage,
   generateGeminiImage,
+  generateOpenAIAudio,
   generateOpenAIImage,
   getGeminiVideoJob,
   getOpenAIVideoJob,
   inferAspectRatioFromSize,
   safeFetchDownload,
+  wavLayout,
+  withWavLengths,
 } from "../host/media-gen-client.ts";
 import type { MediaProviderEndpoint } from "../shared/media-gen.ts";
 
@@ -30,6 +34,27 @@ const GIF_BYTES = new Uint8Array([0x47, 0x49, 0x46, 0x38, 0x39, 0x61, 0x01, 0x00
 const MP4_BYTES = new Uint8Array([0x00, 0x00, 0x00, 0x18, 0x66, 0x74, 0x79, 0x70, 0x69, 0x73, 0x6f, 0x6d, 0x00, 0x00, 0x02, 0x00, 0x69, 0x73, 0x6f, 0x6d, 0x6d, 0x70, 0x34, 0x31]);
 const WEBM_BYTES = new Uint8Array([0x1a, 0x45, 0xdf, 0xa3, 0x9f, 0x42, 0x86, 0x81, 0x01, 0x42, 0xf7, 0x81, 0x01]);
 const b64 = (bytes: Uint8Array) => Buffer.from(bytes).toString("base64");
+
+/** A 16-bit mono WAV as Radiance streams it: both size fields 0xFFFFFFFF, since the length is not known yet. */
+function streamedWav(sampleRate: number, sampleCount: number): Uint8Array<ArrayBuffer> {
+  const bytes = new Uint8Array(44 + sampleCount * 2);
+  const view = new DataView(bytes.buffer);
+  const writeAscii = (at: number, text: string) => [...text].forEach((ch, i) => view.setUint8(at + i, ch.charCodeAt(0)));
+  writeAscii(0, "RIFF");
+  view.setUint32(4, 0xffffffff, true);
+  writeAscii(8, "WAVE");
+  writeAscii(12, "fmt ");
+  view.setUint32(16, 16, true);
+  view.setUint16(20, 1, true);
+  view.setUint16(22, 1, true);
+  view.setUint32(24, sampleRate, true);
+  view.setUint32(28, sampleRate * 2, true);
+  view.setUint16(32, 2, true);
+  view.setUint16(34, 16, true);
+  writeAscii(36, "data");
+  view.setUint32(40, 0xffffffff, true);
+  return bytes;
+}
 
 const activeServers: ReturnType<typeof Bun.serve>[] = [];
 const serve = (handler: (req: Request) => Response | Promise<Response>) => {
@@ -72,6 +97,31 @@ describe("media-gen-client security & validation", () => {
     expect(detectVideoFormat(new TextEncoder().encode("<!doctype html><html></html>"))).toBeNull();
     expect(detectVideoFormat(PNG_BYTES)).toBeNull();
     expect(detectVideoFormat(new Uint8Array([0, 1, 2]))).toBeNull();
+  });
+
+  test("detectAudioFormat accepts WAV/FLAC/Ogg/MP3 and rejects WebP/HTML/unknown", () => {
+    expect(detectAudioFormat(streamedWav(8000, 4))).toEqual({ mimeType: "audio/wav", ext: "wav" });
+    expect(detectAudioFormat(new TextEncoder().encode("fLaC\0\0\0\x22"))).toEqual({ mimeType: "audio/flac", ext: "flac" });
+    expect(detectAudioFormat(new TextEncoder().encode("OggS\0\x02"))).toEqual({ mimeType: "audio/ogg", ext: "ogg" });
+    expect(detectAudioFormat(new TextEncoder().encode("ID3\x04\0"))).toEqual({ mimeType: "audio/mpeg", ext: "mp3" });
+    expect(detectAudioFormat(new Uint8Array([0xff, 0xfb, 0x90, 0x64]))).toEqual({ mimeType: "audio/mpeg", ext: "mp3" });
+    expect(detectAudioFormat(WEBP_BYTES)).toBeNull();
+    expect(detectAudioFormat(new TextEncoder().encode("<!doctype html><html></html>"))).toBeNull();
+    expect(detectAudioFormat(new Uint8Array([0, 1, 2]))).toBeNull();
+  });
+
+  test("withWavLengths writes the real sizes into a streamed WAV header and leaves other bytes alone", () => {
+    const streamed = streamedWav(8000, 10);
+    expect(wavLayout(streamed)).toEqual({ dataOffset: 44, byteRate: 16000 });
+    expect(wavLayout(streamed.subarray(0, 30))).toBeNull();
+    expect(wavLayout(WEBP_BYTES)).toBeNull();
+
+    const fixed = withWavLengths(streamed);
+    const view = new DataView(fixed.buffer);
+    expect(view.getUint32(4, true)).toBe(fixed.byteLength - 8);
+    expect(view.getUint32(40, true)).toBe(20);
+    expect(new DataView(streamed.buffer).getUint32(4, true)).toBe(0xffffffff);
+    expect(withWavLengths(new Uint8Array(MP4_BYTES))).toEqual(new Uint8Array(MP4_BYTES));
   });
 
   test("safeFetchDownload strips auth headers on cross-origin redirect and blocks private cross-origin by default", async () => {
@@ -433,6 +483,110 @@ describe("OpenAI / Radiance provider", () => {
       expect(downloaded.video.mimeType).toBe("video/mp4");
       expect(downloaded.thumbnail).toBeNull();
     }
+  });
+
+  test("discoverOpenAIModels tells a music model apart by name on a list without capabilities", async () => {
+    const server = serve(() =>
+      Response.json({
+        data: ["deepseek-v4.1-flash", "minimax-music3", "ltx-2.5", "qwen-image-2.1", "mistral-5-nano", "muse-glimmer-1.5"].map((id) => ({ id })),
+      }),
+    );
+    const models = await discoverOpenAIModels({ provider: "openai", url: `http://127.0.0.1:${server.port}`, apiKey: "" }, "shared");
+    expect(models.map((m) => [m.id, m.kinds])).toEqual([
+      ["minimax-music3", ["audio"]],
+      ["ltx-2.5", ["video"]],
+      ["qwen-image-2.1", ["image"]],
+    ]);
+    expect(models[0]!.capabilities.audioGeneration).toBe(true);
+  });
+
+  test("discoverOpenAIModels takes sound from the audio_generation capability, not from audio input", async () => {
+    const server = serve(() =>
+      Response.json({
+        data: [
+          { id: "song-maker", capabilities: { audio_generation: true } },
+          { id: "listener", capabilities: { audio: true, chat: true } },
+        ],
+      }),
+    );
+    const models = await discoverOpenAIModels({ provider: "openai", url: `http://127.0.0.1:${server.port}`, apiKey: "" }, "shared");
+    expect(models.map((m) => [m.id, m.kinds])).toEqual([["song-maker", ["audio"]]]);
+  });
+
+  test("generateOpenAIAudio streams a song, reports the seconds made and returns a playable WAV", async () => {
+    const bodies: Record<string, unknown>[] = [];
+    const seen = { auth: null as string | null };
+    const wav = streamedWav(8000, 16000);
+    const server = serve(async (req) => {
+      expect(new URL(req.url).pathname).toBe("/v1/audio/speech");
+      seen.auth = req.headers.get("authorization");
+      bodies.push((await req.json()) as Record<string, unknown>);
+      const stream = new ReadableStream<Uint8Array>({
+        start(controller) {
+          controller.enqueue(wav.subarray(0, 44));
+          controller.enqueue(wav.subarray(44, 44 + 16000));
+          controller.enqueue(wav.subarray(44 + 16000));
+          controller.close();
+        },
+      });
+      return new Response(stream, { headers: { "Content-Type": "audio/wav", "X-Seed": "4242" } });
+    });
+
+    const made: number[] = [];
+    const result = await generateOpenAIAudio(
+      { provider: "openai", url: `http://127.0.0.1:${server.port}`, apiKey: "rad-key" },
+      { model: "minimax-music3", description: "warm synth pop", lyrics: "[verse]\nNeon rain", seconds: 2, steps: 30, guidanceScale: 1.7, seed: 9 },
+      { onAudioMade: (seconds) => made.push(seconds) },
+    );
+
+    expect(seen.auth).toBe("Bearer rad-key");
+    expect(bodies).toEqual([
+      {
+        model: "minimax-music3",
+        input: "[verse]\nNeon rain",
+        instructions: "warm synth pop",
+        response_format: "wav",
+        duration: 2,
+        num_inference_steps: 30,
+        guidance_scale: 1.7,
+        seed: 9,
+        stream_format: "audio",
+      },
+    ]);
+    expect(made.at(-1)).toBe(2);
+    expect(made).toEqual([...made].sort((a, b) => a - b));
+    expect(result.mimeType).toBe("audio/wav");
+    expect(result.ext).toBe("wav");
+    expect(result.seed).toBe(4242);
+    expect(new DataView(result.bytes.buffer).getUint32(40, true)).toBe(32000);
+  });
+
+  test("generateOpenAIAudio asks again for the whole file when the stream field is refused, and surfaces server errors", async () => {
+    const bodies: Record<string, unknown>[] = [];
+    const server = serve(async (req) => {
+      const body = (await req.json()) as Record<string, unknown>;
+      bodies.push(body);
+      if (body.stream_format) return Response.json({ error: { message: "unknown field stream_format" } }, { status: 400 });
+      return new Response(streamedWav(8000, 8), { headers: { "Content-Type": "audio/wav", "X-Seed": "not-a-number" } });
+    });
+    const endpoint: MediaProviderEndpoint = { provider: "openai", url: `http://127.0.0.1:${server.port}`, apiKey: "" };
+
+    const result = await generateOpenAIAudio(endpoint, { model: "minimax-music3", description: "lullaby", lyrics: "hush" });
+    expect(bodies).toHaveLength(2);
+    expect(bodies[0]!.stream_format).toBe("audio");
+    expect(bodies[1]).toEqual({ model: "minimax-music3", input: "hush", instructions: "lullaby", response_format: "wav" });
+    expect(result.ext).toBe("wav");
+    expect(result.seed).toBeUndefined();
+
+    const failing = serve(() => Response.json({ error: { message: "lyrics are required" } }, { status: 503 }));
+    await expect(
+      generateOpenAIAudio({ provider: "openai", url: `http://127.0.0.1:${failing.port}`, apiKey: "" }, { model: "m", description: "d", lyrics: "l" }),
+    ).rejects.toThrow(/Sound generation failed.*lyrics are required/);
+
+    const html = serve(() => new Response("<!doctype html><p>proxy</p>", { headers: { "Content-Type": "audio/wav" } }));
+    await expect(
+      generateOpenAIAudio({ provider: "openai", url: `http://127.0.0.1:${html.port}`, apiKey: "" }, { model: "m", description: "d", lyrics: "l" }),
+    ).rejects.toThrow(/unsupported or invalid audio/);
   });
 });
 

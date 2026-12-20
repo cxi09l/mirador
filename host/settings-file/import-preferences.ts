@@ -151,6 +151,7 @@ function mediaGenSettingsFrom(inFile: FileMediaGenSettings, here: MediaGenSettin
     videoServer: endpointOf("videoServer", inFile.videoServer),
     defaultImageModel: inFile.defaultImageModel ?? "",
     defaultVideoModel: inFile.defaultVideoModel ?? "",
+    defaultAudioModel: inFile.defaultAudioModel ?? "",
   };
   return { settings, needs };
 }

@@ -6,7 +6,7 @@ import { ANTIGRAVITY_ASK_WAIT_MS, DEEPSEEK_ASK_WAIT_MS } from "../config.ts";
 import type { MediaGenService } from "../media-gen.ts";
 import type { Store } from "../store.ts";
 import { withProgressHeartbeat } from "./progress-heartbeat.ts";
-import { EDIT_IMAGE_TOOL, GENERATE_IMAGE_TOOL, GENERATE_VIDEO_TOOL } from "./tool-names.ts";
+import { EDIT_IMAGE_TOOL, GENERATE_AUDIO_TOOL, GENERATE_IMAGE_TOOL, GENERATE_VIDEO_TOOL } from "./tool-names.ts";
 
 const toolError = (text: string) => ({ isError: true, content: [{ type: "text" as const, text }] });
 
@@ -40,7 +40,7 @@ const formatImageReady = (gen: MediaGeneration): string => {
 };
 
 /**
- * Registers built-in image and video generation tools only when the media server is configured and supports them.
+ * Registers built-in image, video and sound generation tools only when the media server is configured and supports them.
  * Uses min(1)/min(0.1) instead of positive() so Zod v4 does not emit exclusiveMinimum, which Gemini/Antigravity rejects.
  */
 export function registerMediaTools(
@@ -52,7 +52,7 @@ export function registerMediaTools(
 ): void {
   const registeredToolConfig = { _meta: toolConfig._meta, annotations: MEDIA_TOOL_ANNOTATIONS };
   const availability = mediaGen.availability();
-  if (!availability.configured || (!availability.image && !availability.video)) return;
+  if (!availability.configured || (!availability.image && !availability.video && !availability.audio)) return;
 
   const resolveCaller = async (ctx: ServerContext) => {
     const conversationId = await callingConversation(ctx);
@@ -299,6 +299,63 @@ export function registerMediaTools(
           const text = resume
             ? `Video generation started (mediaId ${gen.id}, model ${gen.model}) and is showing live progress on the canvas. Mirador is polling the server and will message you when it finishes. End your turn now unless you have independent work.`
             : `Video generation started (mediaId ${gen.id}, model ${gen.model}) and is showing live progress on the canvas. Mirador will update the canvas when it finishes without messaging you.`;
+          return { content: [{ type: "text" as const, text }] };
+        } catch (error) {
+          return toolError(errorText(error));
+        }
+      },
+    );
+  }
+
+  if (availability.audio) {
+    server.registerTool(
+      GENERATE_AUDIO_TOOL,
+      {
+        description:
+          "Start making a song (or speech) asynchronously on the configured media server; it plays on the canvas when done. Returns immediately; by default Mirador wakes you when the sound finishes or fails. A song takes about as long to make as it plays.",
+        inputSchema: z.object({
+          prompt: z.string().min(1).describe("Description of the sound: genre, tempo, key, mood, vocals and instruments for a song; the voice for speech."),
+          lyrics: z.string().min(1).describe("Lyrics to sing, with section tags on their own lines such as [verse] and [chorus]; for a speech model, the words to speak."),
+          model: z.string().optional().describe("Optional model ID; defaults to the configured/discovered sound model."),
+          seconds: z.number().min(1).optional().describe("Length in seconds. Omit to let the model end it, usually at the end of the lyrics."),
+          steps: z.number().int().min(1).optional().describe("Optional inference step count."),
+          guidance_scale: z.number().min(0).optional().describe("Optional guidance scale."),
+          seed: z.number().int().optional().describe("Optional integer seed for reproducibility."),
+          save_to: z.string().optional().describe("Relative workspace path to save the sound, such as music/song.wav; will not overwrite existing files."),
+          resume: z.boolean().optional().describe("When true (default), Mirador messages you when the sound finishes or fails. Set false to update only the canvas."),
+          title: z.string().optional().describe("Optional short title for the canvas player."),
+        }),
+        ...registeredToolConfig,
+      },
+      async (input, ctx) => {
+        const { conversationId, conversation, workspace } = await resolveCaller(ctx);
+        const refused = refuseReadOnlySave(input.save_to, conversation);
+        if (refused) return refused;
+        const resume = input.resume ?? true;
+        try {
+          const gen = await mediaGen.startGeneration(
+            {
+              kind: "audio",
+              mode: "t2a",
+              prompt: input.prompt,
+              lyrics: input.lyrics,
+              model: input.model,
+              seconds: input.seconds,
+              steps: input.steps,
+              guidanceScale: input.guidance_scale,
+              seed: input.seed,
+              saveTo: input.save_to,
+              title: input.title,
+              caller: "agent",
+              conversationId,
+              workspaceId: workspace?.id,
+              resume,
+            },
+            { workspace, conversation },
+          );
+          const text = resume
+            ? `Sound generation started (mediaId ${gen.id}, model ${gen.model}) and is showing progress on the canvas. Mirador will message you when it finishes. End your turn now unless you have independent work.`
+            : `Sound generation started (mediaId ${gen.id}, model ${gen.model}) and is showing progress on the canvas. Mirador will update the canvas when it finishes without messaging you.`;
           return { content: [{ type: "text" as const, text }] };
         } catch (error) {
           return toolError(errorText(error));

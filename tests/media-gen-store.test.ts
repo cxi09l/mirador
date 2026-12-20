@@ -92,6 +92,7 @@ describe("Store media generation settings and records", () => {
       videoServer: { provider: "gemini", url: "", apiKey: "AIza-vid" },
       defaultImageModel: "flux-1",
       defaultVideoModel: "veo-2",
+      defaultAudioModel: "minimax-music3",
     };
     store.saveMediaGenSettings(saved);
     expect(store.mediaGenSettings()).toEqual(saved);
@@ -139,6 +140,7 @@ describe("Store media generation settings and records", () => {
       videoServer: { provider: "gemini", url: "", apiKey: "AIza-vid" },
       defaultImageModel: "img-model",
       defaultVideoModel: "vid-model",
+      defaultAudioModel: "music-model",
     });
 
     const exported = exportOf(store);
@@ -147,6 +149,7 @@ describe("Store media generation settings and records", () => {
       videoServer: { provider: "gemini", url: "", apiKey: { needsValue: true } },
       defaultImageModel: "img-model",
       defaultVideoModel: "vid-model",
+      defaultAudioModel: "music-model",
     });
 
     const withSecrets = exportOf(store, { includeSecrets: true });
@@ -160,6 +163,7 @@ describe("Store media generation settings and records", () => {
       videoServer: { provider: "gemini", url: "https://other.test/v1beta", apiKey: "AIza-other" },
       defaultImageModel: "",
       defaultVideoModel: "",
+      defaultAudioModel: "",
     });
     await bringInAll(
       importInto(target),
@@ -170,6 +174,7 @@ describe("Store media generation settings and records", () => {
             videoServer: { provider: "gemini", url: "", apiKey: { needsValue: true } },
             defaultImageModel: "img-model",
             defaultVideoModel: "vid-model",
+            defaultAudioModel: "music-model",
           },
         },
       }),
@@ -179,7 +184,24 @@ describe("Store media generation settings and records", () => {
       videoServer: { provider: "gemini", url: "", apiKey: "" },
       defaultImageModel: "img-model",
       defaultVideoModel: "vid-model",
+      defaultAudioModel: "music-model",
     });
+
+    const older = setupStore();
+    await bringInAll(
+      importInto(older),
+      textOf({
+        preferences: {
+          mediaGen: {
+            server: { provider: "openai", url: "https://media.test/v1", apiKey: { needsValue: true } },
+            videoServer: null,
+            defaultImageModel: "img-model",
+            defaultVideoModel: "vid-model",
+          },
+        },
+      }),
+    );
+    expect(older.mediaGenSettings().defaultAudioModel).toBe("");
   });
 });
 

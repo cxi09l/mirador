@@ -94,14 +94,18 @@ import { LineIcon } from "./LineIcon.tsx";
 import { usePromptHistory } from "./PromptHistory.ts";
 import { revealPlainBoxText } from "./plain-box-reveal.ts";
 import { TemplateFinder, TemplatePicker } from "./PromptTemplates.tsx";
-import { imageSlashCommand, useSlashCommandMenu, videoSlashCommand } from "./SlashCommandMenu.tsx";
+import { imageSlashCommand, soundSlashCommand, useSlashCommandMenu, videoSlashCommand } from "./SlashCommandMenu.tsx";
 import {
   defaultMediaGenSettings,
+  IMAGE_COMMAND,
   isMediaGenConfigured,
   isMediaProviderConfigured,
+  mediaAudioAvailable,
   parseMediaSlashArgs,
   VIDEO_COMMAND,
+  type MediaGenerationMode,
   type MediaGenSettings,
+  type MediaKind,
   type MediaModelsSnapshot,
 } from "../shared/media-gen.ts";
 import { commandNamedIn } from "../shared/slash-commands.ts";
@@ -177,6 +181,10 @@ export const isBusy = (conversation: Conversation) => conversation.status === "r
 
 /** How long a graceful stop is given before the button offers to kill the wedged agent process. */
 const STOP_FORCE_GRACE_MS = 3000;
+
+const mediaKindOfCommand = (name: string): MediaKind => (name === IMAGE_COMMAND ? "image" : name === VIDEO_COMMAND ? "video" : "audio");
+
+const STUDIO_MODE_OF_KIND: Record<MediaKind, MediaGenerationMode> = { image: "generate", video: "t2v", audio: "t2a" };
 
 function HeaderIcon({ shape }: { shape: "find" | "fork" | "clock" | "chat" }) {
   const paths = {
@@ -2262,7 +2270,7 @@ function Composer({
   voiceEngine: VoiceEngineStatus;
   mediaGenSettings?: MediaGenSettings;
   mediaModels?: MediaModelsSnapshot | null;
-  onOpenMediaStudio?: (mode: "generate" | "t2v") => void;
+  onOpenMediaStudio?: (mode: MediaGenerationMode) => void;
   sandboxAllowed?: readonly string[] | null;
   workspacePlugins?: Record<string, boolean> | null;
   onManageTemplates: () => void;
@@ -2385,26 +2393,57 @@ function Composer({
       setText("");
       return;
     }
-    const mediaCommand = commandNamedIn(message, [imageSlashCommand, videoSlashCommand]);
+    const mediaCommand = commandNamedIn(message, [imageSlashCommand, videoSlashCommand, soundSlashCommand]);
     if (mediaCommand) {
       setMediaCommandProblem(null);
       if (!isMediaGenConfigured(mediaGenSettings)) {
         setMediaCommandProblem(t.chat.mediaCommands.notConfigured);
         return;
       }
-      const kind = mediaCommand.command.name === VIDEO_COMMAND ? "video" : "image";
+      const kind = mediaKindOfCommand(mediaCommand.command.name);
       if (kind === "image" && !isMediaProviderConfigured(mediaGenSettings.server)) {
         setMediaCommandProblem(t.chat.mediaCommands.noImageServer);
         return;
       }
+      if (kind === "audio" && !mediaAudioAvailable(mediaGenSettings, mediaModels)) {
+        setMediaCommandProblem(t.chat.mediaCommands.noSoundServer);
+        return;
+      }
       if (mediaCommand.writtenArguments.trim() === "") {
         setText("");
-        onOpenMediaStudio?.(kind === "image" ? "generate" : "t2v");
+        onOpenMediaStudio?.(STUDIO_MODE_OF_KIND[kind]);
         return;
       }
       const parsed = parseMediaSlashArgs(kind, mediaCommand.writtenArguments);
       if (!parsed.prompt) {
         setMediaCommandProblem(t.chat.mediaCommands.emptyPrompt);
+        return;
+      }
+      if (kind === "audio") {
+        if (!parsed.lyrics) {
+          setMediaCommandProblem(t.chat.mediaCommands.emptyLyrics);
+          return;
+        }
+        setText("");
+        connection.send({
+          type: "media.generate",
+          requestId: randomId(),
+          input: {
+            kind,
+            mode: "t2a",
+            prompt: parsed.prompt,
+            lyrics: parsed.lyrics,
+            model: parsed.model,
+            seconds: typeof parsed.seconds === "number" ? parsed.seconds : undefined,
+            steps: parsed.steps,
+            guidanceScale: parsed.guidanceScale,
+            seed: parsed.seed,
+            conversationId: conversation.id,
+            workspaceId: conversation.workspaceId,
+            caller: "slash",
+            resume: false,
+          },
+        });
         return;
       }
       const referenceImageIds = images.referenced.map(({ imageId }) => imageId);
@@ -2895,7 +2934,7 @@ export function ChatPanel({
   voiceEngine: VoiceEngineStatus;
   mediaGenSettings?: MediaGenSettings;
   mediaModels?: MediaModelsSnapshot | null;
-  onOpenMediaStudio?: (mode: "generate" | "t2v") => void;
+  onOpenMediaStudio?: (mode: MediaGenerationMode) => void;
   /** The user's profile picture next to their messages; null leaves the person icon. */
   userPicture: string | null;
   /** Who writes the messages, the owner first. */

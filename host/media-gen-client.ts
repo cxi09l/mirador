@@ -12,11 +12,14 @@ import { isPrivateOrReservedIp } from "./room-gifs.ts";
 
 export const MAX_MEDIA_IMAGE_BYTES = 25 * 1024 * 1024;
 export const MAX_MEDIA_VIDEO_BYTES = 500 * 1024 * 1024;
+export const MAX_MEDIA_AUDIO_BYTES = 200 * 1024 * 1024;
 const MAX_REDIRECTS = 3;
 const DISCOVER_TIMEOUT_MS = 15_000;
 const REQUEST_TIMEOUT_MS = 300_000;
 const VIDEO_STATUS_TIMEOUT_MS = 30_000;
 const DOWNLOAD_TIMEOUT_MS = 120_000;
+const AUDIO_REQUEST_TIMEOUT_MS = 30 * 60_000;
+const AUDIO_IDLE_TIMEOUT_MS = 15 * 60_000;
 const MAX_GEMINI_MODEL_PAGES = 5;
 
 /** Error thrown for non-2xx HTTP responses from media providers, carrying the status code for retry decisions. */
@@ -103,6 +106,24 @@ export interface OpenAIVideoDownload {
   thumbnail: MediaBinaryAsset | null;
 }
 
+export interface OpenAIAudioParams {
+  model: string;
+  description: string;
+  lyrics: string;
+  seconds?: number;
+  steps?: number;
+  guidanceScale?: number;
+  seed?: number;
+}
+
+export interface MediaAudioRequestOptions extends MediaRequestOptions {
+  onAudioMade?: (seconds: number) => void;
+}
+
+export interface MediaAudioResult extends MediaBinaryAsset {
+  seed?: number;
+}
+
 export interface GeminiImageParams {
   model: string;
   prompt: string;
@@ -187,6 +208,53 @@ export function detectVideoFormat(bytes: Uint8Array): DetectedMediaFormat | null
     return { mimeType: "video/webm", ext: "webm" };
   }
   return null;
+}
+
+/** Detects WAV, MP3, Ogg or FLAC from magic bytes. Never accepts HTML, text, or unknown formats. */
+export function detectAudioFormat(bytes: Uint8Array): DetectedMediaFormat | null {
+  if (bytes.byteLength >= 12 && ascii(bytes, 0, 4) === "RIFF" && ascii(bytes, 8, 12) === "WAVE") {
+    return { mimeType: "audio/wav", ext: "wav" };
+  }
+  if (bytes.byteLength >= 4 && ascii(bytes, 0, 4) === "fLaC") return { mimeType: "audio/flac", ext: "flac" };
+  if (bytes.byteLength >= 4 && ascii(bytes, 0, 4) === "OggS") return { mimeType: "audio/ogg", ext: "ogg" };
+  const isMpegFrame = bytes.byteLength >= 2 && bytes[0] === 0xff && (bytes[1]! & 0xe0) === 0xe0;
+  if ((bytes.byteLength >= 3 && ascii(bytes, 0, 3) === "ID3") || isMpegFrame) return { mimeType: "audio/mpeg", ext: "mp3" };
+  return null;
+}
+
+interface WavLayout {
+  dataOffset: number;
+  byteRate: number;
+}
+
+const readUint32 = (bytes: Uint8Array, at: number) => new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength).getUint32(at, true);
+
+/** Where a WAV's samples start and how many bytes a second takes, once enough of its header has arrived. */
+export function wavLayout(bytes: Uint8Array): WavLayout | null {
+  if (bytes.byteLength < 12 || ascii(bytes, 0, 4) !== "RIFF" || ascii(bytes, 8, 12) !== "WAVE") return null;
+  let byteRate = 0;
+  for (let at = 12; at + 8 <= bytes.byteLength; ) {
+    const id = ascii(bytes, at, at + 4);
+    const size = readUint32(bytes, at + 4);
+    if (id === "data") return byteRate > 0 ? { dataOffset: at + 8, byteRate } : null;
+    if (id === "fmt ") {
+      if (at + 20 > bytes.byteLength) return null;
+      byteRate = readUint32(bytes, at + 16);
+    }
+    at += 8 + size + (size % 2);
+  }
+  return null;
+}
+
+/** A streamed WAV's header states no length (0xFFFFFFFF), which some players refuse; this writes the real sizes in. */
+export function withWavLengths(bytes: Uint8Array<ArrayBuffer>): Uint8Array<ArrayBuffer> {
+  const layout = wavLayout(bytes);
+  if (!layout) return bytes;
+  const fixed = new Uint8Array(bytes);
+  const view = new DataView(fixed.buffer);
+  view.setUint32(4, fixed.byteLength - 8, true);
+  view.setUint32(layout.dataOffset - 4, fixed.byteLength - layout.dataOffset, true);
+  return fixed;
 }
 
 async function assertSafeRedirectUrl(rawUrl: string): Promise<URL> {
@@ -416,17 +484,20 @@ function parseRadianceCapabilities(raw: Record<string, unknown>): DiscoveredMedi
   assign("videoLatentUpscaleMax", asNum(raw.video_latent_upscale_max));
   assign("videoRecommendedSteps", asTuple2(raw.video_recommended_steps));
   assign("videoRecommendedGuidance", asTuple2(raw.video_recommended_guidance));
+  // Audio: `audio` alone is an input modality of chat models, not generation.
+  assign("audioGeneration", asBool(raw.audio_generation));
   return caps;
 }
 
 const IMAGE_MODEL_PATTERN = /dall-e|gpt-image|qwen-image|flux|sdxl|z-image|imagen|stable-diffusion/i;
 const VIDEO_MODEL_PATTERN = /sora|ltx|wan|minimax-h3|fasth3|veo|kling|cogvideo/i;
+const AUDIO_MODEL_PATTERN = /music|song|tts|lyria|stable-audio|ace-step|audioldm/i;
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-/** Discovers image and video models from an OpenAI-compatible or Radiance `/v1/models` endpoint. */
+/** Discovers image, video and sound models from an OpenAI-compatible or Radiance `/v1/models` endpoint. */
 export async function discoverOpenAIModels(
   endpoint: MediaProviderEndpoint,
   source: "shared" | "video",
@@ -459,6 +530,7 @@ export async function discoverOpenAIModels(
       const kinds: MediaKind[] = [];
       if (capabilities.imageGeneration === true) kinds.push("image");
       if (capabilities.videoGeneration === true) kinds.push("video");
+      if (capabilities.audioGeneration === true) kinds.push("audio");
       if (kinds.length === 0) continue;
       models.push({
         id,
@@ -479,6 +551,7 @@ export async function discoverOpenAIModels(
     const kinds: MediaKind[] = [];
     if (IMAGE_MODEL_PATTERN.test(id)) kinds.push("image");
     if (VIDEO_MODEL_PATTERN.test(id)) kinds.push("video");
+    if (AUDIO_MODEL_PATTERN.test(id)) kinds.push("audio");
     if (kinds.length === 0) continue;
     classified.push({
       id,
@@ -490,6 +563,7 @@ export async function discoverOpenAIModels(
       capabilities: {
         ...(kinds.includes("image") && { imageGeneration: true }),
         ...(kinds.includes("video") && { videoGeneration: true }),
+        ...(kinds.includes("audio") && { audioGeneration: true }),
       },
     });
   }
@@ -753,6 +827,108 @@ export async function editOpenAIImage(
   }
   if (!response.ok) throw await readHttpError("Image edit failed", response);
   return resolveOpenAIImageResponse(endpoint, response, params.outputFormat, options);
+}
+
+async function readAudioStream(response: Response, onAudioMade?: (seconds: number) => void): Promise<Uint8Array<ArrayBuffer>> {
+  const announced = Number(response.headers.get("content-length") ?? 0);
+  if (Number.isFinite(announced) && announced > MAX_MEDIA_AUDIO_BYTES) {
+    throw new Error(`Generated sound exceeds maximum allowed size (${Math.round(MAX_MEDIA_AUDIO_BYTES / (1024 * 1024))} MB).`);
+  }
+  const reader = response.body?.getReader();
+  if (!reader) return new Uint8Array();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  let layout: WavLayout | null = null;
+  let head = new Uint8Array();
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      total += value.byteLength;
+      if (total > MAX_MEDIA_AUDIO_BYTES) {
+        await reader.cancel();
+        throw new Error(`Generated sound exceeds maximum allowed size (${Math.round(MAX_MEDIA_AUDIO_BYTES / (1024 * 1024))} MB).`);
+      }
+      chunks.push(value);
+      if (!layout && head.byteLength < 4096) {
+        head = concatBytes([head, value]);
+        layout = wavLayout(head);
+      }
+      if (layout && onAudioMade && total > layout.dataOffset) onAudioMade((total - layout.dataOffset) / layout.byteRate);
+    }
+  } finally {
+    reader.releaseLock();
+  }
+  return concatBytes(chunks);
+}
+
+function concatBytes(chunks: Uint8Array[]): Uint8Array<ArrayBuffer> {
+  const out = new Uint8Array(chunks.reduce((sum, chunk) => sum + chunk.byteLength, 0));
+  let offset = 0;
+  for (const chunk of chunks) {
+    out.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return out;
+}
+
+/**
+ * Makes a song or speech via OpenAI / Radiance `POST /v1/audio/speech`: `input` carries the lyrics (or the words
+ * to speak), `instructions` the description. Asks for the WAV as it is made, which keeps a long song's connection
+ * busy and reports progress, and falls back to the whole file when the server refuses the stream field.
+ * Sends only fields Radiance reads, since it refuses any other.
+ */
+export async function generateOpenAIAudio(
+  endpoint: MediaProviderEndpoint,
+  params: OpenAIAudioParams,
+  options: MediaAudioRequestOptions = {},
+): Promise<MediaAudioResult> {
+  const baseUrl = requireBaseUrl(endpoint);
+  const url = `${baseUrl}/audio/speech`;
+  assertNotMiradorPort(url, options.forbiddenPorts);
+
+  const buildBody = (stream: boolean) => {
+    const body: Record<string, unknown> = {
+      model: params.model,
+      input: params.lyrics,
+      instructions: params.description,
+      response_format: "wav",
+    };
+    if (params.seconds !== undefined) body.duration = params.seconds;
+    if (params.steps !== undefined) body.num_inference_steps = params.steps;
+    if (params.guidanceScale !== undefined) body.guidance_scale = params.guidanceScale;
+    if (params.seed !== undefined) body.seed = params.seed;
+    if (stream) body.stream_format = "audio";
+    return JSON.stringify(body);
+  };
+  const post = (stream: boolean) =>
+    fetch(url, {
+      method: "POST",
+      redirect: "error",
+      headers: { "Content-Type": "application/json", ...openAIAuthHeaders(endpoint) },
+      body: buildBody(stream),
+      signal: combineSignals(AUDIO_REQUEST_TIMEOUT_MS, options.signal),
+      timeout: AUDIO_IDLE_TIMEOUT_MS,
+    });
+
+  let response = await post(true);
+  if (response.status === 400 || response.status === 422) {
+    await response.body?.cancel().catch(() => {});
+    response = await post(false);
+  }
+  if (!response.ok) throw await readHttpError("Sound generation failed", response);
+
+  const bytes = await readAudioStream(response, options.onAudioMade);
+  const detected = detectAudioFormat(bytes);
+  if (!detected) throw new Error("Provider returned unsupported or invalid audio data.");
+  const seedHeader = response.headers.get("x-seed");
+  const seed = seedHeader === null || seedHeader.trim() === "" ? Number.NaN : Number(seedHeader);
+  return {
+    bytes: detected.ext === "wav" ? withWavLengths(bytes) : bytes,
+    mimeType: detected.mimeType,
+    ext: detected.ext,
+    ...(Number.isSafeInteger(seed) && { seed }),
+  };
 }
 
 function parseOpenAIVideoJob(payload: unknown): OpenAIVideoJob {

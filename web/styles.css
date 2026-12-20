@@ -19626,6 +19626,21 @@ button.shared-badge.has-waiting {
   color: var(--text);
 }
 
+.media-canvas-lyrics {
+  margin: 0;
+  max-height: 160px;
+  overflow: auto;
+  font-size: 12px;
+  line-height: 1.45;
+  white-space: pre-line;
+  color: var(--muted);
+}
+
+.media-canvas-audio {
+  width: 100%;
+  max-width: 560px;
+}
+
 .media-canvas-chips {
   display: flex;
   flex-wrap: wrap;
