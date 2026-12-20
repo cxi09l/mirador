@@ -17,17 +17,22 @@ afterEach(() => {
 const freshCodeWrap = () => import(`../web/code-wrap.ts?fresh=${Math.random()}`) as Promise<typeof import("../web/code-wrap.ts")>;
 
 describe("wrapping long lines in code blocks", () => {
-  test("is not remembered until chosen", async () => {
-    const { setCodeWrap } = await freshCodeWrap();
+  test("is off at first and is not remembered until chosen", async () => {
+    const { setCodeWrap, storedCodeWrap } = await freshCodeWrap();
+    expect(storedCodeWrap()).toBe("scroll");
     expect(remembered.has("mirador-code-wrap")).toBe(false);
     setCodeWrap("scroll");
     expect(remembered.get("mirador-code-wrap")).toBe("scroll");
   });
 
   test("switched on, is remembered for the next page", async () => {
-    const { setCodeWrap } = await freshCodeWrap();
+    const { setCodeWrap, storedCodeWrap } = await freshCodeWrap();
     setCodeWrap("wrap");
+    expect(storedCodeWrap()).toBe("wrap");
     expect(remembered.get("mirador-code-wrap")).toBe("wrap");
+
+    const nextPage = await freshCodeWrap();
+    expect(nextPage.storedCodeWrap()).toBe("wrap");
   });
 
   test("switched on and off again, is remembered as scrolling", async () => {
@@ -35,6 +40,15 @@ describe("wrapping long lines in code blocks", () => {
     setCodeWrap("wrap");
     setCodeWrap("scroll");
     expect(remembered.get("mirador-code-wrap")).toBe("scroll");
+
+    const nextPage = await freshCodeWrap();
+    expect(nextPage.storedCodeWrap()).toBe("scroll");
+  });
+
+  test("a remembered value it doesn't know falls back to scrolling", async () => {
+    remembered.set("mirador-code-wrap", "sometimes");
+    const { storedCodeWrap } = await freshCodeWrap();
+    expect(storedCodeWrap()).toBe("scroll");
   });
 });
 
@@ -57,5 +71,16 @@ describe("a code block's own wrap button", () => {
     expect(blockCodeWrap("scroll", "wrap")).toBe("scroll");
     expect(blockCodeWrap("wrap", "wrap")).toBe("wrap");
     expect(blockCodeWrap("scroll", "scroll")).toBe("scroll");
+  });
+
+  test("sets an override when diverging from the setting and clears it when returning to match the setting", async () => {
+    const { toggledBlockCodeWrap } = await freshCodeWrap();
+    expect(toggledBlockCodeWrap(null, "scroll")).toBe("wrap");
+    expect(toggledBlockCodeWrap("wrap", "scroll")).toBeNull();
+    expect(toggledBlockCodeWrap(null, "wrap")).toBe("scroll");
+    expect(toggledBlockCodeWrap("scroll", "wrap")).toBeNull();
+    // An active override toggled again after the setting caught up switches to the opposite override.
+    expect(toggledBlockCodeWrap("wrap", "wrap")).toBe("scroll");
+    expect(toggledBlockCodeWrap("scroll", "scroll")).toBe("wrap");
   });
 });

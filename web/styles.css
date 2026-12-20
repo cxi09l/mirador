@@ -4899,16 +4899,16 @@ button.waiting-pill.workspace-held {
 }
 
 /* A wrapped first line can't scroll out from under the buttons, so it ends before them; generated text is neither copied nor selected.
-   Drawn in the buttons' font, with the side padding making up for their own padding, borders and the gap less the space between the labels. */
+   Drawn in the buttons' font and inherited line-height: the side padding makes up for their padding, borders and gap less the space between
+   the labels, while the buttons' top offset matches their vertical padding and borders so a line pushed below the float still clears them. */
 .copyable-code > pre[data-wrap="wrap"]::before {
   content: attr(data-buttons-room);
   float: right;
   visibility: hidden;
-  padding: 1px 19px;
+  padding: 0 19px;
   font-family: var(--sans);
   font-weight: 500;
   font-size: calc(12px * var(--font-scale));
-  line-height: 1;
   white-space: pre;
 }
 
@@ -4918,13 +4918,18 @@ button.waiting-pill.workspace-held {
   right: 5px;
   display: flex;
   gap: 4px;
+  max-width: calc(100% - 10px);
 }
 
 .code-action {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
   padding: 1px 8px;
   border-radius: 4px;
   color: var(--muted);
   font-size: calc(12px * var(--font-scale));
+  white-space: nowrap;
   user-select: none;
   /* Not visibility: a hidden button can't take focus, and Tab must reach it. */
   opacity: 0;

@@ -17,7 +17,7 @@ import type { RoomCustomEmoji } from "../shared/room-emojis.ts";
 import { LineIcon } from "./LineIcon.tsx";
 import { EditInEditorButton } from "./EditInEditor.tsx";
 import { roomEmojiAddress } from "./room-emojis.ts";
-import { blockCodeWrap, otherCodeWrap, useCodeWrap, type CodeWrap } from "./code-wrap.ts";
+import { blockCodeWrap, toggledBlockCodeWrap, useCodeWrap, type CodeWrap } from "./code-wrap.ts";
 
 /** How long a Copy button says it copied, or couldn't. */
 export const COPY_OUTCOME_SHOWN_MS = 1_500;
@@ -270,7 +270,7 @@ function CodeBlock({ node: _node, ...props }: ComponentProps<"pre"> & ExtraProps
           type="button"
           className="code-action code-wrap"
           data-hint={wrap === "wrap" ? hints.unwrapCodeBlock : hints.wrapCodeBlock}
-          onClick={() => setOwnWrap(otherCodeWrap(wrap))}
+          onClick={() => setOwnWrap((current) => toggledBlockCodeWrap(current, setting))}
         >
           {wrap === "wrap" ? t.chat.entry.unwrap : t.chat.entry.wrap}
         </button>

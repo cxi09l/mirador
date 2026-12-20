@@ -1,7 +1,7 @@
 import { execFileSync } from "node:child_process";
 import { join } from "node:path";
 import { expect, test, type Locator, type Page } from "@playwright/test";
-import { addWorkspace, openSettings, reloadFromRestartedHost, signIn, startConversation } from "./helpers.ts";
+import { addWorkspace, openSettings, reloadFromRestartedHost, signIn, signInWithWorkspace, startConversation } from "./helpers.ts";
 import { TestHost } from "./test-host.ts";
 
 const host = new TestHost();
@@ -148,12 +148,7 @@ test("Wrap long lines in code blocks breaks a code block's long lines to fit, wh
 
 test("A code block's own Wrap button wraps just that block, and Unwrap brings back scrolling even with the setting on", async ({ page, context }) => {
   await context.grantPermissions(["clipboard-read", "clipboard-write"]);
-  await signIn(page, host);
-  // The host keeps the project the first test added, when this one runs after it.
-  const addProject = page.getByRole("button", { name: "+ Add a project directory" });
-  const newConversation = page.getByRole("button", { name: "+ New conversation" });
-  await expect(addProject.or(newConversation).first()).toBeVisible();
-  if (await addProject.isVisible()) await addWorkspace(page, host.projectDir);
+  await signInWithWorkspace(page, host);
   const conversationId = await startConversation(page);
   await host.stop();
   execFileSync("bun", [join(import.meta.dirname, "seed-events.ts"), join(host.dataDir, "state.sqlite"), conversationId, JSON.stringify(turn)]);
@@ -217,33 +212,67 @@ test("A code block's own Wrap button wraps just that block, and Unwrap brings ba
     await expect(first.pre).toHaveAttribute("data-wrap", "scroll");
   });
 
-  await test.step("with the setting on, a block whose own button was used keeps its choice while the other follows the setting", async () => {
-    await first.block.hover();
-    await first.wrap.click();
-    await expect(first.wrap).toHaveText("Unwrap");
-    await first.block.hover();
-    await first.wrap.click();
-    await expect(first.wrap).toHaveText("Wrap");
-
+  await test.step("a block returned to match the setting follows later setting changes again", async () => {
     await openSettings(page, "Transcript");
     await page.getByLabel("Wrap long lines in code blocks").check();
     await page.keyboard.press("Escape");
-    await expect.poll(() => scrollsSideways(second.pre)).toBe(false);
-    await expect(second.wrap).toHaveText("Unwrap");
-    expect(await scrollsSideways(first.pre), "the block that chose to scroll keeps scrolling").toBe(true);
-    await expect(first.wrap).toHaveText("Wrap");
+    for (const { pre, wrap } of [first, second]) {
+      await expect.poll(() => scrollsSideways(pre)).toBe(false);
+      await expect(wrap).toHaveText("Unwrap");
+    }
   });
 
-  await test.step("Unwrap on a block that wraps by the setting makes only it scroll", async () => {
+  await test.step("Unwrap on a block that wraps by the setting makes only it scroll, and keeps its choice across setting changes", async () => {
     await second.block.hover();
     await second.wrap.click();
     await expect.poll(() => scrollsSideways(second.pre)).toBe(true);
     await expect(second.wrap).toHaveText("Wrap");
     await expect(second.pre).toHaveAttribute("data-wrap", "scroll");
-    await first.block.hover();
-    await first.wrap.click();
+    expect(await scrollsSideways(first.pre)).toBe(false);
+
+    await openSettings(page, "Transcript");
+    await page.getByLabel("Wrap long lines in code blocks").uncheck();
+    await page.getByLabel("Wrap long lines in code blocks").check();
+    await page.keyboard.press("Escape");
     await expect.poll(() => scrollsSideways(first.pre)).toBe(false);
-    expect(await scrollsSideways(second.pre)).toBe(true);
+    expect(await scrollsSideways(second.pre), "the block overriding the setting stays scrolling").toBe(true);
+    await expect(second.wrap).toHaveText("Wrap");
+  });
+
+  await test.step("multi-word Wrap translations stay single-line, inside the block, and clear of wrapped code in narrow blocks at large text sizes", async () => {
+    await page.evaluate(() => {
+      localStorage.setItem("mirador-language", "de");
+      localStorage.setItem("mirador-font-scale", "200");
+      localStorage.setItem("mirador-code-wrap", "wrap");
+    });
+    await page.reload();
+    await expect(first.wrap).toHaveText("Nicht umbrechen");
+    await first.block.evaluate((element) => {
+      (element as HTMLElement).style.width = "260px";
+    });
+    await first.block.hover();
+    const wrapLines = await first.wrap.evaluate((button) => {
+      const range = document.createRange();
+      range.selectNodeContents(button);
+      const tops = [...range.getClientRects()].filter((box) => box.width > 0).map((box) => Math.round(box.top));
+      return new Set(tops).size;
+    });
+    expect(wrapLines, "Nicht umbrechen stays on one line").toBe(1);
+    const blockBox = (await first.block.boundingBox())!;
+    const group = (await first.block.locator(".code-actions").boundingBox())!;
+    expect(group.x, "buttons stay inside the block's left edge").toBeGreaterThanOrEqual(blockBox.x);
+    expect(group.x + group.width, "buttons stay inside the block's right edge").toBeLessThanOrEqual(blockBox.x + blockBox.width);
+    const overlaps = await first.pre.evaluate(
+      (element, buttons) => {
+        const range = document.createRange();
+        range.selectNodeContents(element.querySelector("code")!);
+        return [...range.getClientRects()]
+          .filter((box) => box.width > 0)
+          .some((box) => box.right > buttons.x && box.left < buttons.x + buttons.width && box.bottom > buttons.y && box.top < buttons.y + buttons.height);
+      },
+      group,
+    );
+    expect(overlaps, "buttons do not cover wrapped code even when line 1 drops below the float").toBe(false);
   });
 });
 
