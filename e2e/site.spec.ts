@@ -171,6 +171,8 @@ test("the footer leads to the privacy policy, which loads without errors and lea
   await expect(page).toHaveURL(`${siteUrl}privacy.html`);
   await expect(page).toHaveTitle("Privacy policy · Mirador");
   await expect(page.getByRole("heading", { level: 2, name: "Mirador for iOS and Android" })).toBeVisible();
+  await expect(page.getByText("any server you configure for speech recognition, the voice model or reading replies aloud", { exact: false })).toBeVisible();
+  await expect(page.getByText("sends what it translates and the replies it sums up to that profile's model provider", { exact: false })).toBeVisible();
   await expect(page.getByText("The microphone is used only while you dictate or talk with the agent by voice.", { exact: false })).toBeVisible();
   await expect(page.getByRole("link", { name: "hello@getmirador.app" })).toHaveAttribute("href", "mailto:hello@getmirador.app");
   await page.setViewportSize({ width: 375, height: 760 });
