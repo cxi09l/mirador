@@ -8,18 +8,27 @@ import {
   isMediaGenConfigured,
   isMediaId,
   isMediaProviderConfigured,
+  MASK_COMMAND,
   mediaAudioAvailable,
   mediaFilenameSlug,
   mediaGenSettingsProblem,
   mediaGenSettingsWithoutKeys,
   mediaImageEditAvailable,
+  mediaImageGenerateAvailable,
+  mediaImageMaskAvailable,
   mediaImageToVideoAvailable,
+  mediaImageUpscaleAvailable,
   mediaKindOfMode,
   mediaProviderBaseUrl,
   mediaVideoUsesKeyframes,
+  modelsForImageEdit,
+  modelsForImageGenerate,
+  modelsForImageMask,
+  modelsForImageUpscale,
   modelsForMediaKind,
   parseMediaSlashArgs,
   SOUND_COMMAND,
+  UPSCALE_COMMAND,
   VIDEO_COMMAND,
   type DiscoveredMediaModel,
   type MediaGeneration,
@@ -105,6 +114,8 @@ describe("media-gen configuration helpers", () => {
       server: { provider: "openai", url: "https://api.openai.com/v1", apiKey: "sk-image" },
       videoServer: { provider: "gemini", url: "", apiKey: "AIza-video" },
       defaultImageModel: "gpt-image-1",
+      defaultImageUpscaleModel: "",
+      defaultMaskModel: "",
       defaultVideoModel: "veo-2",
       defaultAudioModel: "",
     };
@@ -153,6 +164,8 @@ describe("media-gen configuration helpers", () => {
       server: { provider: "openai", url: "http://127.0.0.1:8000", apiKey: "" },
       videoServer: { provider: "openai", url: "http://127.0.0.1:8001", apiKey: "" },
       defaultImageModel: "",
+      defaultImageUpscaleModel: "",
+      defaultMaskModel: "",
       defaultVideoModel: "",
       defaultAudioModel: "",
     };
@@ -193,6 +206,8 @@ describe("media-gen configuration helpers", () => {
       server: { provider: "openai", url: "http://127.0.0.1:8000", apiKey: "" },
       videoServer: { provider: "openai", url: "http://127.0.0.1:8001", apiKey: "" },
       defaultImageModel: "",
+      defaultImageUpscaleModel: "",
+      defaultMaskModel: "",
       defaultVideoModel: "",
       defaultAudioModel: "",
     };
@@ -259,6 +274,8 @@ describe("media-gen configuration helpers", () => {
       server: { provider: "openai", url: "http://127.0.0.1:8000", apiKey: "" },
       videoServer: { provider: "openai", url: "http://127.0.0.1:8001", apiKey: "" },
       defaultImageModel: "qwen-image-2.1",
+      defaultImageUpscaleModel: "",
+      defaultMaskModel: "",
       defaultVideoModel: "ltx-2.5",
       defaultAudioModel: "",
     };
@@ -286,7 +303,56 @@ describe("media-gen configuration helpers", () => {
     expect(defaultMediaModel(settings, "video")).toBe("ltx-2.5");
     expect(mediaKindOfMode("t2a")).toBe("audio");
     expect(mediaKindOfMode("edit")).toBe("image");
+    expect(mediaKindOfMode("upscale_image")).toBe("image");
+    expect(mediaKindOfMode("mask")).toBe("image");
     expect(mediaKindOfMode("i2v")).toBe("video");
+  });
+
+  test("filter models stay separated from image generation/edit and require OpenAI-compatible primary server", () => {
+    const settings: MediaGenSettings = {
+      ...defaultMediaGenSettings,
+      server: { provider: "openai", url: "http://127.0.0.1:8000", apiKey: "" },
+    };
+    const filterOnlySnapshot: MediaModelsSnapshot = {
+      models: [
+        { id: "kandinsky-imagesr", provider: "openai", source: "shared", kinds: ["image"], capabilities: { imageGeneration: false, imageUpscale: true, upscaleScales: [1, 2, 4], upscaleLevels: 3 } },
+        { id: "u2netp", provider: "openai", source: "shared", kinds: ["image"], capabilities: { imageGeneration: false, imageMask: true } },
+      ],
+      fetchedAt: 1,
+      error: null,
+    };
+    const mixedSnapshot: MediaModelsSnapshot = {
+      models: [
+        { id: "qwen-image", provider: "openai", source: "shared", kinds: ["image"], capabilities: { imageGeneration: true, imageEdit: true } },
+        { id: "flux-no-edit", provider: "openai", source: "shared", kinds: ["image"], capabilities: { imageGeneration: true, imageEdit: false } },
+        ...filterOnlySnapshot.models,
+      ],
+      fetchedAt: 1,
+      error: null,
+    };
+
+    expect(modelsForImageGenerate(settings, filterOnlySnapshot)).toEqual([]);
+    expect(modelsForImageEdit(settings, filterOnlySnapshot)).toEqual([]);
+    expect(modelsForImageUpscale(settings, filterOnlySnapshot).map((m) => m.id)).toEqual(["kandinsky-imagesr"]);
+    expect(modelsForImageMask(settings, filterOnlySnapshot).map((m) => m.id)).toEqual(["u2netp"]);
+    expect(mediaImageGenerateAvailable(settings, filterOnlySnapshot)).toBe(false);
+    expect(mediaImageEditAvailable(settings, filterOnlySnapshot)).toBe(false);
+    expect(mediaImageUpscaleAvailable(settings, filterOnlySnapshot)).toBe(true);
+    expect(mediaImageMaskAvailable(settings, filterOnlySnapshot)).toBe(true);
+
+    expect(modelsForImageGenerate(settings, mixedSnapshot).map((m) => m.id)).toEqual(["qwen-image", "flux-no-edit"]);
+    expect(modelsForImageEdit(settings, mixedSnapshot).map((m) => m.id)).toEqual(["qwen-image"]);
+    expect(mediaImageGenerateAvailable(settings, mixedSnapshot)).toBe(true);
+    expect(mediaImageEditAvailable(settings, mixedSnapshot)).toBe(true);
+
+    const gemini = { ...settings, server: { provider: "gemini" as const, url: "", apiKey: "k" }, defaultImageUpscaleModel: "esrgan", defaultMaskModel: "u2netp" };
+    expect(mediaImageUpscaleAvailable(gemini, filterOnlySnapshot)).toBe(false);
+    expect(mediaImageMaskAvailable(gemini, filterOnlySnapshot)).toBe(false);
+
+    expect(mediaImageUpscaleAvailable({ ...settings, defaultImageUpscaleModel: "esrgan" }, null)).toBe(true);
+    expect(mediaImageMaskAvailable({ ...settings, defaultMaskModel: "u2netp" }, null)).toBe(true);
+    expect(mediaImageUpscaleAvailable(settings, null)).toBe(false);
+    expect(mediaImageMaskAvailable(settings, null)).toBe(false);
   });
 });
 
@@ -361,6 +427,35 @@ describe("media-gen ids, slugs and slash command parsing", () => {
     expect(parseMediaSlashArgs("audio", "a calm lullaby")).toEqual({ kind: "audio", prompt: "a calm lullaby" });
     expect(parseMediaSlashArgs("audio", "a calm lullaby\n   ")).toEqual({ kind: "audio", prompt: "a calm lullaby" });
     expect(parseMediaSlashArgs("audio", "steps=0 rock\nseconds=5 stays in the lyrics").lyrics).toBe("seconds=5 stays in the lyrics");
+  });
+
+  test("parseMediaSlashArgs parses upscale and mask options", () => {
+    expect(UPSCALE_COMMAND).toBe("upscale");
+    expect(MASK_COMMAND).toBe("mask");
+
+    expect(parseMediaSlashArgs("image", "scale=4 outscale=2.5 level=2 format=webp model=kandinsky-imagesr")).toEqual({
+      kind: "image",
+      prompt: "",
+      scale: 4,
+      outscale: 2.5,
+      creativity: 2,
+      outputFormat: "webp",
+      model: "kandinsky-imagesr",
+    });
+
+    expect(parseMediaSlashArgs("image", "bg=auto output_format=jpeg creativity=0")).toEqual({
+      kind: "image",
+      prompt: "",
+      background: "auto",
+      outputFormat: "jpeg",
+      creativity: 0,
+    });
+
+    const invalid = parseMediaSlashArgs("image", "scale=0 outscale=20 creativity=-1 format=gif");
+    expect(invalid.scale).toBeUndefined();
+    expect(invalid.outscale).toBeUndefined();
+    expect(invalid.creativity).toBeUndefined();
+    expect(invalid.outputFormat).toBeUndefined();
   });
 });
 

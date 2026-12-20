@@ -6,9 +6,14 @@ import {
   IMAGE_COMMAND,
   isMediaGenConfigured,
   isMediaProviderConfigured,
+  MASK_COMMAND,
   mediaAudioAvailable,
+  mediaImageGenerateAvailable,
+  mediaImageMaskAvailable,
+  mediaImageUpscaleAvailable,
   modelsForMediaKind,
   SOUND_COMMAND,
+  UPSCALE_COMMAND,
   VIDEO_COMMAND,
   type MediaGenSettings,
   type MediaModelsSnapshot,
@@ -60,6 +65,18 @@ export const imageSlashCommand: SlashCommand = {
   hint: "prompt",
 };
 
+export const upscaleSlashCommand: SlashCommand = {
+  name: UPSCALE_COMMAND,
+  description: "Upscale an attached image on the canvas",
+  hint: "[scale=2] [creativity=0]",
+};
+
+export const maskSlashCommand: SlashCommand = {
+  name: MASK_COMMAND,
+  description: "Cut out a subject or create a mask from an attached image",
+  hint: "[bg=transparent|auto]",
+};
+
 export const videoSlashCommand: SlashCommand = {
   name: VIDEO_COMMAND,
   description: "Generate a video on the canvas",
@@ -72,7 +89,7 @@ export const soundSlashCommand: SlashCommand = {
   hint: "description, then lyrics",
 };
 
-const MEDIA_COMMAND_NAMES = new Set([IMAGE_COMMAND, VIDEO_COMMAND, SOUND_COMMAND]);
+const MEDIA_COMMAND_NAMES = new Set([IMAGE_COMMAND, UPSCALE_COMMAND, MASK_COMMAND, VIDEO_COMMAND, SOUND_COMMAND]);
 
 const inPageLanguage = (command: SlashCommand) => ({ ...command, description: t.chat.slashCommandDescriptions[command.name] ?? command.description });
 
@@ -81,7 +98,9 @@ const miradorCommands = [clearSlashCommand, reloadSlashCommand, loginSlashComman
 const mediaSlashCommandsFor = (settings?: MediaGenSettings, models?: MediaModelsSnapshot | null): SlashCommand[] => {
   if (!settings || !isMediaGenConfigured(settings)) return [];
   const list: SlashCommand[] = [];
-  if (isMediaProviderConfigured(settings.server)) list.push(imageSlashCommand);
+  if (mediaImageGenerateAvailable(settings, models)) list.push(imageSlashCommand);
+  if (mediaImageUpscaleAvailable(settings, models)) list.push(upscaleSlashCommand);
+  if (mediaImageMaskAvailable(settings, models)) list.push(maskSlashCommand);
   const supportsVideo =
     isMediaProviderConfigured(settings.videoServer) ||
     settings.defaultVideoModel.trim() !== "" ||

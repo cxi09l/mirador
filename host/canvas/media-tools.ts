@@ -6,7 +6,14 @@ import { ANTIGRAVITY_ASK_WAIT_MS, DEEPSEEK_ASK_WAIT_MS } from "../config.ts";
 import type { MediaGenService, MediaWorkspaceReferenceItem } from "../media-gen.ts";
 import type { Store } from "../store.ts";
 import { withProgressHeartbeat } from "./progress-heartbeat.ts";
-import { EDIT_IMAGE_TOOL, GENERATE_AUDIO_TOOL, GENERATE_IMAGE_TOOL, GENERATE_VIDEO_TOOL } from "./tool-names.ts";
+import {
+  EDIT_IMAGE_TOOL,
+  GENERATE_AUDIO_TOOL,
+  GENERATE_IMAGE_TOOL,
+  GENERATE_VIDEO_TOOL,
+  MASK_IMAGE_TOOL,
+  UPSCALE_IMAGE_TOOL,
+} from "./tool-names.ts";
 
 const toolError = (text: string) => ({ isError: true, content: [{ type: "text" as const, text }] });
 
@@ -41,10 +48,22 @@ const parseToolRebalance = (value: z.infer<typeof REBALANCE_SCHEMA>): boolean | 
 
 const formatImageReady = (gen: MediaGeneration): string => {
   const details = [`mediaId ${gen.id}`, `model ${gen.model}`];
-  if (gen.size) details.push(`size ${gen.size}`);
+  const displaySize = gen.resultSize ?? gen.size;
+  if (displaySize) details.push(`size ${displaySize}`);
+  if (gen.outscale !== undefined) details.push(`outscale ${gen.outscale}×`);
+  else if (gen.scale !== undefined) details.push(`scale ${gen.scale}×`);
+  if (gen.creativity !== undefined) details.push(`creativity ${gen.creativity}`);
   if (gen.mimeType) details.push(gen.mimeType);
   if (gen.seed !== null) details.push(`seed ${gen.seed}`);
-  const lines = [`Image generated (${details.join(", ")}) and displayed on the canvas.`];
+  const action =
+    gen.mode === "upscale_image"
+      ? "Image upscaled"
+      : gen.mode === "mask"
+        ? gen.background === "auto"
+          ? "Subject mask created"
+          : "Subject cutout created"
+        : "Image generated";
+  const lines = [`${action} (${details.join(", ")}) and displayed on the canvas.`];
   if (gen.savedPaths.length > 0) lines.push(`Saved to: ${gen.savedPaths.join(", ")}`);
   if (gen.error) lines.push(gen.error);
   return lines.join(" ");
@@ -63,7 +82,7 @@ export function registerMediaTools(
 ): void {
   const registeredToolConfig = { _meta: toolConfig._meta, annotations: MEDIA_TOOL_ANNOTATIONS };
   const availability = mediaGen.availability();
-  if (!availability.configured || (!availability.image && !availability.video && !availability.audio)) return;
+  if (!availability.configured || (!availability.image && !availability.imageUpscale && !availability.imageMask && !availability.video && !availability.audio)) return;
 
   const resolveCaller = async (ctx: ServerContext) => {
     const conversationId = await callingConversation(ctx);
@@ -81,10 +100,13 @@ export function registerMediaTools(
     ctx: ServerContext,
     harness: HarnessId | undefined,
     work: () => Promise<MediaGeneration>,
+    options: { heartbeat?: string; label?: string } = {},
   ) => {
+    const heartbeat = options.heartbeat ?? "Generating image…";
+    const label = options.label ?? "Image generation";
     try {
       const gen = await work();
-      const { generation, timedOut } = await withProgressHeartbeat(ctx, "Generating image…", () =>
+      const { generation, timedOut } = await withProgressHeartbeat(ctx, heartbeat, () =>
         mediaGen.awaitGeneration(gen.id, imageWaitMs(harness)),
       );
       if (timedOut) {
@@ -92,7 +114,7 @@ export function registerMediaTools(
           content: [
             {
               type: "text" as const,
-              text: `Image generation is still running on the canvas (mediaId ${generation.id}, model ${generation.model}).`,
+              text: `${label} is still running on the canvas (mediaId ${generation.id}, model ${generation.model}).`,
             },
           ],
         };
@@ -101,9 +123,9 @@ export function registerMediaTools(
         return { content: [{ type: "text" as const, text: formatImageReady(generation) }] };
       }
       if (generation.state === "cancelled") {
-        return toolError(`Image generation was cancelled (mediaId ${generation.id}).`);
+        return toolError(`${label} was cancelled (mediaId ${generation.id}).`);
       }
-      return toolError(`Image generation failed (${generation.model}, mediaId ${generation.id}): ${generation.error ?? "unknown error"}`);
+      return toolError(`${label} failed (${generation.model}, mediaId ${generation.id}): ${generation.error ?? "unknown error"}`);
     } catch (error) {
       return toolError(errorText(error));
     }
@@ -232,6 +254,119 @@ export function registerMediaTools(
               maskWorkspacePath,
             },
           ),
+        );
+      },
+    );
+  }
+
+  if (availability.imageUpscale) {
+    server.registerTool(
+      UPSCALE_IMAGE_TOOL,
+      {
+        description: "Upscale an image (referenced by mediaId or workspace-relative path) on the configured media server and preview it on the canvas.",
+        inputSchema: z.object({
+          image: z.string().min(1).describe("Image to upscale: an existing mediaId or a workspace-relative image path."),
+          model: z.string().optional().describe("Optional upscaler model ID; defaults to the configured/discovered upscaler."),
+          scale: z.number().int().min(1).max(8).optional().describe("Optional integer upscale factor served by the model (1, 2, 4, or 8)."),
+          outscale: z.number().min(0.1).max(16).optional().describe("Optional exact target scale factor in (0, 16]."),
+          size: z.string().optional().describe("Optional target pixel size such as 2048x2048 (ignored when outscale is set)."),
+          creativity: z.number().int().min(0).optional().describe("Optional creativity level (0..upscale_levels-1) for models that support creativity levels."),
+          output_format: z.enum(["png", "webp", "jpeg"]).optional().describe("Optional output image format."),
+          save_to: z.string().optional().describe("Relative workspace path to save the upscaled image; will not overwrite existing files."),
+          title: z.string().optional().describe("Optional short title for the canvas preview."),
+        }),
+        ...registeredToolConfig,
+      },
+      async (input, ctx) => {
+        const { conversationId, conversation, workspace } = await resolveCaller(ctx);
+        const refused = refuseReadOnlySave(input.save_to, conversation);
+        if (refused) return refused;
+        const isMedia = isExistingMediaFile(mediaGen, input.image);
+        return runImageTool(
+          ctx,
+          conversation?.harness,
+          () =>
+            mediaGen.startGeneration(
+              {
+                kind: "image",
+                mode: "upscale_image",
+                prompt: "",
+                model: input.model,
+                scale: input.scale,
+                outscale: input.outscale,
+                size: input.size,
+                creativity: input.creativity,
+                outputFormat: input.output_format,
+                referenceMediaId: isMedia ? input.image : undefined,
+                saveTo: input.save_to,
+                title: input.title,
+                caller: "agent",
+                conversationId,
+                workspaceId: workspace?.id,
+                resume: false,
+              },
+              {
+                workspace,
+                conversation,
+                workspaceImagePaths: isMedia ? undefined : [input.image],
+              },
+            ),
+          { heartbeat: "Upscaling image…", label: "Image upscale" },
+        );
+      },
+    );
+  }
+
+  if (availability.imageMask) {
+    server.registerTool(
+      MASK_IMAGE_TOOL,
+      {
+        description: "Cut out the subject (transparent background) or create a greyscale subject mask from an image (referenced by mediaId or workspace-relative path) on the configured media server and preview it on the canvas.",
+        inputSchema: z.object({
+          image: z.string().min(1).describe("Image to mask: an existing mediaId or a workspace-relative image path."),
+          background: z
+            .enum(["transparent", "auto"])
+            .optional()
+            .describe('Output mode: "transparent" (default) returns the image with subject alpha cutout; "auto" returns a greyscale mask.'),
+          model: z.string().optional().describe("Optional mask model ID; defaults to the configured/discovered mask model."),
+          output_format: z.enum(["png", "webp", "jpeg"]).optional().describe("Optional output image format (JPEG is refused when background is transparent)."),
+          save_to: z.string().optional().describe("Relative workspace path to save the result; will not overwrite existing files."),
+          title: z.string().optional().describe("Optional short title for the canvas preview."),
+        }),
+        ...registeredToolConfig,
+      },
+      async (input, ctx) => {
+        const { conversationId, conversation, workspace } = await resolveCaller(ctx);
+        const refused = refuseReadOnlySave(input.save_to, conversation);
+        if (refused) return refused;
+        const isMedia = isExistingMediaFile(mediaGen, input.image);
+        return runImageTool(
+          ctx,
+          conversation?.harness,
+          () =>
+            mediaGen.startGeneration(
+              {
+                kind: "image",
+                mode: "mask",
+                prompt: "",
+                background: input.background ?? "transparent",
+                model: input.model,
+                outputFormat: input.output_format,
+                referenceMediaId: isMedia ? input.image : undefined,
+                saveTo: input.save_to,
+                title: input.title,
+                caller: "agent",
+                conversationId,
+                workspaceId: workspace?.id,
+                resume: false,
+              },
+              {
+                workspace,
+                conversation,
+                workspaceImagePaths: isMedia ? undefined : [input.image],
+              },
+            ),
+          { heartbeat: "Creating subject mask…", label: "Subject mask" },
         );
       },
     );

@@ -36,8 +36,26 @@ export const mediaExtension = (gen: MediaGeneration): string => {
   }
 };
 
-export const mediaDownloadName = (gen: MediaGeneration): string =>
-  `${mediaFilenameSlug(gen.prompt, { image: "image", video: "video", audio: "sound" }[gen.kind])}.${mediaExtension(gen)}`;
+export const mediaDisplayLabel = (gen: MediaGeneration): string => {
+  if (gen.prompt.trim()) return gen.prompt;
+  if (gen.mode === "upscale_image") return t.media.studio.emptyUpscaleLabel;
+  if (gen.mode === "mask") {
+    return gen.background === "auto" ? t.media.studio.emptyMaskLabel : t.media.studio.emptyMaskCutoutLabel;
+  }
+  return gen.model;
+};
+
+export const mediaDownloadName = (gen: MediaGeneration): string => {
+  const fallback =
+    gen.mode === "upscale_image"
+      ? "upscale"
+      : gen.mode === "mask"
+        ? gen.background === "auto"
+          ? "mask"
+          : "cutout"
+        : { image: "image", video: "video", audio: "sound" }[gen.kind];
+  return `${mediaFilenameSlug(gen.prompt, fallback)}.${mediaExtension(gen)}`;
+};
 
 /** Captures the current video frame onto a DOM canvas as a PNG File, falling back to the server thumbnail if unloaded. */
 export async function extractVideoFrame(video: HTMLVideoElement, fallbackThumbUrl?: string): Promise<File> {
@@ -70,6 +88,8 @@ export function MediaCanvasView({
   readOnly = false,
   canEditImage = true,
   canAnimateImage = true,
+  canUpscaleImage = false,
+  canMaskImage = false,
   onOpenInStudio,
 }: {
   item: MediaCanvasItem;
@@ -79,6 +99,8 @@ export function MediaCanvasView({
   readOnly?: boolean;
   canEditImage?: boolean;
   canAnimateImage?: boolean;
+  canUpscaleImage?: boolean;
+  canMaskImage?: boolean;
   onOpenInStudio?: (generation: MediaGeneration, mode?: MediaGenerationMode) => void;
 }) {
   const words = t.canvas.media;
@@ -207,8 +229,13 @@ export function MediaCanvasView({
     performSave(alreadyThere);
   };
 
+  const displayLabel = mediaDisplayLabel(gen);
   const chips: string[] = [gen.model];
-  if (gen.size) chips.push(gen.size);
+  if (gen.outscale !== undefined) chips.push(`${gen.outscale}×`);
+  else if (gen.scale !== undefined) chips.push(`${gen.scale}×`);
+  if (gen.creativity !== undefined) chips.push(t.media.studio.creativityChip(gen.creativity));
+  const displaySize = gen.resultSize ?? gen.size;
+  if (displaySize) chips.push(displaySize);
   else if (gen.aspectRatio) chips.push(gen.aspectRatio);
   if (gen.kind !== "image" && gen.seconds !== null) {
     chips.push(gen.seconds === "auto" ? words.autoLength : t.media.studio.seconds(gen.seconds));
@@ -241,7 +268,7 @@ export function MediaCanvasView({
           </div>
         )}
 
-        {gen.state === "ready" && gen.kind === "image" && <img className="media-canvas-image" src={mediaUrl} alt={gen.prompt} />}
+        {gen.state === "ready" && gen.kind === "image" && <img className="media-canvas-image" src={mediaUrl} alt={displayLabel} />}
 
         {gen.state === "ready" && gen.kind === "video" && (
           <video
@@ -265,7 +292,7 @@ export function MediaCanvasView({
       </div>
 
       <div className="media-canvas-details">
-        {gen.prompt && <p className="media-canvas-prompt">{gen.prompt}</p>}
+        <p className="media-canvas-prompt">{displayLabel}</p>
         {gen.lyrics && <p className="media-canvas-lyrics">{gen.lyrics}</p>}
 
         <div className="media-canvas-chips">
@@ -321,6 +348,16 @@ export function MediaCanvasView({
                 {canEditImage && (
                   <button type="button" className="media-canvas-btn" onClick={() => onOpenInStudio(gen, "edit")}>
                     {words.editImage}
+                  </button>
+                )}
+                {canUpscaleImage && (
+                  <button type="button" className="media-canvas-btn" onClick={() => onOpenInStudio(gen, "upscale_image")}>
+                    {words.upscaleImage}
+                  </button>
+                )}
+                {canMaskImage && (
+                  <button type="button" className="media-canvas-btn" onClick={() => onOpenInStudio(gen, "mask")}>
+                    {words.cutOutSubject}
                   </button>
                 )}
               </>

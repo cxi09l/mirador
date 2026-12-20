@@ -354,6 +354,8 @@ export const canvas: Messages["canvas"] = {
     attached: "已附加",
     animateToVideo: "生成视频",
     editImage: "编辑图片",
+    upscaleImage: "放大",
+    cutOutSubject: "抠图",
     saveToWorkspace: "保存到工作区",
     save: "保存",
     saving: "正在保存…",

@@ -12,9 +12,11 @@ import {
   GENERATE_AUDIO_TOOL,
   GENERATE_IMAGE_TOOL,
   GENERATE_VIDEO_TOOL,
+  MASK_IMAGE_TOOL,
   PRE_ALLOWED_CANVAS_TOOLS,
   ROOM_CANVAS_TOOLS,
   ROOMS_WORKSPACE_CANVAS_TOOLS,
+  UPSCALE_IMAGE_TOOL,
 } from "../host/canvas/tool-names.ts";
 import type { ConversationService } from "../host/conversations.ts";
 import { Hub } from "../host/hub.ts";
@@ -35,7 +37,14 @@ const MP4_BYTES = new Uint8Array([
 ]);
 const b64 = (bytes: Uint8Array) => Buffer.from(bytes).toString("base64");
 
-const MEDIA_TOOLS = [GENERATE_IMAGE_TOOL, EDIT_IMAGE_TOOL, GENERATE_VIDEO_TOOL, GENERATE_AUDIO_TOOL] as const;
+const MEDIA_TOOLS = [
+  GENERATE_IMAGE_TOOL,
+  EDIT_IMAGE_TOOL,
+  UPSCALE_IMAGE_TOOL,
+  MASK_IMAGE_TOOL,
+  GENERATE_VIDEO_TOOL,
+  GENERATE_AUDIO_TOOL,
+] as const;
 
 function silentWav(sampleCount: number): Uint8Array<ArrayBuffer> {
   const bytes = new Uint8Array(44 + sampleCount * 2);
@@ -812,5 +821,91 @@ describe("media generation MCP tools", () => {
     const vidId = parseMediaId(vidRes.content[0]!.text);
     await env.mediaGen.awaitGeneration(vidId, 3_000);
     expect(seenRefImageTypes).toEqual(["image/jpeg", "image/png", "image/webp"]);
+  });
+
+  test("registers upscale_image and mask_image only when discovered, with Gemini-safe schemas and execution", async () => {
+    let seenUpscaleForm: Record<string, string> | null = null;
+    let seenMaskForm: Record<string, string> | null = null;
+    const radiance = serve(async (req) => {
+      const url = new URL(req.url);
+      if (url.pathname === "/v1/models") {
+        return Response.json({
+          data: [
+            { id: "kandinsky-imagesr", capabilities: { image_generation: false, image_upscale: true, upscale_scales: [1, 2, 4], upscale_levels: 3 } },
+            { id: "u2netp", capabilities: { image_generation: false, image_mask: true } },
+          ],
+        });
+      }
+      if (url.pathname === "/v1/images/edits") {
+        const form = await req.formData();
+        seenUpscaleForm = {};
+        for (const [k, v] of form.entries()) seenUpscaleForm[k] = typeof v === "string" ? v : `[file:${(v as File).name}]`;
+        return Response.json({ data: [{ b64_json: b64(PNG_BYTES) }], size: "1024x1024", scale: 2, creativity: 1 });
+      }
+      if (url.pathname === "/v1/images/mask") {
+        const form = await req.formData();
+        seenMaskForm = {};
+        for (const [k, v] of form.entries()) seenMaskForm[k] = typeof v === "string" ? v : `[file:${(v as File).name}]`;
+        return Response.json({ data: [{ b64_json: b64(PNG_BYTES) }], size: "512x512", background: seenMaskForm.background });
+      }
+      return new Response("not found", { status: 404 });
+    });
+
+    const env = setupMcpEnv();
+    // Unconfigured: zero guidance characters added.
+    const baseInstructions = canvasInstructions("http://127.0.0.1:4601");
+    expect(canvasInstructions("http://127.0.0.1:4601", undefined, { image: false, imageUpscale: false, imageMask: false, video: false, audio: false })).toBe(baseInstructions);
+
+    env.mediaGen.saveSettings({
+      ...defaultMediaGenSettings,
+      server: { provider: "openai", url: `http://127.0.0.1:${radiance.port}`, apiKey: "" },
+    });
+    await env.mediaGen.discoverModels();
+
+    const tools = await env.listTools("this-computer", env.ownerConvId);
+    const names = tools.map((t) => t.name);
+    expect(names).not.toContain(GENERATE_IMAGE_TOOL);
+    expect(names).not.toContain(EDIT_IMAGE_TOOL);
+    expect(names).toContain(UPSCALE_IMAGE_TOOL);
+    expect(names).toContain(MASK_IMAGE_TOOL);
+
+    const filterTools = tools.filter((t) => t.name === UPSCALE_IMAGE_TOOL || t.name === MASK_IMAGE_TOOL) as Array<{
+      name: string;
+      inputSchema: unknown;
+    }>;
+    const serialized = JSON.stringify(filterTools.map((t) => t.inputSchema));
+    expect(serialized).not.toContain('"exclusiveMinimum"');
+    expect(serialized).not.toContain('"exclusiveMaximum"');
+    expect(serialized).not.toContain('"anyOf"');
+    expect(serialized).not.toContain('"oneOf"');
+    expect(serialized).not.toContain('"const"');
+
+    const init = await env.initialize("this-computer", env.ownerConvId);
+    expect(init.instructions).toContain("upscale_image");
+    expect(init.instructions).toContain("mask_image");
+    expect(init.instructions).not.toContain("generate_image");
+
+    writeFileSync(join(env.workspaceDir, "photo.png"), PNG_BYTES);
+    const upRes = await env.callTool(env.ownerConvId, UPSCALE_IMAGE_TOOL, {
+      image: "photo.png",
+      scale: 2,
+      creativity: 1,
+    });
+    expect(upRes.isError).toBeUndefined();
+    expect(upRes.content[0]!.text).toContain("Image upscaled");
+    expect(upRes.content[0]!.text).toContain("scale 2×");
+    expect(upRes.content[0]!.text).toContain("creativity 1");
+    expect(seenUpscaleForm).toMatchObject({ model: "kandinsky-imagesr", scale: "2", creativity: "1" });
+    expect(seenUpscaleForm!.prompt).toBeUndefined();
+
+    const upscaledId = parseMediaId(upRes.content[0]!.text);
+    const maskRes = await env.callTool(env.ownerConvId, MASK_IMAGE_TOOL, {
+      image: upscaledId,
+      background: "auto",
+      output_format: "png",
+    });
+    expect(maskRes.isError).toBeUndefined();
+    expect(maskRes.content[0]!.text).toContain("Subject mask created");
+    expect(seenMaskForm).toMatchObject({ model: "u2netp", background: "auto", output_format: "png", response_format: "b64_json" });
   });
 });

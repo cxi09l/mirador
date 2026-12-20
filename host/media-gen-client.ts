@@ -72,9 +72,29 @@ export interface OpenAIImageEditParams extends OpenAIImageGenerateParams {
   mask?: MediaBinaryAsset;
 }
 
+export interface OpenAIImageUpscaleParams {
+  model: string;
+  image: MediaBinaryAsset;
+  scale?: number;
+  outscale?: number;
+  size?: string;
+  creativity?: number;
+  outputFormat?: "png" | "webp" | "jpeg";
+}
+
+export interface OpenAIImageMaskParams {
+  model: string;
+  image: MediaBinaryAsset;
+  background?: "transparent" | "auto";
+  outputFormat?: "png" | "webp" | "jpeg";
+}
+
 export interface MediaImageResult extends MediaBinaryAsset {
   revisedPrompt?: string;
   seed?: number;
+  size?: string;
+  scale?: number;
+  creativity?: number;
 }
 
 export interface MediaVideoCreateParams {
@@ -570,6 +590,8 @@ function parseRadianceCapabilities(raw: Record<string, unknown>): DiscoveredMedi
 }
 
 const IMAGE_MODEL_PATTERN = /dall-e|gpt-image|qwen-image-edit|qwen-image|flux|sdxl|z-image|imagen|stable-diffusion|moss-image|krea|minimax-h3-image|(?<![a-z])anima(?![a-z])|ideogram/i;
+const IMAGE_UPSCALE_PATTERN = /esrgan|realplksr|kandinsky.*(?:image)?sr|seedvr2|\bdat\b/i;
+const IMAGE_MASK_PATTERN = /u2net|isnet|is-net/i;
 const VIDEO_MODEL_PATTERN = /sora|ltx|wan|minimax-h3(?!-image)|fasth3|veo|kling|cogvideo/i;
 const AUDIO_MODEL_PATTERN = /music|song|tts|lyria|stable-audio|ace-step|audioldm|breeze-tts|fish|drama-3|drama3|ming-.*tts|voxcpm/i;
 
@@ -608,7 +630,9 @@ export async function discoverOpenAIModels(
       const rawCaps = isPlainObject(entry.capabilities) ? entry.capabilities : {};
       const capabilities = parseRadianceCapabilities(rawCaps);
       const kinds: MediaKind[] = [];
-      if (capabilities.imageGeneration === true) kinds.push("image");
+      if (capabilities.imageGeneration === true || capabilities.imageUpscale === true || capabilities.imageMask === true) {
+        kinds.push("image");
+      }
       if (capabilities.videoGeneration === true) kinds.push("video");
       if (capabilities.audioGeneration === true) kinds.push("audio");
       if (kinds.length === 0) continue;
@@ -629,7 +653,10 @@ export async function discoverOpenAIModels(
   for (const entry of entries) {
     const id = (entry.id as string).trim();
     const kinds: MediaKind[] = [];
-    if (IMAGE_MODEL_PATTERN.test(id)) kinds.push("image");
+    const isImageGen = IMAGE_MODEL_PATTERN.test(id);
+    const isImageUpscale = IMAGE_UPSCALE_PATTERN.test(id);
+    const isImageMask = IMAGE_MASK_PATTERN.test(id);
+    if (isImageGen || isImageUpscale || isImageMask) kinds.push("image");
     if (VIDEO_MODEL_PATTERN.test(id)) kinds.push("video");
     if (AUDIO_MODEL_PATTERN.test(id)) kinds.push("audio");
     if (kinds.length === 0) continue;
@@ -641,7 +668,9 @@ export async function discoverOpenAIModels(
       source,
       kinds,
       capabilities: {
-        ...(kinds.includes("image") && { imageGeneration: true }),
+        ...(isImageGen && { imageGeneration: true }),
+        ...(isImageUpscale && { imageUpscale: true }),
+        ...(isImageMask && { imageMask: true }),
         ...(kinds.includes("video") && { videoGeneration: true }),
         ...(kinds.includes("audio") && { audioGeneration: true }),
       },
@@ -757,6 +786,9 @@ async function resolveOpenAIImageResponse(
   let bytes: Uint8Array;
   let revisedPrompt: string | undefined;
   let seed: number | undefined;
+  let size: string | undefined;
+  let scale: number | undefined;
+  let creativity: number | undefined;
 
   if (contentType.includes("text/event-stream")) {
     const streamed = await consumeOpenAIImageSse(response, outputFormat, options.onPartial);
@@ -769,6 +801,9 @@ async function resolveOpenAIImageResponse(
     if (!isPlainObject(payload) || !Array.isArray(payload.data) || !isPlainObject(payload.data[0])) {
       throw new Error("Image generation returned no image data.");
     }
+    if (typeof payload.size === "string" && payload.size.trim()) size = payload.size.trim();
+    if (typeof payload.scale === "number" && Number.isFinite(payload.scale)) scale = payload.scale;
+    if (typeof payload.creativity === "number" && Number.isFinite(payload.creativity)) creativity = payload.creativity;
     const first = payload.data[0];
     if (typeof first.revised_prompt === "string") revisedPrompt = first.revised_prompt;
     if (typeof first.seed === "number" && Number.isFinite(first.seed)) seed = first.seed;
@@ -797,6 +832,9 @@ async function resolveOpenAIImageResponse(
     ext: detected.ext,
     ...(revisedPrompt !== undefined && { revisedPrompt }),
     ...(seed !== undefined && { seed }),
+    ...(size !== undefined && { size }),
+    ...(scale !== undefined && { scale }),
+    ...(creativity !== undefined && { creativity }),
   };
 }
 
@@ -908,6 +946,68 @@ export async function editOpenAIImage(
     });
   }
   if (!response.ok) throw await readHttpError("Image edit failed", response);
+  return resolveOpenAIImageResponse(endpoint, response, params.outputFormat, options);
+}
+
+/** Upscales a single image via Radiance `POST /v1/images/edits` filter mode (no prompt, no stream, no partial_images, no n). */
+export async function upscaleOpenAIImage(
+  endpoint: MediaProviderEndpoint,
+  params: OpenAIImageUpscaleParams,
+  options: MediaRequestOptions = {},
+): Promise<MediaImageResult> {
+  const baseUrl = requireBaseUrl(endpoint);
+  const url = `${baseUrl}/images/edits`;
+  assertNotMiradorPort(url, options.forbiddenPorts);
+
+  const form = new FormData();
+  form.append("model", params.model);
+  form.append("image", toBlob(params.image), `image.${params.image.ext}`);
+  if (params.scale !== undefined) form.append("scale", String(params.scale));
+  if (params.outscale !== undefined) form.append("outscale", String(params.outscale));
+  else if (params.size) form.append("size", params.size);
+  if (params.creativity !== undefined) form.append("creativity", String(params.creativity));
+  if (params.outputFormat) form.append("output_format", params.outputFormat);
+
+  const response = await fetch(url, {
+    method: "POST",
+    redirect: "error",
+    headers: { ...openAIAuthHeaders(endpoint) },
+    body: form,
+    signal: combineSignals(REQUEST_TIMEOUT_MS, options.signal),
+  });
+  if (!response.ok) throw await readHttpError("Image upscale failed", response);
+  return resolveOpenAIImageResponse(endpoint, response, params.outputFormat, options);
+}
+
+/** Creates a subject cutout or greyscale mask via Radiance `POST /v1/images/mask`. */
+export async function maskOpenAIImage(
+  endpoint: MediaProviderEndpoint,
+  params: OpenAIImageMaskParams,
+  options: MediaRequestOptions = {},
+): Promise<MediaImageResult> {
+  const background = params.background ?? "transparent";
+  if (background === "transparent" && params.outputFormat === "jpeg") {
+    throw new Error("JPEG does not support a transparent background. Use PNG or WebP.");
+  }
+  const baseUrl = requireBaseUrl(endpoint);
+  const url = `${baseUrl}/images/mask`;
+  assertNotMiradorPort(url, options.forbiddenPorts);
+
+  const form = new FormData();
+  form.append("model", params.model);
+  form.append("image", toBlob(params.image), `image.${params.image.ext}`);
+  form.append("background", background);
+  if (params.outputFormat) form.append("output_format", params.outputFormat);
+  form.append("response_format", "b64_json");
+
+  const response = await fetch(url, {
+    method: "POST",
+    redirect: "error",
+    headers: { ...openAIAuthHeaders(endpoint) },
+    body: form,
+    signal: combineSignals(REQUEST_TIMEOUT_MS, options.signal),
+  });
+  if (!response.ok) throw await readHttpError("Subject mask failed", response);
   return resolveOpenAIImageResponse(endpoint, response, params.outputFormat, options);
 }
 

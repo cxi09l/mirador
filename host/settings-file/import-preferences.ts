@@ -150,6 +150,8 @@ function mediaGenSettingsFrom(inFile: FileMediaGenSettings, here: MediaGenSettin
     server: endpointOf("server", inFile.server),
     videoServer: endpointOf("videoServer", inFile.videoServer),
     defaultImageModel: inFile.defaultImageModel ?? "",
+    defaultImageUpscaleModel: inFile.defaultImageUpscaleModel ?? "",
+    defaultMaskModel: inFile.defaultMaskModel ?? "",
     defaultVideoModel: inFile.defaultVideoModel ?? "",
     defaultAudioModel: inFile.defaultAudioModel ?? "",
   };

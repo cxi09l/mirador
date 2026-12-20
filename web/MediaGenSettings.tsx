@@ -2,6 +2,9 @@ import { useEffect, useRef, useState } from "react";
 import {
   GEMINI_DEFAULT_BASE_URL,
   mediaGenSettingsProblem,
+  modelsForImageGenerate,
+  modelsForImageMask,
+  modelsForImageUpscale,
   modelsForMediaKind,
   type DiscoveredMediaModel,
   type MediaGenSettings as Settings,
@@ -28,7 +31,8 @@ const emptyEndpoint = (provider: MediaProviderKind): MediaProviderEndpoint => ({
 const capabilityLabels = (model: DiscoveredMediaModel): string[] => {
   const caps = model.capabilities;
   const pills: string[] = [];
-  if (model.kinds.includes("image") || caps.imageGeneration) pills.push(words.capabilities.image);
+  const isFilterOnlyImageModel = model.kinds.includes("image") && (Boolean(caps.imageUpscale) || Boolean(caps.imageMask)) && caps.imageGeneration !== true;
+  if ((model.kinds.includes("image") && !isFilterOnlyImageModel) || caps.imageGeneration) pills.push(words.capabilities.image);
   if (caps.imageEdit) pills.push(words.capabilities.edit);
   if (caps.imageMask || caps.imageEditMask) pills.push(words.capabilities.mask);
   if (caps.imageTransparent) pills.push(words.capabilities.transparent);
@@ -317,7 +321,9 @@ export function MediaGenSettings({
   };
 
   const allModels = discovered?.models ?? [];
-  const imageModels = modelsForMediaKind(draft, discovered, "image");
+  const imageModels = modelsForImageGenerate(draft, discovered);
+  const imageUpscaleModels = modelsForImageUpscale(draft, discovered);
+  const imageMaskModels = modelsForImageMask(draft, discovered);
   const videoModels = modelsForMediaKind(draft, discovered, "video");
   const audioModels = modelsForMediaKind(draft, discovered, "audio");
   const hasServerDraft = draft.server !== null || draft.videoServer !== null;
@@ -454,7 +460,15 @@ export function MediaGenSettings({
 
       <fieldset
         className="voice-service media-settings-card"
-        {...row(words.defaultsSection, words.defaultsHint, words.defaultImageModel, words.defaultVideoModel, words.defaultAudioModel)}
+        {...row(
+          words.defaultsSection,
+          words.defaultsHint,
+          words.defaultImageModel,
+          words.defaultImageUpscaleModel,
+          words.defaultMaskModel,
+          words.defaultVideoModel,
+          words.defaultAudioModel,
+        )}
       >
         <legend>{words.defaultsSection}</legend>
         <p className="hint">{words.defaultsHint}</p>
@@ -468,6 +482,28 @@ export function MediaGenSettings({
               setDraft((current) => ({ ...current, defaultImageModel }));
             }}
           />
+          {(imageUpscaleModels.length > 0 || draft.defaultImageUpscaleModel !== "") && (
+            <DefaultModelField
+              label={words.defaultImageUpscaleModel}
+              value={draft.defaultImageUpscaleModel}
+              discovered={imageUpscaleModels}
+              onChange={(defaultImageUpscaleModel) => {
+                setSaveOutcome(null);
+                setDraft((current) => ({ ...current, defaultImageUpscaleModel }));
+              }}
+            />
+          )}
+          {(imageMaskModels.length > 0 || draft.defaultMaskModel !== "") && (
+            <DefaultModelField
+              label={words.defaultMaskModel}
+              value={draft.defaultMaskModel}
+              discovered={imageMaskModels}
+              onChange={(defaultMaskModel) => {
+                setSaveOutcome(null);
+                setDraft((current) => ({ ...current, defaultMaskModel }));
+              }}
+            />
+          )}
           <DefaultModelField
             label={words.defaultVideoModel}
             value={draft.defaultVideoModel}

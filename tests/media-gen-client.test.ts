@@ -20,7 +20,9 @@ import {
   getGeminiVideoJob,
   getOpenAIVideoJob,
   inferAspectRatioFromSize,
+  maskOpenAIImage,
   safeFetchDownload,
+  upscaleOpenAIImage,
   wavLayout,
   withWavLengths,
 } from "../host/media-gen-client.ts";
@@ -926,6 +928,187 @@ describe("OpenAI / Radiance provider", () => {
     expect(byId["wan-animate"]).toEqual(["video"]);
     expect(byId["animatediff-v3"]).toBeUndefined();
     expect(byId["anima-v1"]).toEqual(["image"]);
+  });
+
+  test("discoverOpenAIModels detects image upscalers and mask models via capabilities and fallback patterns", async () => {
+    const capServer = serve(() =>
+      Response.json({
+        data: [
+          {
+            id: "kandinsky-imagesr-2",
+            capabilities: {
+              image_generation: false,
+              image_upscale: true,
+              upscale_scales: [1, 2, 4],
+              upscale_scale: 2,
+              upscale_levels: 3,
+              upscale_default_level: 1,
+            },
+          },
+          { id: "u2netp", capabilities: { image_generation: false, image_mask: true } },
+          { id: "qwen-image-2.1", capabilities: { image_generation: true, image_edit: true } },
+        ],
+      }),
+    );
+    const capModels = await discoverOpenAIModels({ provider: "openai", url: `http://127.0.0.1:${capServer.port}`, apiKey: "" }, "shared");
+    expect(capModels.map((m) => [m.id, m.kinds])).toEqual([
+      ["kandinsky-imagesr-2", ["image"]],
+      ["u2netp", ["image"]],
+      ["qwen-image-2.1", ["image"]],
+    ]);
+    expect(capModels[0]!.capabilities).toMatchObject({
+      imageGeneration: false,
+      imageUpscale: true,
+      upscaleScales: [1, 2, 4],
+      upscaleScale: 2,
+      upscaleLevels: 3,
+      upscaleDefaultLevel: 1,
+    });
+    expect(capModels[1]!.capabilities).toMatchObject({
+      imageGeneration: false,
+      imageMask: true,
+    });
+
+    const fallbackServer = serve(() =>
+      Response.json({
+        data: [
+          { id: "RealESRGAN_x4plus" },
+          { id: "realplksr-2x" },
+          { id: "kandinsky-sr-2.0" },
+          { id: "seedvr2-3b" },
+          { id: "DAT-2x" },
+          { id: "u2net-human" },
+          { id: "ISNet-general" },
+          { id: "is-net-anime" },
+          { id: "sdxl-turbo" },
+        ],
+      }),
+    );
+    const fallbackModels = await discoverOpenAIModels({ provider: "openai", url: `http://127.0.0.1:${fallbackServer.port}`, apiKey: "" }, "shared");
+    const byId = Object.fromEntries(fallbackModels.map((m) => [m.id, m]));
+    for (const id of ["RealESRGAN_x4plus", "realplksr-2x", "kandinsky-sr-2.0", "seedvr2-3b", "DAT-2x"]) {
+      expect(byId[id]?.kinds).toEqual(["image"]);
+      expect(byId[id]?.capabilities.imageUpscale).toBe(true);
+      expect(byId[id]?.capabilities.imageGeneration).toBeUndefined();
+    }
+    for (const id of ["u2net-human", "ISNet-general", "is-net-anime"]) {
+      expect(byId[id]?.kinds).toEqual(["image"]);
+      expect(byId[id]?.capabilities.imageMask).toBe(true);
+      expect(byId[id]?.capabilities.imageGeneration).toBeUndefined();
+    }
+    expect(byId["sdxl-turbo"]?.capabilities.imageGeneration).toBe(true);
+  });
+
+  test("upscaleOpenAIImage sends filter multipart form without prompt/stream/n and returns metadata", async () => {
+    const seenForms: Array<Record<string, string>> = [];
+    const server = serve(async (req) => {
+      expect(new URL(req.url).pathname).toBe("/v1/images/edits");
+      const form = await req.formData();
+      const record: Record<string, string> = {};
+      for (const [k, v] of form.entries()) {
+        record[k] = typeof v === "string" ? v : `[file:${(v as File).name}]`;
+      }
+      seenForms.push(record);
+      return Response.json({
+        created: 1,
+        model: "kandinsky-imagesr",
+        data: [{ b64_json: b64(WEBP_BYTES) }],
+        output_format: "webp",
+        size: "2048x2048",
+        scale: 4,
+        creativity: 2,
+      });
+    });
+
+    const endpoint: MediaProviderEndpoint = { provider: "openai", url: `http://127.0.0.1:${server.port}`, apiKey: "" };
+    const image = { bytes: PNG_BYTES, mimeType: "image/png", ext: "png" };
+    const result = await upscaleOpenAIImage(endpoint, {
+      model: "kandinsky-imagesr",
+      image,
+      scale: 4,
+      size: "2048x2048",
+      creativity: 2,
+      outputFormat: "webp",
+    });
+    expect(result.mimeType).toBe("image/webp");
+    expect(result.size).toBe("2048x2048");
+    expect(result.scale).toBe(4);
+    expect(result.creativity).toBe(2);
+    expect(seenForms[0]).toEqual({
+      model: "kandinsky-imagesr",
+      image: "[file:image.png]",
+      scale: "4",
+      size: "2048x2048",
+      creativity: "2",
+      output_format: "webp",
+    });
+    expect(seenForms[0]?.prompt).toBeUndefined();
+    expect(seenForms[0]?.stream).toBeUndefined();
+    expect(seenForms[0]?.partial_images).toBeUndefined();
+    expect(seenForms[0]?.n).toBeUndefined();
+
+    // When outscale is set, size must NOT be sent.
+    await upscaleOpenAIImage(endpoint, {
+      model: "kandinsky-imagesr",
+      image,
+      outscale: 2.5,
+      size: "999x999",
+    });
+    expect(seenForms[1]).toEqual({
+      model: "kandinsky-imagesr",
+      image: "[file:image.png]",
+      outscale: "2.5",
+    });
+  });
+
+  test("maskOpenAIImage supports transparent cutout and auto mask, and refuses jpeg with transparent", async () => {
+    const seenForms: Array<Record<string, string>> = [];
+    const server = serve(async (req) => {
+      expect(new URL(req.url).pathname).toBe("/v1/images/mask");
+      const form = await req.formData();
+      const record: Record<string, string> = {};
+      for (const [k, v] of form.entries()) {
+        record[k] = typeof v === "string" ? v : `[file:${(v as File).name}]`;
+      }
+      seenForms.push(record);
+      return Response.json({
+        created: 1,
+        model: "u2netp",
+        data: [{ b64_json: b64(record.output_format === "jpeg" ? JPEG_BYTES : PNG_BYTES) }],
+        output_format: record.output_format ?? "png",
+        background: record.background,
+        size: "512x512",
+      });
+    });
+
+    const endpoint: MediaProviderEndpoint = { provider: "openai", url: `http://127.0.0.1:${server.port}`, apiKey: "" };
+    const image = { bytes: PNG_BYTES, mimeType: "image/png", ext: "png" };
+
+    await expect(
+      maskOpenAIImage(endpoint, { model: "u2netp", image, background: "transparent", outputFormat: "jpeg" }),
+    ).rejects.toThrow(/JPEG does not support a transparent background/i);
+    expect(seenForms.length).toBe(0);
+
+    const cutout = await maskOpenAIImage(endpoint, { model: "u2netp", image, background: "transparent", outputFormat: "png" });
+    expect(cutout.mimeType).toBe("image/png");
+    expect(cutout.size).toBe("512x512");
+    expect(seenForms[0]).toEqual({
+      model: "u2netp",
+      image: "[file:image.png]",
+      background: "transparent",
+      output_format: "png",
+      response_format: "b64_json",
+    });
+
+    const mask = await maskOpenAIImage(endpoint, { model: "u2netp", image, background: "auto", outputFormat: "jpeg" });
+    expect(mask.mimeType).toBe("image/jpeg");
+    expect(seenForms[1]).toEqual({
+      model: "u2netp",
+      image: "[file:image.png]",
+      background: "auto",
+      output_format: "jpeg",
+      response_format: "b64_json",
+    });
   });
 });
 

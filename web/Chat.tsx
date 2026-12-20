@@ -94,14 +94,25 @@ import { LineIcon } from "./LineIcon.tsx";
 import { usePromptHistory } from "./PromptHistory.ts";
 import { revealPlainBoxText } from "./plain-box-reveal.ts";
 import { TemplateFinder, TemplatePicker } from "./PromptTemplates.tsx";
-import { imageSlashCommand, soundSlashCommand, useSlashCommandMenu, videoSlashCommand } from "./SlashCommandMenu.tsx";
+import {
+  imageSlashCommand,
+  maskSlashCommand,
+  soundSlashCommand,
+  upscaleSlashCommand,
+  useSlashCommandMenu,
+  videoSlashCommand,
+} from "./SlashCommandMenu.tsx";
 import {
   defaultMediaGenSettings,
   IMAGE_COMMAND,
   isMediaGenConfigured,
-  isMediaProviderConfigured,
+  MASK_COMMAND,
   mediaAudioAvailable,
+  mediaImageGenerateAvailable,
+  mediaImageMaskAvailable,
+  mediaImageUpscaleAvailable,
   parseMediaSlashArgs,
+  UPSCALE_COMMAND,
   VIDEO_COMMAND,
   type MediaGenerationMode,
   type MediaGenSettings,
@@ -2393,15 +2404,86 @@ function Composer({
       setText("");
       return;
     }
-    const mediaCommand = commandNamedIn(message, [imageSlashCommand, videoSlashCommand, soundSlashCommand]);
+    const mediaCommand = commandNamedIn(message, [
+      imageSlashCommand,
+      upscaleSlashCommand,
+      maskSlashCommand,
+      videoSlashCommand,
+      soundSlashCommand,
+    ]);
     if (mediaCommand) {
       setMediaCommandProblem(null);
       if (!isMediaGenConfigured(mediaGenSettings)) {
         setMediaCommandProblem(t.chat.mediaCommands.notConfigured);
         return;
       }
-      const kind = mediaKindOfCommand(mediaCommand.command.name);
-      if (kind === "image" && !isMediaProviderConfigured(mediaGenSettings.server)) {
+      const commandName = mediaCommand.command.name;
+      if (commandName === UPSCALE_COMMAND || commandName === MASK_COMMAND) {
+        const isUpscale = commandName === UPSCALE_COMMAND;
+        if (isUpscale && !mediaImageUpscaleAvailable(mediaGenSettings, mediaModels)) {
+          setMediaCommandProblem(t.chat.mediaCommands.noUpscaleServer);
+          return;
+        }
+        if (!isUpscale && !mediaImageMaskAvailable(mediaGenSettings, mediaModels)) {
+          setMediaCommandProblem(t.chat.mediaCommands.noMaskServer);
+          return;
+        }
+        const referenceImageIds = images.referenced.map(({ imageId }) => imageId);
+        const hasArgs = mediaCommand.writtenArguments.trim() !== "";
+        if (referenceImageIds.length === 0) {
+          if (!hasArgs) {
+            setText("");
+            onOpenMediaStudio?.(isUpscale ? "upscale_image" : "mask");
+          } else {
+            setMediaCommandProblem(t.chat.mediaCommands.needsAttachedImage);
+          }
+          return;
+        }
+        const parsed = parseMediaSlashArgs("image", mediaCommand.writtenArguments);
+        if (!isUpscale && parsed.background === "opaque") {
+          setMediaCommandProblem(t.chat.mediaCommands.invalidMaskBackground);
+          return;
+        }
+        setText("");
+        images.clearAfterSending();
+        connection.send({
+          type: "media.generate",
+          requestId: randomId(),
+          input: isUpscale
+            ? {
+                kind: "image",
+                mode: "upscale_image",
+                prompt: "",
+                model: parsed.model,
+                scale: parsed.scale,
+                outscale: parsed.outscale,
+                size: parsed.outscale !== undefined ? undefined : parsed.size,
+                creativity: parsed.creativity,
+                outputFormat: parsed.outputFormat,
+                referenceImageIds: [referenceImageIds[0]!],
+                conversationId: conversation.id,
+                workspaceId: conversation.workspaceId,
+                caller: "slash",
+                resume: false,
+              }
+            : {
+                kind: "image",
+                mode: "mask",
+                prompt: "",
+                background: parsed.background === "auto" ? "auto" : "transparent",
+                model: parsed.model,
+                outputFormat: parsed.outputFormat,
+                referenceImageIds: [referenceImageIds[0]!],
+                conversationId: conversation.id,
+                workspaceId: conversation.workspaceId,
+                caller: "slash",
+                resume: false,
+              },
+        });
+        return;
+      }
+      const kind = mediaKindOfCommand(commandName);
+      if (kind === "image" && !mediaImageGenerateAvailable(mediaGenSettings, mediaModels)) {
         setMediaCommandProblem(t.chat.mediaCommands.noImageServer);
         return;
       }

@@ -12,7 +12,7 @@ import {
   handleMediaReferenceUpload,
   mediaLibraryFileResponse,
 } from "../host/server.ts";
-import { MAX_UPLOADED_VIDEO_REF_BYTES } from "../host/media-gen.ts";
+import { MAX_MEDIA_LIBRARY_IMAGE_REF_BYTES, MAX_UPLOADED_IMAGE_REF_BYTES, MAX_UPLOADED_VIDEO_REF_BYTES } from "../host/media-gen.ts";
 import { PROBLEM_HEADER, problemInHeader } from "../shared/host-problems.ts";
 import { Store } from "../host/store.ts";
 import type { SystemNotifications } from "../host/system-notifications.ts";
@@ -182,9 +182,13 @@ describe("MediaGenService availability", () => {
     expect(service.availability()).toEqual({
       configured: false,
       image: false,
+      imageUpscale: false,
+      imageMask: false,
       video: false,
       audio: false,
       imageModels: [],
+      imageUpscaleModels: [],
+      imageMaskModels: [],
       videoModels: [],
       audioModels: [],
     });
@@ -194,6 +198,8 @@ describe("MediaGenService availability", () => {
       videoServer: null,
       defaultImageModel: "",
       defaultVideoModel: "",
+      defaultImageUpscaleModel: "",
+      defaultMaskModel: "",
       defaultAudioModel: "",
     });
     expect(availabilityChanges).toBe(1);
@@ -223,6 +229,8 @@ describe("MediaGenService availability", () => {
       videoServer: null,
       defaultImageModel: "",
       defaultVideoModel: "",
+      defaultImageUpscaleModel: "",
+      defaultMaskModel: "",
       defaultAudioModel: "",
     });
     await service.discoverModels();
@@ -240,6 +248,8 @@ describe("MediaGenService availability", () => {
       videoServer: null,
       defaultImageModel: "",
       defaultVideoModel: "",
+      defaultImageUpscaleModel: "",
+      defaultMaskModel: "",
       defaultAudioModel: "minimax-music3",
     });
     expect(service.availability().audio).toBe(false);
@@ -267,6 +277,8 @@ describe("MediaGenService generation & lifecycle", () => {
       videoServer: null,
       defaultImageModel: "qwen-image-2.1",
       defaultVideoModel: "",
+      defaultImageUpscaleModel: "",
+      defaultMaskModel: "",
       defaultAudioModel: "",
     });
 
@@ -352,6 +364,8 @@ describe("MediaGenService generation & lifecycle", () => {
       videoServer: videoEndpoint,
       defaultImageModel: "",
       defaultVideoModel: "",
+      defaultImageUpscaleModel: "",
+      defaultMaskModel: "",
       defaultAudioModel: "",
     });
     const snapshot = await service.discoverModels();
@@ -371,7 +385,7 @@ describe("MediaGenService generation & lifecycle", () => {
     expect(primaryVideoPosts).toBe(0);
     expect(videoServerVideoPosts).toBe(1);
 
-    service.saveSettings({ server: null, videoServer: videoEndpoint, defaultImageModel: "", defaultVideoModel: "", defaultAudioModel: "" });
+    service.saveSettings({ server: null, videoServer: videoEndpoint, defaultImageModel: "", defaultImageUpscaleModel: "", defaultMaskModel: "", defaultVideoModel: "", defaultAudioModel: "" });
     await service.discoverModels();
     expect(service.availability().image).toBe(false);
     expect(service.availability().video).toBe(true);
@@ -411,6 +425,8 @@ describe("MediaGenService generation & lifecycle", () => {
       videoServer: null,
       defaultImageModel: "",
       defaultVideoModel: "ltx-2.5",
+      defaultImageUpscaleModel: "",
+      defaultMaskModel: "",
       defaultAudioModel: "",
     });
 
@@ -498,6 +514,8 @@ describe("MediaGenService generation & lifecycle", () => {
       videoServer: null,
       defaultImageModel: "qwen-image-2.1",
       defaultVideoModel: "",
+      defaultImageUpscaleModel: "",
+      defaultMaskModel: "",
       defaultAudioModel: "minimax-music3",
     });
 
@@ -548,6 +566,8 @@ describe("MediaGenService generation & lifecycle", () => {
       videoServer: null,
       defaultImageModel: "",
       defaultVideoModel: "",
+      defaultImageUpscaleModel: "",
+      defaultMaskModel: "",
       defaultAudioModel: "minimax-music3",
     });
     const started = await service.startGeneration({ kind: "audio", prompt: "ballad", lyrics: "oh", conversationId: conversation.id, resume: true });
@@ -565,6 +585,8 @@ describe("MediaGenService generation & lifecycle", () => {
       videoServer: null,
       defaultImageModel: "qwen-image-2.1",
       defaultVideoModel: "",
+      defaultImageUpscaleModel: "",
+      defaultMaskModel: "",
       defaultAudioModel: "",
     });
 
@@ -619,6 +641,8 @@ describe("MediaGenService generation & lifecycle", () => {
       videoServer: null,
       defaultImageModel: "qwen-image-2.1",
       defaultVideoModel: "",
+      defaultImageUpscaleModel: "",
+      defaultMaskModel: "",
       defaultAudioModel: "",
     });
 
@@ -653,6 +677,8 @@ describe("MediaGenService generation & lifecycle", () => {
       videoServer: null,
       defaultImageModel: "qwen-image-2.1",
       defaultVideoModel: "",
+      defaultImageUpscaleModel: "",
+      defaultMaskModel: "",
       defaultAudioModel: "",
     });
     const started = await service.startGeneration({ kind: "image", prompt: "range test" });
@@ -725,6 +751,8 @@ describe("MediaGenService generation & lifecycle", () => {
       videoServer: null,
       defaultImageModel: "qwen-image-2.1",
       defaultVideoModel: "ltx-2.5",
+      defaultImageUpscaleModel: "",
+      defaultMaskModel: "",
       defaultAudioModel: "",
     });
 
@@ -772,6 +800,8 @@ describe("MediaGenService generation & lifecycle", () => {
       videoServer: null,
       defaultImageModel: "",
       defaultVideoModel: "ltx-2.5",
+      defaultImageUpscaleModel: "",
+      defaultMaskModel: "",
       defaultAudioModel: "",
     });
 
@@ -817,6 +847,8 @@ describe("MediaGenService generation & lifecycle", () => {
       videoServer: null,
       defaultImageModel: "",
       defaultVideoModel: "ltx-2.5",
+      defaultImageUpscaleModel: "",
+      defaultMaskModel: "",
       defaultAudioModel: "",
     });
 
@@ -841,6 +873,8 @@ describe("MediaGenService generation & lifecycle", () => {
       videoServer: null,
       defaultImageModel: "qwen-image-2.1",
       defaultVideoModel: "",
+      defaultImageUpscaleModel: "",
+      defaultMaskModel: "",
       defaultAudioModel: "",
     });
 
@@ -894,6 +928,8 @@ describe("MediaGenService generation & lifecycle", () => {
       videoServer: null,
       defaultImageModel: "",
       defaultVideoModel: "ltx-2.5",
+      defaultImageUpscaleModel: "",
+      defaultMaskModel: "",
       defaultAudioModel: "",
     });
     const started = await service.startGeneration({
@@ -948,6 +984,8 @@ describe("MediaGenService generation & lifecycle", () => {
       videoServer: null,
       defaultImageModel: "",
       defaultVideoModel: "ltx-2.5",
+      defaultImageUpscaleModel: "",
+      defaultMaskModel: "",
       defaultAudioModel: "",
     });
     const started = await service.startGeneration({
@@ -991,6 +1029,8 @@ describe("MediaGenService generation & lifecycle", () => {
       videoServer: null,
       defaultImageModel: "",
       defaultVideoModel: "ltx-2.5",
+      defaultImageUpscaleModel: "",
+      defaultMaskModel: "",
       defaultAudioModel: "",
     });
     let deleted = false;
@@ -1056,6 +1096,8 @@ describe("MediaGenService generation & lifecycle", () => {
       videoServer: null,
       defaultImageModel: "",
       defaultVideoModel: "veo-cancel",
+      defaultImageUpscaleModel: "",
+      defaultMaskModel: "",
       defaultAudioModel: "",
     });
     const started = await service.startGeneration({
@@ -1105,6 +1147,8 @@ describe("MediaGenService generation & lifecycle", () => {
       videoServer: null,
       defaultImageModel: "imagen-3.0-generate-002",
       defaultVideoModel: "",
+      defaultImageUpscaleModel: "",
+      defaultMaskModel: "",
       defaultAudioModel: "",
     });
     await service.discoverModels();
@@ -1159,6 +1203,8 @@ describe("MediaGenService generation & lifecycle", () => {
       videoServer: null,
       defaultImageModel: "",
       defaultVideoModel: "",
+      defaultImageUpscaleModel: "",
+      defaultMaskModel: "",
       defaultAudioModel: "",
     });
     const oldPromise = service.discoverModels();
@@ -1168,6 +1214,8 @@ describe("MediaGenService generation & lifecycle", () => {
       videoServer: null,
       defaultImageModel: "",
       defaultVideoModel: "",
+      defaultImageUpscaleModel: "",
+      defaultMaskModel: "",
       defaultAudioModel: "",
     });
     await service.discoverModels();
@@ -1255,6 +1303,8 @@ describe("MediaGenService generation & lifecycle", () => {
       videoServer: null,
       defaultImageModel: "",
       defaultVideoModel: "",
+      defaultImageUpscaleModel: "",
+      defaultMaskModel: "",
       defaultAudioModel: "",
     });
     await service.discoverModels();
@@ -1464,6 +1514,8 @@ describe("MediaGenService generation & lifecycle", () => {
       videoServer: null,
       defaultImageModel: "",
       defaultVideoModel: "",
+      defaultImageUpscaleModel: "",
+      defaultMaskModel: "",
       defaultAudioModel: "",
     });
     await service.discoverModels();
@@ -1550,6 +1602,8 @@ describe("MediaGenService generation & lifecycle", () => {
       videoServer: null,
       defaultImageModel: "",
       defaultVideoModel: "",
+      defaultImageUpscaleModel: "",
+      defaultMaskModel: "",
       defaultAudioModel: "",
     });
     await service.discoverModels();
@@ -1595,6 +1649,8 @@ describe("MediaGenService generation & lifecycle", () => {
       videoServer: null,
       defaultImageModel: "",
       defaultVideoModel: "veo-3.1-generate-preview",
+      defaultImageUpscaleModel: "",
+      defaultMaskModel: "",
       defaultAudioModel: "",
     });
     const afterExact = store.listMediaGenerations().length;
@@ -1605,5 +1661,311 @@ describe("MediaGenService generation & lifecycle", () => {
       service.startGeneration({ kind: "video", prompt: "gem guide", guideAudioUploadId: audRef.refId }),
     ).rejects.toThrow(/gemini video models do not support/i);
     expect(store.listMediaGenerations().length).toBe(afterExact);
+  });
+
+  test("upscale_image and mask run without prompt, keep resolveModel separate, and validate inputs strictly", async () => {
+    const seenRequests: Array<{ path: string; form: Record<string, string> }> = [];
+    let serveImageGen = false;
+    const server = serve(async (req) => {
+      const url = new URL(req.url);
+      if (url.pathname === "/v1/models") {
+        return Response.json({
+          data: [
+            {
+              id: "kandinsky-imagesr",
+              capabilities: { image_generation: false, image_upscale: true, upscale_scales: [1, 2, 4], upscale_levels: 3 },
+            },
+            {
+              id: "esrgan-x4",
+              capabilities: { image_generation: false, image_upscale: true, upscale_scales: [4], upscale_levels: 0 },
+            },
+            {
+              id: "u2netp",
+              capabilities: { image_generation: false, image_mask: true },
+            },
+            ...(serveImageGen
+              ? [{ id: "qwen-image-2.1", capabilities: { image_generation: true, image_edit: true } }]
+              : []),
+          ],
+        });
+      }
+      if (url.pathname === "/v1/images/edits" || url.pathname === "/v1/images/mask") {
+        const form = await req.formData();
+        const record: Record<string, string> = {};
+        for (const [k, v] of form.entries()) record[k] = typeof v === "string" ? v : `[file:${(v as File).name}]`;
+        seenRequests.push({ path: url.pathname, form: record });
+        if (url.pathname === "/v1/images/edits") {
+          return Response.json({ data: [{ b64_json: b64(PNG_BYTES) }], size: "1024x1024", scale: 2, creativity: 1 });
+        }
+        return Response.json({ data: [{ b64_json: b64(PNG_BYTES) }], size: "512x512", background: record.background });
+      }
+      return new Response("not found", { status: 404 });
+    });
+
+    const { service } = setupEnv();
+    service.saveSettings({
+      server: { provider: "openai", url: `http://127.0.0.1:${server.port}`, apiKey: "" },
+      videoServer: null,
+      defaultImageModel: "",
+      defaultImageUpscaleModel: "",
+      defaultMaskModel: "",
+      defaultVideoModel: "",
+      defaultAudioModel: "",
+    });
+    await service.discoverModels();
+
+    const avail = service.availability();
+    expect(avail.image).toBe(false);
+    expect(avail.imageUpscale).toBe(true);
+    expect(avail.imageMask).toBe(true);
+    expect(avail.imageModels).toEqual([]);
+    expect(avail.imageUpscaleModels.map((m) => m.id)).toEqual(["kandinsky-imagesr", "esrgan-x4"]);
+    expect(avail.imageMaskModels.map((m) => m.id)).toEqual(["u2netp"]);
+
+    // resolveModel must never pick an upscaler or mask model for generate/edit.
+    await expect(service.startGeneration({ kind: "image", mode: "generate", prompt: "cat" })).rejects.toThrow(
+      /No image generation model/i,
+    );
+
+    const ref = await service.storeUploadedReference(PNG_BYTES, "image");
+    const ref2 = await service.storeUploadedReference(JPEG_BYTES, "image");
+
+    // Validations for upscale_image and mask.
+    await expect(service.startGeneration({ kind: "image", mode: "upscale_image", prompt: "" })).rejects.toThrow(/exactly one image/i);
+    await expect(
+      service.startGeneration({ kind: "image", mode: "upscale_image", prompt: "", referenceUploadIds: [ref.refId, ref2.refId] }),
+    ).rejects.toThrow(/exactly one image/i);
+    await expect(
+      service.startGeneration({ kind: "image", mode: "upscale_image", prompt: "", referenceUploadId: ref.refId, scale: 8 }),
+    ).rejects.toThrow(/supports upscale scales 1, 2, 4/i);
+    await expect(
+      service.startGeneration({ kind: "image", mode: "upscale_image", prompt: "", referenceUploadId: ref.refId, outscale: 20 }),
+    ).rejects.toThrow(/at most 16/i);
+    await expect(
+      service.startGeneration({ kind: "image", mode: "upscale_image", prompt: "", model: "esrgan-x4", referenceUploadId: ref.refId, creativity: 1 }),
+    ).rejects.toThrow(/does not support creativity levels/i);
+    await expect(
+      service.startGeneration({ kind: "image", mode: "upscale_image", prompt: "", referenceUploadId: ref.refId, creativity: 3 }),
+    ).rejects.toThrow(/between 0 and 2/i);
+    await expect(
+      service.startGeneration({ kind: "image", mode: "mask", prompt: "", referenceUploadId: ref.refId, background: "transparent", outputFormat: "jpeg" }),
+    ).rejects.toThrow(/JPEG does not support a transparent background/i);
+    await expect(
+      service.startGeneration({ kind: "image", mode: "mask", prompt: "", referenceUploadId: ref.refId, background: "opaque" }),
+    ).rejects.toThrow(/"transparent" or "auto"/i);
+
+    // End-to-end upscale_image without prompt.
+    const up = await service.startGeneration({
+      kind: "image",
+      mode: "upscale_image",
+      prompt: "",
+      referenceUploadId: ref.refId,
+      scale: 2,
+      creativity: 1,
+    });
+    const upDone = await service.awaitGeneration(up.id, 5000);
+    expect(upDone.generation.state).toBe("ready");
+    expect(upDone.generation.size).toBeNull();
+    expect(upDone.generation.resultSize).toBe("1024x1024");
+    expect(upDone.generation.scale).toBe(2);
+    expect(upDone.generation.creativity).toBe(1);
+    expect(seenRequests[0]).toEqual({
+      path: "/v1/images/edits",
+      form: { model: "kandinsky-imagesr", image: "[file:image.png]", scale: "2", creativity: "1" },
+    });
+
+    // End-to-end mask (default transparent cutout, then auto greyscale mask).
+    const cutout = await service.startGeneration({ kind: "image", mode: "mask", prompt: "", referenceUploadId: ref.refId });
+    const cutoutDone = await service.awaitGeneration(cutout.id, 5000);
+    expect(cutoutDone.generation.state).toBe("ready");
+    expect(cutoutDone.generation.background).toBe("transparent");
+    expect(cutoutDone.generation.size).toBeNull();
+    expect(cutoutDone.generation.resultSize).toBe("512x512");
+    expect(seenRequests[1]).toEqual({
+      path: "/v1/images/mask",
+      form: { model: "u2netp", image: "[file:image.png]", background: "transparent", response_format: "b64_json" },
+    });
+
+    const greyMask = await service.startGeneration({
+      kind: "image",
+      mode: "mask",
+      prompt: "",
+      referenceUploadId: ref.refId,
+      background: "auto",
+      outputFormat: "png",
+    });
+    const maskDone = await service.awaitGeneration(greyMask.id, 5000);
+    expect(maskDone.generation.state).toBe("ready");
+    expect(maskDone.generation.background).toBe("auto");
+
+    // When an image gen model is also present, availability().image becomes true and filter models stay separate.
+    serveImageGen = true;
+    await service.discoverModels();
+    expect(service.availability().image).toBe(true);
+    expect(service.availability().imageModels.map((m) => m.id)).toEqual(["qwen-image-2.1"]);
+
+    // Gemini rejects upscale_image and mask cleanly.
+    service.saveSettings({
+      server: { provider: "gemini", url: "", apiKey: "gem-key" },
+      videoServer: null,
+      defaultImageModel: "",
+      defaultImageUpscaleModel: "kandinsky-imagesr",
+      defaultMaskModel: "u2netp",
+      defaultVideoModel: "",
+      defaultAudioModel: "",
+    });
+    await expect(
+      service.startGeneration({ kind: "image", mode: "upscale_image", prompt: "", referenceUploadId: ref.refId }),
+    ).rejects.toThrow(/OpenAI-compatible/i);
+    await expect(
+      service.startGeneration({ kind: "image", mode: "mask", prompt: "", referenceUploadId: ref.refId }),
+    ).rejects.toThrow(/OpenAI-compatible/i);
+  });
+
+  test("preserves requested outscale/scale/size/creativity separately from server resultSize", async () => {
+    const server = serve(async (req) => {
+      const url = new URL(req.url);
+      if (url.pathname === "/v1/models") {
+        return Response.json({
+          data: [
+            {
+              id: "kandinsky-imagesr",
+              capabilities: { image_generation: false, image_upscale: true, upscale_scales: [1, 2, 4], upscale_levels: 3 },
+            },
+          ],
+        });
+      }
+      if (url.pathname === "/v1/images/edits") {
+        await req.formData();
+        return Response.json({
+          data: [{ b64_json: b64(PNG_BYTES) }],
+          size: "2560x2560",
+          scale: 4,
+          creativity: 2,
+        });
+      }
+      return new Response("not found", { status: 404 });
+    });
+
+    const { service } = setupEnv();
+    service.saveSettings({
+      server: { provider: "openai", url: `http://127.0.0.1:${server.port}`, apiKey: "" },
+      videoServer: null,
+      defaultImageModel: "",
+      defaultImageUpscaleModel: "kandinsky-imagesr",
+      defaultMaskModel: "",
+      defaultVideoModel: "",
+      defaultAudioModel: "",
+    });
+    await service.discoverModels();
+
+    const ref = await service.storeUploadedReference(PNG_BYTES, "image");
+    const up = await service.startGeneration({
+      kind: "image",
+      mode: "upscale_image",
+      prompt: "",
+      referenceUploadId: ref.refId,
+      outscale: 2.5,
+    });
+    const done = await service.awaitGeneration(up.id, 5000);
+    expect(done.generation.state).toBe("ready");
+    expect(done.generation.outscale).toBe(2.5);
+    expect(done.generation.scale).toBeUndefined();
+    expect(done.generation.creativity).toBeUndefined();
+    expect(done.generation.size).toBeNull();
+    expect(done.generation.resultSize).toBe("2560x2560");
+  });
+
+  test("loadMediaAsset allows chaining >25 MB media-library images while keeping upload cap at 20 MB", async () => {
+    expect(MAX_UPLOADED_IMAGE_REF_BYTES).toBe(20 * 1024 * 1024);
+    expect(MAX_MEDIA_LIBRARY_IMAGE_REF_BYTES).toBe(100 * 1024 * 1024);
+
+    let receivedBytes = 0;
+    const server = serve(async (req) => {
+      const url = new URL(req.url);
+      if (url.pathname === "/v1/models") {
+        return Response.json({
+          data: [{ id: "u2netp", capabilities: { image_generation: false, image_mask: true } }],
+        });
+      }
+      if (url.pathname === "/v1/images/mask") {
+        const body = await req.arrayBuffer();
+        receivedBytes = body.byteLength;
+        return Response.json({ data: [{ b64_json: b64(PNG_BYTES) }], size: "4096x4096", background: "transparent" });
+      }
+      return new Response("not found", { status: 404 });
+    });
+
+    const { service, store, dataDir } = setupEnv();
+    service.saveSettings({
+      server: { provider: "openai", url: `http://127.0.0.1:${server.port}`, apiKey: "" },
+      videoServer: null,
+      defaultImageModel: "",
+      defaultImageUpscaleModel: "",
+      defaultMaskModel: "u2netp",
+      defaultVideoModel: "",
+      defaultAudioModel: "",
+    });
+    await service.discoverModels();
+
+    // Seed a 26 MB valid PNG inside the local media library (larger than the 25 MB MAX_MEDIA_IMAGE_BYTES cap).
+    const largeId = "largeupscale0001";
+    const fileName = `${largeId}.png`;
+    const largePng = new Uint8Array(26 * 1024 * 1024);
+    largePng.set(PNG_BYTES, 0);
+    const { mkdirSync } = await import("node:fs");
+    mkdirSync(join(dataDir, "media"), { recursive: true });
+    writeFileSync(join(dataDir, "media", fileName), largePng);
+    store.upsertMediaGeneration({
+      id: largeId,
+      kind: "image",
+      mode: "upscale_image",
+      state: "ready",
+      progress: 100,
+      progressText: null,
+      prompt: "",
+      negativePrompt: null,
+      model: "kandinsky-imagesr",
+      provider: "openai",
+      size: null,
+      resultSize: "4096x4096",
+      aspectRatio: null,
+      seconds: null,
+      steps: null,
+      guidanceScale: null,
+      seed: null,
+      background: null,
+      decoder: null,
+      latentUpscale: null,
+      scale: 4,
+      sourceMediaId: null,
+      sourceLabel: null,
+      remoteJobId: null,
+      remoteEndpointSource: "shared",
+      fileName,
+      mimeType: "image/png",
+      byteSize: largePng.byteLength,
+      hasThumbnail: false,
+      savedPaths: [],
+      workspaceId: null,
+      conversationId: null,
+      canvasItemId: null,
+      caller: "studio",
+      resumeConversation: false,
+      saveToOnComplete: null,
+      error: null,
+      createdAt: 1,
+      completedAt: 2,
+    });
+
+    const chained = await service.startGeneration({
+      kind: "image",
+      mode: "mask",
+      prompt: "",
+      referenceMediaId: largeId,
+    });
+    const done = await service.awaitGeneration(chained.id, 10_000);
+    expect(done.generation.state).toBe("ready");
+    expect(receivedBytes).toBeGreaterThan(26 * 1024 * 1024);
   });
 });

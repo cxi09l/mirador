@@ -84,12 +84,14 @@ export function canvasPluginInstructions(plugins = NO_CANVAS_PLUGINS) {
 
 export interface MediaGuidanceAvailability {
   image: boolean;
+  imageUpscale?: boolean;
+  imageMask?: boolean;
   video: boolean;
   audio: boolean;
 }
 
 const mediaGuidanceLine = (mediaAvailability?: MediaGuidanceAvailability): string =>
-  `${pictureGuidanceLine(mediaAvailability)}${mediaAvailability?.audio ? "\n- generate_audio: make a song, or speech, from a description and lyrics on the configured media server (async; plays on the canvas and wakes you when finished)." : ""}`;
+  `${pictureGuidanceLine(mediaAvailability)}${mediaAvailability?.imageUpscale ? "\n- upscale_image: upscale an image (by mediaId or workspace-relative path) on the configured media server and preview it on the canvas." : ""}${mediaAvailability?.imageMask ? "\n- mask_image: cut out a subject or create a greyscale subject mask from an image (by mediaId or workspace-relative path) on the configured media server." : ""}${mediaAvailability?.audio ? "\n- generate_audio: make a song, or speech, from a description and lyrics on the configured media server (async; plays on the canvas and wakes you when finished)." : ""}`;
 
 const pictureGuidanceLine = (mediaAvailability?: MediaGuidanceAvailability): string => {
   if (!mediaAvailability || (!mediaAvailability.image && !mediaAvailability.video)) return "";

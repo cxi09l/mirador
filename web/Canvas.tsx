@@ -4,7 +4,18 @@ import { buildCanvasDocument, canvasHiddenMessage, canvasPageMessage, canvasRoom
 import { appKey, type AppDocumentState, type InstalledApp, type OpenApp } from "../shared/apps.ts";
 import { answerPicking, answersSummary, answerTo, isNoneOfTheOptions, pickedIn, questionsOf, SECRET_ANSWER_SHOWN, type AskPage } from "../shared/ask.ts";
 import type { AskAnswerEntry, AskItem, AskQuestion, CanvasItem, PluginCanvasItem, ShowItem } from "../shared/model.ts";
-import { defaultMediaGenSettings, isMediaGenConfigured, mediaImageEditAvailable, mediaImageToVideoAvailable, type MediaGeneration, type MediaGenerationMode, type MediaGenSettings, type MediaModelsSnapshot } from "../shared/media-gen.ts";
+import {
+  defaultMediaGenSettings,
+  isMediaGenConfigured,
+  mediaImageEditAvailable,
+  mediaImageMaskAvailable,
+  mediaImageToVideoAvailable,
+  mediaImageUpscaleAvailable,
+  type MediaGeneration,
+  type MediaGenerationMode,
+  type MediaGenSettings,
+  type MediaModelsSnapshot,
+} from "../shared/media-gen.ts";
 import type { ShareCounts } from "../shared/shares.ts";
 import type { ShownFile } from "../shared/shown-file.ts";
 import { nextSelectionAfterSettle, nextSelectionOnArrival, waitingRoomAsks as waitingQuestions, type CanvasItemAuthor } from "../shared/room-canvas.ts";
@@ -1701,6 +1712,8 @@ export function CanvasPanel({
             readOnly={readOnly}
             canEditImage={mediaImageEditAvailable(mediaGenSettings, mediaModels)}
             canAnimateImage={mediaImageToVideoAvailable(mediaGenSettings, mediaModels)}
+            canUpscaleImage={mediaImageUpscaleAvailable(mediaGenSettings, mediaModels)}
+            canMaskImage={mediaImageMaskAvailable(mediaGenSettings, mediaModels)}
             onOpenInStudio={inRoom ? onOpenMediaInStudio : openGenerationInStudio}
           />
         )}

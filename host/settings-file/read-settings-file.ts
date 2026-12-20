@@ -113,6 +113,8 @@ const isMediaGenSettings: Check = (value) =>
   isMediaEndpoint(value.server) &&
   isMediaEndpoint(value.videoServer) &&
   (value.defaultImageModel === undefined || isText(value.defaultImageModel)) &&
+  (value.defaultImageUpscaleModel === undefined || isText(value.defaultImageUpscaleModel)) &&
+  (value.defaultMaskModel === undefined || isText(value.defaultMaskModel)) &&
   (value.defaultVideoModel === undefined || isText(value.defaultVideoModel)) &&
   (value.defaultAudioModel === undefined || isText(value.defaultAudioModel));
 

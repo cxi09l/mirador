@@ -9,7 +9,14 @@ import {
   isMediaProviderConfigured,
   mediaAudioAvailable,
   mediaGenSettingsProblem,
+  mediaImageGenerateAvailable,
+  mediaImageMaskAvailable,
+  mediaImageUpscaleAvailable,
   mediaVideoUsesKeyframes,
+  modelsForImageEdit,
+  modelsForImageGenerate,
+  modelsForImageMask,
+  modelsForImageUpscale,
   modelsForMediaKind,
   type DiscoveredMediaModel,
   type MediaGenerateInput,
@@ -45,10 +52,12 @@ import {
   generateOpenAIImage,
   getGeminiVideoJob,
   getOpenAIVideoJob,
+  maskOpenAIImage,
   MAX_MEDIA_AUDIO_BYTES,
   MAX_MEDIA_IMAGE_BYTES,
   MAX_MEDIA_VIDEO_BYTES,
   MediaHttpError,
+  upscaleOpenAIImage,
   type DetectedMediaFormat,
   type MediaBinaryAsset,
 } from "./media-gen-client.ts";
@@ -58,6 +67,7 @@ import { workingCopyOf } from "./worktrees.ts";
 
 const DEFAULT_POLL_INTERVAL_MS = 2_500;
 export const MAX_UPLOADED_IMAGE_REF_BYTES = 20 * 1024 * 1024;
+export const MAX_MEDIA_LIBRARY_IMAGE_REF_BYTES = 100 * 1024 * 1024;
 export const MAX_UPLOADED_VIDEO_REF_BYTES = 100 * 1024 * 1024;
 export const MAX_UPLOADED_AUDIO_REF_BYTES = 50 * 1024 * 1024;
 const REF_TTL_MS = 2 * 60 * 60 * 1000;
@@ -144,6 +154,7 @@ const saveExtensionsOf = (kind: MediaKind): readonly string[] => {
 function generationModeOf(kind: MediaKind, requested: MediaGenerationMode | undefined, startsFromImage: boolean): MediaGenerationMode {
   switch (kind) {
     case "image":
+      if (requested === "upscale_image" || requested === "mask") return requested;
       return requested === "edit" || startsFromImage ? "edit" : "generate";
     case "video":
       return requested === "i2v" || startsFromImage ? "i2v" : "t2v";
@@ -165,9 +176,13 @@ const startedStateOf = (kind: MediaKind): Pick<MediaGeneration, "state" | "progr
 export interface MediaAvailability {
   configured: boolean;
   image: boolean;
+  imageUpscale: boolean;
+  imageMask: boolean;
   video: boolean;
   audio: boolean;
   imageModels: DiscoveredMediaModel[];
+  imageUpscaleModels: DiscoveredMediaModel[];
+  imageMaskModels: DiscoveredMediaModel[];
   videoModels: DiscoveredMediaModel[];
   audioModels: DiscoveredMediaModel[];
 }
@@ -317,16 +332,30 @@ export class MediaGenService {
   availability(): MediaAvailability {
     const settings = this.settings();
     if (!isMediaGenConfigured(settings)) {
-      return { configured: false, image: false, video: false, audio: false, imageModels: [], videoModels: [], audioModels: [] };
+      return {
+        configured: false,
+        image: false,
+        imageUpscale: false,
+        imageMask: false,
+        video: false,
+        audio: false,
+        imageModels: [],
+        imageUpscaleModels: [],
+        imageMaskModels: [],
+        videoModels: [],
+        audioModels: [],
+      };
     }
     const snapshot = this.modelsSnapshot;
-    const imageModels = modelsForMediaKind(settings, snapshot, "image");
+    const imageModels = modelsForImageGenerate(settings, snapshot);
+    const imageUpscaleModels = modelsForImageUpscale(settings, snapshot);
+    const imageMaskModels = modelsForImageMask(settings, snapshot);
     const videoModels = modelsForMediaKind(settings, snapshot, "video");
     const audioModels = modelsForMediaKind(settings, snapshot, "audio");
 
-    const image =
-      isMediaProviderConfigured(settings.server) &&
-      (settings.defaultImageModel.trim() !== "" || imageModels.length > 0 || !snapshot || snapshot.error !== null);
+    const image = mediaImageGenerateAvailable(settings, snapshot);
+    const imageUpscale = mediaImageUpscaleAvailable(settings, snapshot);
+    const imageMask = mediaImageMaskAvailable(settings, snapshot);
     const video =
       isMediaProviderConfigured(settings.videoServer) ||
       settings.defaultVideoModel.trim() !== "" ||
@@ -334,7 +363,19 @@ export class MediaGenService {
 
     const audio = mediaAudioAvailable(settings, snapshot);
 
-    return { configured: true, image, video, audio, imageModels, videoModels, audioModels };
+    return {
+      configured: true,
+      image,
+      imageUpscale,
+      imageMask,
+      video,
+      audio,
+      imageModels,
+      imageUpscaleModels,
+      imageMaskModels,
+      videoModels,
+      audioModels,
+    };
   }
 
   async discoverModels(overrideSettings?: MediaGenSettings): Promise<MediaModelsSnapshot> {
@@ -440,13 +481,21 @@ export class MediaGenService {
   }
 
   async startGeneration(input: MediaGenerateInput, context: MediaGenerationContext = {}): Promise<MediaGeneration> {
-    const prompt = input.prompt.trim();
-    if (!prompt) throw new Error("Prompt cannot be empty.");
+    const isFilterMode = input.kind === "image" && (input.mode === "upscale_image" || input.mode === "mask");
+    const prompt = (input.prompt ?? "").trim();
+    if (!isFilterMode && !prompt) throw new Error("Prompt cannot be empty.");
     const lyrics = input.lyrics?.trim() ?? "";
     if (input.kind === "audio" && !lyrics) throw new Error("Lyrics, or the words to speak, cannot be empty.");
 
     const settings = this.settings();
     const { endpoint, source } = this.resolveEndpoint(settings, input.kind);
+
+    if (input.kind === "image" && input.mode === "upscale_image" && endpoint.provider !== "openai") {
+      throw new Error("Image upscaling requires an OpenAI-compatible media server such as Radiance.");
+    }
+    if (input.kind === "image" && input.mode === "mask" && endpoint.provider !== "openai") {
+      throw new Error("Subject masks require an OpenAI-compatible media server such as Radiance.");
+    }
 
     const workspace = context.workspace ?? (input.workspaceId ? this.store.findWorkspace(input.workspaceId) : undefined);
     const conversation = context.conversation ?? (input.conversationId ? this.store.findConversation(input.conversationId) : undefined);
@@ -537,8 +586,49 @@ export class MediaGenService {
         : input.kind === "video"
           ? discoveredModel?.capabilities.videoFixedSteps
           : undefined;
-    if (fixedSteps !== undefined && fixedSteps > 0 && input.steps !== undefined && input.steps !== fixedSteps) {
+    if (!isFilterMode && fixedSteps !== undefined && fixedSteps > 0 && input.steps !== undefined && input.steps !== fixedSteps) {
       throw new Error(`Model ${model} uses a fixed step count of ${fixedSteps}.`);
+    }
+
+    if (mode === "upscale_image") {
+      if (input.scale !== undefined) {
+        if (!Number.isInteger(input.scale) || ![1, 2, 4, 8].includes(input.scale)) {
+          throw new Error("Upscale factor must be 1, 2, 4, or 8.");
+        }
+        const supportedScales = discoveredModel?.capabilities.upscaleScales;
+        if (supportedScales && supportedScales.length > 0 && !supportedScales.includes(input.scale)) {
+          throw new Error(`Model ${model} supports upscale scales ${supportedScales.join(", ")}.`);
+        }
+      }
+      if (input.outscale !== undefined) {
+        if (!Number.isFinite(input.outscale) || input.outscale <= 0 || input.outscale > 16) {
+          throw new Error("Target outscale must be greater than 0 and at most 16.");
+        }
+      }
+      if (input.creativity !== undefined) {
+        if (!Number.isInteger(input.creativity) || input.creativity < 0) {
+          throw new Error("Creativity level must be a non-negative integer.");
+        }
+        const levels = discoveredModel?.capabilities.upscaleLevels;
+        if (levels === 0) {
+          throw new Error(`Model ${model} does not support creativity levels.`);
+        }
+        if (levels !== undefined && levels > 0 && input.creativity >= levels) {
+          throw new Error(`Model ${model} creativity level must be between 0 and ${levels - 1}.`);
+        }
+      }
+    }
+
+    let maskBackground: "transparent" | "auto" | undefined;
+    if (mode === "mask") {
+      const requestedBg = input.background ?? "transparent";
+      if (requestedBg !== "transparent" && requestedBg !== "auto") {
+        throw new Error('Mask background must be "transparent" or "auto".');
+      }
+      if (requestedBg === "transparent" && input.outputFormat === "jpeg") {
+        throw new Error("JPEG does not support a transparent background. Use PNG or WebP.");
+      }
+      maskBackground = requestedBg;
     }
 
     const referenceImages: MediaBinaryAsset[] = [];
@@ -613,8 +703,16 @@ export class MediaGenService {
       }
     }
 
+    if (isFilterMode && referenceImages.length !== 1) {
+      throw new Error(
+        mode === "upscale_image"
+          ? "Image upscaling requires exactly one image."
+          : "Subject masking requires exactly one image.",
+      );
+    }
+
     const maxImageRefImages = discoveredModel?.capabilities.imageMaxRefImages;
-    if (input.kind === "image" && maxImageRefImages !== undefined && maxImageRefImages > 0 && referenceImages.length > maxImageRefImages) {
+    if (!isFilterMode && input.kind === "image" && maxImageRefImages !== undefined && maxImageRefImages > 0 && referenceImages.length > maxImageRefImages) {
       throw new Error(`Model ${model} accepts at most ${maxImageRefImages} reference ${maxImageRefImages === 1 ? "image" : "images"}.`);
     }
 
@@ -722,19 +820,22 @@ export class MediaGenService {
       negativePrompt: input.negativePrompt?.trim() || null,
       model,
       provider: endpoint.provider,
-      size: input.size?.trim() || null,
+      size: mode === "upscale_image" && input.outscale !== undefined ? null : input.size?.trim() || null,
       aspectRatio: input.aspectRatio?.trim() || null,
       seconds: input.seconds ?? null,
       steps: input.steps ?? null,
       guidanceScale: input.guidanceScale ?? null,
       seed: input.seed ?? null,
-      background: input.background ?? null,
+      background: mode === "mask" ? (maskBackground ?? "transparent") : (input.background ?? null),
       decoder: input.decoder?.trim() || null,
       latentUpscale: input.latentUpscale ?? null,
       ...(input.rebalance !== undefined && { rebalance: input.rebalance }),
       ...(input.sampler?.trim() && { sampler: input.sampler.trim() }),
       ...(input.upscaleRefineSteps !== undefined && { upscaleRefineSteps: input.upscaleRefineSteps }),
       ...(input.guideFrame !== undefined && { guideFrame: input.guideFrame }),
+      ...(mode === "upscale_image" && input.scale !== undefined && { scale: input.scale }),
+      ...(mode === "upscale_image" && input.outscale !== undefined && { outscale: input.outscale }),
+      ...(mode === "upscale_image" && input.creativity !== undefined && { creativity: input.creativity }),
       sourceMediaId,
       sourceLabel,
       remoteJobId: null,
@@ -1098,71 +1199,96 @@ export class MediaGenService {
           ? undefined
           : (initial.steps ?? undefined);
       const result =
-        endpoint.provider === "gemini"
-          ? await generateGeminiImage(
+        initial.mode === "upscale_image"
+          ? await upscaleOpenAIImage(
               endpoint,
               {
                 model: initial.model,
-                prompt: initial.prompt,
-                geminiMethod: discoveredModel?.geminiMethod,
-                referenceImages: referenceImages.length > 0 ? referenceImages : undefined,
-                mask,
-                size: initial.size ?? undefined,
-                aspectRatio: initial.aspectRatio ?? undefined,
-                negativePrompt: initial.negativePrompt ?? undefined,
-                seed: initial.seed ?? undefined,
+                image: referenceImages[0]!,
+                scale: initial.scale,
+                outscale: initial.outscale,
+                size: initial.outscale === undefined ? (initial.size ?? undefined) : undefined,
+                creativity: initial.creativity,
+                outputFormat: input.outputFormat,
               },
               reqOpts,
             )
-          : referenceImages.length > 0
-            ? await editOpenAIImage(
+          : initial.mode === "mask"
+            ? await maskOpenAIImage(
                 endpoint,
                 {
                   model: initial.model,
-                  prompt: initial.prompt,
-                  images: referenceImages,
-                  mask,
-                  size: initial.size ?? undefined,
-                  steps: effectiveSteps,
-                  guidanceScale: initial.guidanceScale ?? undefined,
-                  negativePrompt: initial.negativePrompt ?? undefined,
-                  seed: initial.seed ?? undefined,
-                  background: initial.background ?? undefined,
+                  image: referenceImages[0]!,
+                  background: initial.background === "auto" ? "auto" : "transparent",
                   outputFormat: input.outputFormat,
-                  rebalance: initial.rebalance,
                 },
-                {
-                  ...reqOpts,
-                  onPartial: (dataUrl, stepIndex) => {
-                    if (!this.stopped && this.activeControllers.has(initial.id)) {
-                      this.hub.broadcast({ type: "media.preview", id: initial.id, dataUrl, stepIndex });
-                    }
-                  },
-                },
+                reqOpts,
               )
-            : await generateOpenAIImage(
-                endpoint,
-                {
-                  model: initial.model,
-                  prompt: initial.prompt,
-                  size: initial.size ?? undefined,
-                  steps: effectiveSteps,
-                  guidanceScale: initial.guidanceScale ?? undefined,
-                  negativePrompt: initial.negativePrompt ?? undefined,
-                  seed: initial.seed ?? undefined,
-                  background: initial.background ?? undefined,
-                  outputFormat: input.outputFormat,
-                  rebalance: initial.rebalance,
-                },
-                {
-                  ...reqOpts,
-                  onPartial: (dataUrl, stepIndex) => {
-                    if (!this.stopped && this.activeControllers.has(initial.id)) {
-                      this.hub.broadcast({ type: "media.preview", id: initial.id, dataUrl, stepIndex });
-                    }
+            : endpoint.provider === "gemini"
+              ? await generateGeminiImage(
+                  endpoint,
+                  {
+                    model: initial.model,
+                    prompt: initial.prompt,
+                    geminiMethod: discoveredModel?.geminiMethod,
+                    referenceImages: referenceImages.length > 0 ? referenceImages : undefined,
+                    mask,
+                    size: initial.size ?? undefined,
+                    aspectRatio: initial.aspectRatio ?? undefined,
+                    negativePrompt: initial.negativePrompt ?? undefined,
+                    seed: initial.seed ?? undefined,
                   },
-                },
-              );
+                  reqOpts,
+                )
+              : referenceImages.length > 0
+                ? await editOpenAIImage(
+                    endpoint,
+                    {
+                      model: initial.model,
+                      prompt: initial.prompt,
+                      images: referenceImages,
+                      mask,
+                      size: initial.size ?? undefined,
+                      steps: effectiveSteps,
+                      guidanceScale: initial.guidanceScale ?? undefined,
+                      negativePrompt: initial.negativePrompt ?? undefined,
+                      seed: initial.seed ?? undefined,
+                      background: initial.background ?? undefined,
+                      outputFormat: input.outputFormat,
+                      rebalance: initial.rebalance,
+                    },
+                    {
+                      ...reqOpts,
+                      onPartial: (dataUrl, stepIndex) => {
+                        if (!this.stopped && this.activeControllers.has(initial.id)) {
+                          this.hub.broadcast({ type: "media.preview", id: initial.id, dataUrl, stepIndex });
+                        }
+                      },
+                    },
+                  )
+                : await generateOpenAIImage(
+                    endpoint,
+                    {
+                      model: initial.model,
+                      prompt: initial.prompt,
+                      size: initial.size ?? undefined,
+                      steps: effectiveSteps,
+                      guidanceScale: initial.guidanceScale ?? undefined,
+                      negativePrompt: initial.negativePrompt ?? undefined,
+                      seed: initial.seed ?? undefined,
+                      background: initial.background ?? undefined,
+                      outputFormat: input.outputFormat,
+                      rebalance: initial.rebalance,
+                    },
+                    {
+                      ...reqOpts,
+                      onPartial: (dataUrl, stepIndex) => {
+                        if (!this.stopped && this.activeControllers.has(initial.id)) {
+                          this.hub.broadcast({ type: "media.preview", id: initial.id, dataUrl, stepIndex });
+                        }
+                      },
+                    },
+                  );
 
       const latest = this.store.findMediaGeneration(initial.id);
       if (!latest || latest.state === "cancelled" || this.stopped) {
@@ -1177,6 +1303,7 @@ export class MediaGenService {
         ...latest,
         state: "ready",
         progress: 100,
+        ...(result.size !== undefined && { resultSize: result.size }),
         seed: result.seed ?? latest.seed,
         fileName,
         mimeType: result.mimeType,
@@ -1527,15 +1654,31 @@ export class MediaGenService {
   ): string {
     const explicit = requested?.trim();
     if (explicit) return explicit;
+    if (mode === "upscale_image") {
+      const configuredDefault = settings.defaultImageUpscaleModel.trim();
+      if (configuredDefault) return configuredDefault;
+      const upscalers = modelsForImageUpscale(settings, this.modelsSnapshot);
+      if (upscalers.length > 0) return upscalers[0]!.id;
+      throw new Error("No image upscaling model is configured or discovered.");
+    }
+    if (mode === "mask") {
+      const configuredDefault = settings.defaultMaskModel.trim();
+      if (configuredDefault) return configuredDefault;
+      const maskers = modelsForImageMask(settings, this.modelsSnapshot);
+      if (maskers.length > 0) return maskers[0]!.id;
+      throw new Error("No subject mask model is configured or discovered.");
+    }
     const configuredDefault = defaultMediaModel(settings, kind);
-    const discovered = (this.modelsSnapshot?.models ?? []).filter((model) => model.source === source && model.kinds.includes(kind));
-    const capable = discovered.filter((model) =>
+    const discovered =
       kind === "image"
-        ? model.capabilities.imageEdit !== false
+        ? modelsForImageGenerate(settings, this.modelsSnapshot)
+        : (this.modelsSnapshot?.models ?? []).filter((model) => model.source === source && model.kinds.includes(kind));
+    const capable =
+      kind === "image"
+        ? modelsForImageEdit(settings, this.modelsSnapshot)
         : kind === "video"
-          ? model.capabilities.videoImageCond !== false || model.capabilities.videoKeyframes === true
-          : true,
-    );
+          ? discovered.filter((model) => model.capabilities.videoImageCond !== false || model.capabilities.videoKeyframes === true)
+          : discovered;
     const needsReference = mode === "edit" || mode === "i2v";
     if (needsReference) {
       const defaultIsDiscovered = discovered.some((model) => model.id === configuredDefault);
@@ -1569,7 +1712,7 @@ export class MediaGenService {
     const file = this.mediaFile(mediaId, "main");
     if (!file) throw new Error(`Reference ${expectedKind} file is missing.`);
     const bytes = new Uint8Array(await readFile(file.path));
-    const maxBytes = maxAssetBytesOf(expectedKind);
+    const maxBytes = expectedKind === "image" ? MAX_MEDIA_LIBRARY_IMAGE_REF_BYTES : maxAssetBytesOf(expectedKind);
     if (bytes.byteLength > maxBytes) {
       throw new Error(`Reference ${expectedKind} exceeds the ${Math.round(maxBytes / (1024 * 1024))} MB limit.`);
     }
@@ -1678,7 +1821,7 @@ export class MediaGenService {
   }
 
   private availabilityKey(availability: MediaAvailability): string {
-    return `${availability.configured ? 1 : 0}:${availability.image ? 1 : 0}:${availability.video ? 1 : 0}:${availability.audio ? 1 : 0}`;
+    return `${availability.configured ? 1 : 0}:${availability.image ? 1 : 0}:${availability.imageUpscale ? 1 : 0}:${availability.imageMask ? 1 : 0}:${availability.video ? 1 : 0}:${availability.audio ? 1 : 0}`;
   }
 
   private emitAvailabilityIfChanged(): void {

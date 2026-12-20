@@ -102,11 +102,18 @@ export type FileVoiceSettings = Omit<VoiceSettings, "recognition" | "voiceModel"
 
 export type FileMediaProviderEndpoint = Omit<MediaProviderEndpoint, "apiKey"> & { apiKey?: string | NeedsValue };
 
-export type FileMediaGenSettings = Omit<MediaGenSettings, "server" | "videoServer" | "defaultAudioModel"> & {
+export type FileMediaGenSettings = Omit<
+  MediaGenSettings,
+  "server" | "videoServer" | "defaultAudioModel" | "defaultImageUpscaleModel" | "defaultMaskModel"
+> & {
   server: FileMediaProviderEndpoint | null;
   videoServer: FileMediaProviderEndpoint | null;
   /** Absent in files written before Mirador made sound. */
   defaultAudioModel?: string;
+  /** Absent in files written before image upscaling was added. */
+  defaultImageUpscaleModel?: string;
+  /** Absent in files written before subject masking was added. */
+  defaultMaskModel?: string;
 };
 
 export interface FilePreferences {

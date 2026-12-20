@@ -85,6 +85,8 @@ const host = new TestHost();
 let radianceHasVideo = false;
 let radianceHasMusic = false;
 let radianceHasMiniMaxH3 = false;
+let radianceHasUpscale = false;
+let radianceHasMask = false;
 let radianceVideoImageCond = true;
 let radianceVideoKeyframes = true;
 let radianceImageMaxRefImages = 1;
@@ -95,6 +97,8 @@ let radianceVideoMaxRefImages = 0;
 let radianceVideoCounter = 0;
 const radianceVideoPolls = new Map<string, number>();
 const radianceRequests: { method: string; path: string; body?: unknown }[] = [];
+const radianceEditForms: Record<string, string>[] = [];
+const radianceMaskForms: Record<string, string>[] = [];
 
 const radianceServer = createServer(async (request, response) => {
   const url = new URL(request.url ?? "/", "http://127.0.0.1");
@@ -148,6 +152,37 @@ const radianceServer = createServer(async (request, response) => {
       });
     }
     if (radianceHasMusic) data.push({ id: "minimax-music3", capabilities: { audio_generation: true } });
+    if (radianceHasUpscale) {
+      data.push({
+        id: "kandinsky-imagesr",
+        capabilities: {
+          image_generation: false,
+          image_upscale: true,
+          upscale_scales: [1, 2, 4],
+          upscale_scale: 2,
+          upscale_levels: 3,
+          upscale_default_level: 1,
+        },
+      });
+      data.push({
+        id: "esrgan-x4",
+        capabilities: {
+          image_generation: false,
+          image_upscale: true,
+          upscale_scales: [4],
+          upscale_levels: 0,
+        },
+      });
+    }
+    if (radianceHasMask) {
+      data.push({
+        id: "u2netp",
+        capabilities: {
+          image_generation: false,
+          image_mask: true,
+        },
+      });
+    }
     return sendJson(response, { object: "list", data });
   }
 
@@ -186,8 +221,40 @@ const radianceServer = createServer(async (request, response) => {
     const raw = await readBody(request);
     const contentType = request.headers["content-type"] ?? "";
     const form = await new Response(new Uint8Array(raw), { headers: { "content-type": contentType } }).formData();
+    const record: Record<string, string> = {};
+    for (const [k, v] of form.entries()) record[k] = typeof v === "string" ? v : `[file:${(v as File).name}]`;
+    radianceEditForms.push(record);
     radianceRequests.push({ method, path: url.pathname, body: [...form.keys()] });
+    if (record.model === "kandinsky-imagesr" || record.model === "esrgan-x4") {
+      return sendJson(response, {
+        created: 1,
+        model: record.model,
+        data: [{ b64_json: PNG_B64 }],
+        output_format: record.output_format ?? "png",
+        size: "2048x2048",
+        ...(record.scale ? { scale: Number(record.scale) } : {}),
+        ...(record.creativity ? { creativity: Number(record.creativity) } : {}),
+      });
+    }
     return sendJson(response, { data: [{ b64_json: PNG_B64 }] });
+  }
+
+  if (method === "POST" && url.pathname === "/v1/images/mask") {
+    const raw = await readBody(request);
+    const contentType = request.headers["content-type"] ?? "";
+    const form = await new Response(new Uint8Array(raw), { headers: { "content-type": contentType } }).formData();
+    const record: Record<string, string> = {};
+    for (const [k, v] of form.entries()) record[k] = typeof v === "string" ? v : `[file:${(v as File).name}]`;
+    radianceMaskForms.push(record);
+    radianceRequests.push({ method, path: url.pathname, body: [...form.keys()] });
+    return sendJson(response, {
+      created: 1,
+      model: record.model ?? "u2netp",
+      data: [{ b64_json: PNG_B64 }],
+      output_format: record.output_format ?? "png",
+      background: record.background ?? "transparent",
+      size: "1024x1024",
+    });
   }
 
   if (method === "POST" && url.pathname === "/v1/videos") {
@@ -1223,6 +1290,212 @@ test.describe.serial("Media generation workflows", () => {
     radianceImageRebalance = [];
     radianceVideoSamplers = [];
     radianceVideoMaxRefImages = 0;
+    errors.assertNone();
+  });
+
+  test("upscalers and subject masks: discovery, Studio tabs, one-click chaining, and /upscale & /mask slash commands", async ({ page }) => {
+    test.setTimeout(120_000);
+    const errors = watchErrors(page);
+    await signIn(page, host);
+    await page.goto(conversationUrl);
+
+    radianceRequests.length = 0;
+    radianceEditForms.length = 0;
+    radianceMaskForms.length = 0;
+    radianceHasVideo = false;
+    radianceHasMiniMaxH3 = false;
+    radianceHasMusic = false;
+    radianceHasUpscale = true;
+    radianceHasMask = true;
+
+    const settings = await openSettings(page, "Media");
+    await settings.getByRole("radiogroup", { name: "Provider", exact: true }).getByRole("radio", { name: /OpenAI-compatible/ }).click();
+    await settings.locator("#media-primary-url").fill(serverOrigin(radianceServer));
+    const separateVideo = settings.getByRole("checkbox", { name: /Use a separate server for video/ });
+    if (await separateVideo.isChecked()) await separateVideo.uncheck();
+    await settings.getByRole("button", { name: "Test & discover models" }).click();
+    await expect(settings.locator(".media-settings-models").getByText("kandinsky-imagesr")).toBeVisible();
+    await expect(settings.locator(".media-settings-models").getByText("u2netp")).toBeVisible();
+    await expect(settings.getByText("Default image upscaler")).toBeVisible();
+    await expect(settings.getByText("Default subject mask model")).toBeVisible();
+    const saveButton = settings.getByRole("button", { name: "Save", exact: true });
+    if (await saveButton.isEnabled()) {
+      await saveButton.click();
+      await expect(settings.getByRole("status")).toHaveText("Saved.");
+    }
+    await settings.getByRole("button", { name: "Close" }).click();
+
+    const canvas = page.locator(".canvas-panel:visible");
+    const mediaTab = canvas.getByRole("button", { name: "Media", exact: true });
+    const studio = canvas.locator(".media-studio");
+    if (!(await studio.isVisible().catch(() => false))) await mediaTab.click();
+    await expect(studio).toBeVisible();
+    await studio.getByRole("button", { name: "Refresh", exact: true }).click();
+    await expect(studio.getByRole("button", { name: "Refresh", exact: true })).toBeEnabled();
+
+    // Upscale and Mask sub-mode tabs appear under Image.
+    const submodes = studio.getByRole("tablist", { name: "Generation mode" });
+    await expect(submodes.getByRole("tab", { name: "Upscale", exact: true })).toBeVisible();
+    await expect(submodes.getByRole("tab", { name: "Mask", exact: true })).toBeVisible();
+
+    // Generate a base image with explicit 1024x1024 size first so we verify size does NOT leak into Upscale.
+    await submodes.getByRole("tab", { name: "Generate", exact: true }).click();
+    const paramsBtn = studio.getByRole("button", { name: /Parameters/ });
+    if ((await paramsBtn.getAttribute("aria-expanded")) !== "true") await paramsBtn.click();
+    await studio.locator(".media-studio-param", { hasText: "Size" }).locator("select").selectOption("1024x1024");
+    await studio.locator(".media-studio-prompt").fill("base portrait");
+    await studio.getByRole("button", { name: "Generate", exact: true }).click();
+    await expect(studio.locator(".media-studio-stage-card")).toHaveAttribute("data-media-state", "ready", { timeout: 20_000 });
+    expect(radianceRequests.filter((r) => r.method === "POST" && r.path === "/v1/images/generations").at(-1)?.body).toMatchObject({
+      size: "1024x1024",
+    });
+
+    // One-click Upscale button switches to upscale_image mode without prompt box, clears leaked size, and preloads the image.
+    await studio.locator(".media-studio-stage-card").getByRole("button", { name: "Upscale", exact: true }).click();
+    await expect(submodes.getByRole("tab", { name: "Upscale", exact: true })).toHaveAttribute("aria-selected", "true");
+    await expect(studio.locator(".media-studio-prompt")).toHaveCount(0);
+    await expect(studio.locator(".media-studio-dropzone.has-image")).toBeVisible();
+    await expect(studio.locator(".media-studio-param", { hasText: "Target size" }).locator("input")).toHaveValue("");
+    await studio.locator(".media-studio-param", { hasText: "Scale" }).locator("select").selectOption("2");
+    await studio.locator(".media-studio-param", { hasText: "Creativity" }).locator("select").selectOption("1");
+    await studio.locator(".media-studio-submit-row").getByRole("button", { name: "Upscale", exact: true }).click();
+    await expect.poll(() => radianceEditForms.length).toBe(1);
+    expect(radianceEditForms[0]).toMatchObject({
+      model: "kandinsky-imagesr",
+      scale: "2",
+      creativity: "1",
+    });
+    expect(radianceEditForms[0]?.size).toBeUndefined();
+    expect(radianceEditForms[0]?.prompt).toBeUndefined();
+    expect(radianceEditForms[0]?.stream).toBeUndefined();
+    expect(radianceEditForms[0]?.n).toBeUndefined();
+    await expect(studio.locator(".media-studio-stage-card")).toHaveAttribute("data-media-state", "ready", { timeout: 20_000 });
+    await expect(studio.locator(".media-studio-stage-card")).toContainText("Image upscale");
+    await expect(studio.locator(".media-studio-stage-card")).toContainText("2×");
+    await expect(studio.locator(".media-studio-stage-card")).toContainText("Level 1");
+    await expect(studio.locator(".media-studio-stage-card")).toContainText("2048x2048");
+
+    // Switching upscaler model from kandinsky-imagesr ([1,2,4], level 3) to esrgan-x4 ([4], level 0) clears stale scale=2 & creativity=2.
+    const modelSelect = studio.locator(".media-studio-model-row select").first();
+    await studio.locator(".media-studio-param", { hasText: "Scale" }).locator("select").selectOption("2");
+    await studio.locator(".media-studio-param", { hasText: "Creativity" }).locator("select").selectOption("2");
+    await modelSelect.selectOption("esrgan-x4");
+    await expect(studio.locator(".media-studio-param", { hasText: "Scale" }).locator("select")).toHaveValue("");
+    await expect(studio.locator(".media-studio-param", { hasText: "Creativity" })).toHaveCount(0);
+    await studio.locator(".media-studio-submit-row").getByRole("button", { name: "Upscale", exact: true }).click();
+    await expect.poll(() => radianceEditForms.length).toBe(2);
+    expect(radianceEditForms[1]).toMatchObject({ model: "esrgan-x4" });
+    expect(radianceEditForms[1]?.scale).toBeUndefined();
+    expect(radianceEditForms[1]?.creativity).toBeUndefined();
+    await expect(studio.locator(".media-studio-stage-card")).toHaveAttribute("data-media-state", "ready", { timeout: 20_000 });
+    await modelSelect.selectOption("kandinsky-imagesr");
+
+    // One-click Cut out button switches to mask mode, sends background=transparent and then background=auto.
+    await studio.locator(".media-studio-stage-card").getByRole("button", { name: "Cut out", exact: true }).click();
+    await expect(submodes.getByRole("tab", { name: "Mask", exact: true })).toHaveAttribute("aria-selected", "true");
+    await expect(studio.locator(".media-studio-prompt")).toHaveCount(0);
+    // JPEG is hidden for transparent cutouts.
+    await expect(studio.locator(".media-studio-param", { hasText: "Output format" }).locator("select option[value='jpeg']")).toHaveCount(0);
+    await studio.locator(".media-studio-submit-row").getByRole("button", { name: "Cut out subject", exact: true }).click();
+    await expect.poll(() => radianceMaskForms.length).toBe(1);
+    expect(radianceMaskForms[0]).toMatchObject({
+      model: "u2netp",
+      background: "transparent",
+      response_format: "b64_json",
+    });
+    await expect(studio.locator(".media-studio-stage-card")).toHaveAttribute("data-media-state", "ready", { timeout: 20_000 });
+    await expect(studio.locator(".media-studio-stage-card")).toContainText("Subject cutout");
+
+    // Switch to Subject mask (auto): JPEG becomes available and background=auto is sent.
+    await studio.getByRole("radio", { name: "Subject mask", exact: true }).click();
+    await expect(studio.locator(".media-studio-param", { hasText: "Output format" }).locator("select option[value='jpeg']")).toHaveCount(1);
+    await studio.locator(".media-studio-submit-row").getByRole("button", { name: "Create mask", exact: true }).click();
+    await expect.poll(() => radianceMaskForms.length).toBe(2);
+    expect(radianceMaskForms[1]).toMatchObject({
+      model: "u2netp",
+      background: "auto",
+      response_format: "b64_json",
+    });
+    await expect(studio.locator(".media-studio-stage-card")).toHaveAttribute("data-media-state", "ready", { timeout: 20_000 });
+    await expect(studio.locator(".media-studio-stage-card")).toContainText("Subject mask");
+
+    // Bare /upscale opens Media Studio in upscale_image mode without starting an agent turn.
+    const composer = page.locator(".composer:visible textarea");
+    await composer.fill("/upscale");
+    await composer.press("Enter");
+    await expect(studio).toBeVisible();
+    await expect(submodes.getByRole("tab", { name: "Upscale", exact: true })).toHaveAttribute("aria-selected", "true");
+    await expect(page.locator(".timeline:visible .message.user")).toHaveCount(0);
+
+    // Slash commands without an attached image and with args show a clear inline notice.
+    await composer.fill("/upscale scale=4");
+    await composer.press("Enter");
+    await expect(page.locator(".composer-problem:visible")).toContainText("Attach an image");
+    await expect(page.locator(".timeline:visible .message.user")).toHaveCount(0);
+
+    // Attach the image to chat and run /upscale and /mask slash commands.
+    await studio.locator(".media-studio-stage-card").getByRole("button", { name: "Attach to chat", exact: true }).click();
+    await expect(composer).toHaveValue(/\[Image #1\]/);
+    const token1 = (await composer.inputValue()).trim();
+    await composer.fill(`/mask bg=opaque ${token1}`);
+    await composer.press("Enter");
+    await expect(page.locator(".composer-problem:visible")).toContainText('"transparent" or "auto"');
+    await expect(page.locator(".timeline:visible .message.user")).toHaveCount(0);
+
+    await composer.fill(`/upscale scale=4 creativity=2 ${token1}`);
+    await composer.press("Enter");
+    await expect.poll(() => radianceEditForms.length).toBe(3);
+    expect(radianceEditForms[2]).toMatchObject({
+      model: "kandinsky-imagesr",
+      scale: "4",
+      creativity: "2",
+    });
+    expect(radianceEditForms[2]?.prompt).toBeUndefined();
+    await expect(page.locator(".timeline:visible .message.user")).toHaveCount(0);
+
+    // The /upscale result opens on the canvas with one-click chaining buttons too.
+    const canvasMedia = canvas.locator(".media-canvas-view");
+    await expect(canvasMedia).toHaveAttribute("data-media-state", "ready", { timeout: 20_000 });
+    await expect(canvasMedia).toContainText("Image upscale");
+    await expect(canvasMedia).toContainText("4×");
+    await expect(canvasMedia).toContainText("Level 2");
+    await expect(canvasMedia.getByRole("button", { name: "Upscale", exact: true })).toBeVisible();
+    await expect(canvasMedia.getByRole("button", { name: "Cut out", exact: true })).toBeVisible();
+
+    // Click Upscale directly inside .media-canvas-view -> opens Media Studio in Upscale mode with the image loaded.
+    await canvasMedia.getByRole("button", { name: "Upscale", exact: true }).click();
+    await expect(studio).toBeVisible();
+    await expect(submodes.getByRole("tab", { name: "Upscale", exact: true })).toHaveAttribute("aria-selected", "true");
+    await expect(studio.locator(".media-studio-dropzone.has-image")).toBeVisible();
+
+    // Toggle Media tab off to return to .media-canvas-view, then click Cut out directly inside .media-canvas-view.
+    await mediaTab.click();
+    await expect(canvasMedia).toBeVisible();
+    await canvasMedia.getByRole("button", { name: "Cut out", exact: true }).click();
+    await expect(studio).toBeVisible();
+    await expect(submodes.getByRole("tab", { name: "Mask", exact: true })).toHaveAttribute("aria-selected", "true");
+    await expect(studio.locator(".media-studio-dropzone.has-image")).toBeVisible();
+
+    // Toggle Media tab off again, attach from the canvas view, and run /mask bg=auto.
+    await mediaTab.click();
+    await expect(canvasMedia).toBeVisible();
+    await canvasMedia.getByRole("button", { name: "Attach to chat", exact: true }).click();
+    await expect(composer).toHaveValue(/\[Image #\d+\]/);
+    const token2 = (await composer.inputValue()).trim();
+    await composer.fill(`/mask bg=auto ${token2}`);
+    await composer.press("Enter");
+    await expect.poll(() => radianceMaskForms.length).toBe(3);
+    expect(radianceMaskForms[2]).toMatchObject({
+      model: "u2netp",
+      background: "auto",
+      response_format: "b64_json",
+    });
+    await expect(canvasMedia).toHaveAttribute("data-media-state", "ready", { timeout: 20_000 });
+    await expect(canvasMedia).toContainText("Subject mask");
+    await expect(page.locator(".timeline:visible .message.user")).toHaveCount(0);
+
+    radianceHasUpscale = false;
+    radianceHasMask = false;
     errors.assertNone();
   });
 });

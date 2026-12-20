@@ -91,6 +91,8 @@ describe("Store media generation settings and records", () => {
       server: { provider: "openai", url: "http://127.0.0.1:8080/v1", apiKey: "sk-img" },
       videoServer: { provider: "gemini", url: "", apiKey: "AIza-vid" },
       defaultImageModel: "flux-1",
+      defaultImageUpscaleModel: "kandinsky-imagesr",
+      defaultMaskModel: "u2netp",
       defaultVideoModel: "veo-2",
       defaultAudioModel: "minimax-music3",
     };
@@ -139,6 +141,8 @@ describe("Store media generation settings and records", () => {
       server: { provider: "openai", url: "https://user:pass@media.test/v1", apiKey: "sk-mine" },
       videoServer: { provider: "gemini", url: "", apiKey: "AIza-vid" },
       defaultImageModel: "img-model",
+      defaultImageUpscaleModel: "upscale-model",
+      defaultMaskModel: "mask-model",
       defaultVideoModel: "vid-model",
       defaultAudioModel: "music-model",
     });
@@ -148,6 +152,8 @@ describe("Store media generation settings and records", () => {
       server: { provider: "openai", url: "https://media.test/v1", apiKey: { needsValue: true } },
       videoServer: { provider: "gemini", url: "", apiKey: { needsValue: true } },
       defaultImageModel: "img-model",
+      defaultImageUpscaleModel: "upscale-model",
+      defaultMaskModel: "mask-model",
       defaultVideoModel: "vid-model",
       defaultAudioModel: "music-model",
     });
@@ -162,6 +168,8 @@ describe("Store media generation settings and records", () => {
       server: { provider: "openai", url: "https://media.test/v1", apiKey: "sk-existing" },
       videoServer: { provider: "gemini", url: "https://other.test/v1beta", apiKey: "AIza-other" },
       defaultImageModel: "",
+      defaultImageUpscaleModel: "",
+      defaultMaskModel: "",
       defaultVideoModel: "",
       defaultAudioModel: "",
     });
@@ -173,6 +181,8 @@ describe("Store media generation settings and records", () => {
             server: { provider: "openai", url: "https://media.test/v1", apiKey: { needsValue: true } },
             videoServer: { provider: "gemini", url: "", apiKey: { needsValue: true } },
             defaultImageModel: "img-model",
+            defaultImageUpscaleModel: "upscale-model",
+            defaultMaskModel: "mask-model",
             defaultVideoModel: "vid-model",
             defaultAudioModel: "music-model",
           },
@@ -183,6 +193,8 @@ describe("Store media generation settings and records", () => {
       server: { provider: "openai", url: "https://media.test/v1", apiKey: "sk-existing" },
       videoServer: { provider: "gemini", url: "", apiKey: "" },
       defaultImageModel: "img-model",
+      defaultImageUpscaleModel: "upscale-model",
+      defaultMaskModel: "mask-model",
       defaultVideoModel: "vid-model",
       defaultAudioModel: "music-model",
     });
@@ -202,6 +214,8 @@ describe("Store media generation settings and records", () => {
       }),
     );
     expect(older.mediaGenSettings().defaultAudioModel).toBe("");
+    expect(older.mediaGenSettings().defaultImageUpscaleModel).toBe("");
+    expect(older.mediaGenSettings().defaultMaskModel).toBe("");
   });
 });
 

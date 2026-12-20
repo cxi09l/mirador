@@ -5,8 +5,15 @@ import {
   isMediaGenConfigured,
   isMediaProviderConfigured,
   mediaImageEditAvailable,
+  mediaImageGenerateAvailable,
+  mediaImageMaskAvailable,
   mediaImageToVideoAvailable,
+  mediaImageUpscaleAvailable,
   mediaKindOfMode,
+  modelsForImageEdit,
+  modelsForImageGenerate,
+  modelsForImageMask,
+  modelsForImageUpscale,
   modelsForMediaKind,
   type DiscoveredMediaModel,
   type MediaGenerateInput,
@@ -21,7 +28,7 @@ import { randomId } from "../shared/random-id.ts";
 import { besideThePage, connection } from "./connection.ts";
 import { hostErrorText, refusalText } from "./host-error.ts";
 import { t } from "./i18n/index.ts";
-import { extractVideoFrame, mediaDownloadName } from "./MediaCanvasView.tsx";
+import { extractVideoFrame, mediaDisplayLabel, mediaDownloadName } from "./MediaCanvasView.tsx";
 import { problemText } from "./problem-text.ts";
 import { isMac } from "./shortcuts.ts";
 import { attachImagesToComposer } from "./tab-handoffs.ts";
@@ -138,6 +145,24 @@ const isValidRebalanceSelection = (value: string, options: (boolean | string)[] 
 
 const isValidSamplerSelection = (value: string, options: string[] | undefined): boolean =>
   value !== "" && Boolean(options && options.length > 1 && options.includes(value));
+
+const isValidUpscaleScaleSelection = (value: string, scales: number[] | undefined): boolean => {
+  if (value.trim() === "") return false;
+  const num = Number(value);
+  return Number.isInteger(num) && (scales ?? [1, 2, 4, 8]).includes(num);
+};
+
+const isValidCreativitySelection = (value: string, levels: number | undefined): boolean => {
+  if (value.trim() === "") return false;
+  const num = Number(value);
+  return Boolean(levels !== undefined && levels > 0 && Number.isInteger(num) && num >= 0 && num < levels);
+};
+
+const modelPoolOfMode = (m: MediaGenerationMode): string => {
+  if (m === "upscale_image") return "upscale";
+  if (m === "mask") return "mask";
+  return mediaKindOfMode(m);
+};
 
 const toReferenceItem = (item: ImageInputValue): MediaReferenceItem | null => {
   if (item.mediaId) return { mediaId: item.mediaId };
@@ -657,10 +682,14 @@ function StageViewer({
   workspaceId,
   onAnimate,
   onEdit,
+  onUpscale,
+  onMask,
   onReuse,
   onDeleted,
   canEditImage,
   canAnimateImage,
+  canUpscaleImage,
+  canMaskImage,
 }: {
   generation: MediaGeneration;
   livePreview?: string;
@@ -668,10 +697,14 @@ function StageViewer({
   workspaceId?: string;
   onAnimate: (gen: MediaGeneration) => void;
   onEdit: (gen: MediaGeneration) => void;
+  onUpscale: (gen: MediaGeneration) => void;
+  onMask: (gen: MediaGeneration) => void;
   onReuse: (gen: MediaGeneration) => void;
   onDeleted: (id: string) => void;
   canEditImage: boolean;
   canAnimateImage: boolean;
+  canUpscaleImage: boolean;
+  canMaskImage: boolean;
 }) {
   const mediaWords = t.canvas.media;
   const videoRef = useRef<HTMLVideoElement>(null);
@@ -815,8 +848,13 @@ function StageViewer({
     onDeleted(generation.id);
   };
 
+  const displayLabel = mediaDisplayLabel(generation);
   const chips: string[] = [generation.model];
-  if (generation.size) chips.push(generation.size);
+  if (generation.outscale !== undefined) chips.push(`${generation.outscale}×`);
+  else if (generation.scale !== undefined) chips.push(`${generation.scale}×`);
+  if (generation.creativity !== undefined) chips.push(words.creativityChip(generation.creativity));
+  const displaySize = generation.resultSize ?? generation.size;
+  if (displaySize) chips.push(displaySize);
   else if (generation.aspectRatio) chips.push(generation.aspectRatio);
   if (generation.kind !== "image" && generation.seconds !== null) {
     chips.push(generation.seconds === "auto" ? words.auto : words.seconds(generation.seconds));
@@ -848,7 +886,7 @@ function StageViewer({
         )}
 
         {generation.state === "ready" && generation.kind === "image" && (
-          <img className="media-canvas-image" src={mediaUrl} alt={generation.prompt} />
+          <img className="media-canvas-image" src={mediaUrl} alt={displayLabel} />
         )}
 
         {generation.state === "ready" && generation.kind === "video" && (
@@ -875,7 +913,7 @@ function StageViewer({
       </div>
 
       <div className="media-canvas-details">
-        {generation.prompt && <p className="media-canvas-prompt">{generation.prompt}</p>}
+        <p className="media-canvas-prompt">{displayLabel}</p>
         {generation.lyrics && <p className="media-canvas-lyrics">{generation.lyrics}</p>}
         <div className="media-canvas-chips">
           {chips.map((chip) => (
@@ -927,6 +965,16 @@ function StageViewer({
               {canEditImage && (
                 <button type="button" className="media-canvas-btn" onClick={() => onEdit(generation)}>
                   {mediaWords.editImage}
+                </button>
+              )}
+              {canUpscaleImage && (
+                <button type="button" className="media-canvas-btn" onClick={() => onUpscale(generation)}>
+                  {mediaWords.upscaleImage}
+                </button>
+              )}
+              {canMaskImage && (
+                <button type="button" className="media-canvas-btn" onClick={() => onMask(generation)}>
+                  {mediaWords.cutOutSubject}
                 </button>
               )}
             </>
@@ -1004,12 +1052,17 @@ export function MediaStudio({
   onPopOut,
 }: MediaStudioProps) {
   const configured = isMediaGenConfigured(settings);
-  const imageAvailable = isMediaProviderConfigured(settings.server);
+  const imageGenerateAvailable = mediaImageGenerateAvailable(settings, models);
+  const imageUpscaleAvailable = mediaImageUpscaleAvailable(settings, models);
+  const imageMaskAvailable = mediaImageMaskAvailable(settings, models);
+  const imageTabAvailable = imageGenerateAvailable || imageUpscaleAvailable || imageMaskAvailable;
   const audioAvailable = activeMediaEndpointSource(settings, "audio") !== null;
-  const [mode, setMode] = useState<MediaGenerationMode>(() => (imageAvailable ? "generate" : "t2v"));
+  const [mode, setMode] = useState<MediaGenerationMode>(() =>
+    imageGenerateAvailable ? "generate" : imageUpscaleAvailable ? "upscale_image" : imageMaskAvailable ? "mask" : "t2v",
+  );
   const kind = mediaKindOfMode(mode);
   const lastSubModeRef = useRef<Record<MediaKind, MediaGenerationMode>>({
-    image: "generate",
+    image: imageGenerateAvailable ? "generate" : imageUpscaleAvailable ? "upscale_image" : imageMaskAvailable ? "mask" : "generate",
     video: "t2v",
     audio: "t2a",
   });
@@ -1060,7 +1113,11 @@ export function MediaStudio({
   const [guidance, setGuidance] = useState("");
   const [seed, setSeed] = useState("");
   const [background, setBackground] = useState<"auto" | "transparent" | "opaque">("auto");
+  const [maskBackground, setMaskBackground] = useState<"transparent" | "auto">("transparent");
   const [outputFormat, setOutputFormat] = useState<"png" | "webp" | "jpeg">("png");
+  const [upscaleScale, setUpscaleScale] = useState("");
+  const [outscale, setOutscale] = useState("");
+  const [creativity, setCreativity] = useState("");
   const [rebalance, setRebalance] = useState("");
   const [decoder, setDecoder] = useState<"default" | "vae" | "diffusion">("default");
   const [sampler, setSampler] = useState("");
@@ -1111,17 +1168,24 @@ export function MediaStudio({
     }
   }, [intent, mode]);
 
+  const isUpscaleMode = mode === "upscale_image";
+  const isMaskMode = mode === "mask";
+  const isFilterMode = isUpscaleMode || isMaskMode;
+
   const sourceModelsForKind = useMemo(() => modelsForMediaKind(settings, models, kind), [settings, models, kind]);
   const modelsForKind = useMemo(() => {
-    if (mode === "edit") return sourceModelsForKind.filter((model) => model.capabilities.imageEdit !== false);
+    if (mode === "generate") return modelsForImageGenerate(settings, models);
+    if (mode === "edit") return modelsForImageEdit(settings, models);
+    if (mode === "upscale_image") return modelsForImageUpscale(settings, models);
+    if (mode === "mask") return modelsForImageMask(settings, models);
     if (mode === "i2v") {
       return sourceModelsForKind.filter(
         (model) => model.capabilities.videoImageCond !== false || model.capabilities.videoKeyframes === true,
       );
     }
     return sourceModelsForKind;
-  }, [mode, sourceModelsForKind]);
-  const editTabDisabled = !(kind === "image" && customModelMode) && !mediaImageEditAvailable(settings, models);
+  }, [mode, settings, models, sourceModelsForKind]);
+  const editTabDisabled = !((mode === "generate" || mode === "edit") && customModelMode) && !mediaImageEditAvailable(settings, models);
   const i2vTabDisabled = !(kind === "video" && customModelMode) && !mediaImageToVideoAvailable(settings, models);
 
   useEffect(() => {
@@ -1131,33 +1195,58 @@ export function MediaStudio({
   }, [customModelMode, modelValue, modelsForKind]);
 
   useEffect(() => {
-    if (!imageAvailable && kind === "image") {
+    if (!imageTabAvailable && kind === "image") {
       switchMode("t2v");
     } else if (!audioAvailable && kind === "audio") {
-      switchMode(imageAvailable ? "generate" : "t2v");
-    } else if (mode === "edit" && editTabDisabled) {
-      switchMode("generate");
+      switchMode(imageGenerateAvailable ? "generate" : imageUpscaleAvailable ? "upscale_image" : imageMaskAvailable ? "mask" : "t2v");
+    } else if (mode === "generate" && !imageGenerateAvailable) {
+      switchMode(imageUpscaleAvailable ? "upscale_image" : imageMaskAvailable ? "mask" : "t2v");
+    } else if (mode === "edit" && (!imageGenerateAvailable || editTabDisabled)) {
+      switchMode(imageGenerateAvailable ? "generate" : imageUpscaleAvailable ? "upscale_image" : imageMaskAvailable ? "mask" : "t2v");
+    } else if (mode === "upscale_image" && !imageUpscaleAvailable) {
+      switchMode(imageGenerateAvailable ? "generate" : imageMaskAvailable ? "mask" : "t2v");
+    } else if (mode === "mask" && !imageMaskAvailable) {
+      switchMode(imageGenerateAvailable ? "generate" : imageUpscaleAvailable ? "upscale_image" : "t2v");
     } else if (mode === "i2v" && i2vTabDisabled) {
       switchMode("t2v");
     }
-  }, [imageAvailable, audioAvailable, kind, mode, editTabDisabled, i2vTabDisabled]);
+  }, [
+    imageTabAvailable,
+    imageGenerateAvailable,
+    imageUpscaleAvailable,
+    imageMaskAvailable,
+    audioAvailable,
+    kind,
+    mode,
+    editTabDisabled,
+    i2vTabDisabled,
+  ]);
 
-  const configuredDefaultModel = defaultMediaModel(settings, kind);
-  const needsReference = mode === "edit" || mode === "i2v";
+  const configuredDefaultModel =
+    mode === "upscale_image"
+      ? settings.defaultImageUpscaleModel.trim()
+      : mode === "mask"
+        ? settings.defaultMaskModel.trim()
+        : defaultMediaModel(settings, kind);
+  const needsReference = mode === "edit" || mode === "i2v" || isFilterMode;
   const activeModelObj = useMemo(() => {
     const requested = modelValue.trim();
     if (requested) return sourceModelsForKind.find((model) => model.id === requested) ?? null;
     const defaultModel = configuredDefaultModel ? sourceModelsForKind.find((model) => model.id === configuredDefaultModel) : undefined;
+    if (isFilterMode) {
+      if (configuredDefaultModel) return modelsForKind.find((model) => model.id === configuredDefaultModel) ?? defaultModel ?? null;
+      return modelsForKind[0] ?? null;
+    }
     if (needsReference) {
       if (configuredDefaultModel) {
         if (!defaultModel) return null;
         if (modelsForKind.some((model) => model.id === configuredDefaultModel)) return defaultModel;
       }
-      return modelsForKind[0] ?? defaultModel ?? sourceModelsForKind[0] ?? null;
+      return modelsForKind[0] ?? defaultModel ?? null;
     }
     if (configuredDefaultModel) return modelsForKind.find((model) => model.id === configuredDefaultModel) ?? null;
     return modelsForKind[0] ?? null;
-  }, [modelsForKind, sourceModelsForKind, modelValue, configuredDefaultModel, needsReference]);
+  }, [modelsForKind, sourceModelsForKind, modelValue, configuredDefaultModel, needsReference, isFilterMode]);
 
   const effectiveProvider =
     activeModelObj?.provider ??
@@ -1196,7 +1285,7 @@ export function MediaStudio({
     const q = search.trim().toLowerCase();
     return generations.filter((gen) => {
       if (filter !== "all" && gen.kind !== filter) return false;
-      if (q && !gen.prompt.toLowerCase().includes(q) && !gen.model.toLowerCase().includes(q)) return false;
+      if (q && !gen.prompt.toLowerCase().includes(q) && !mediaDisplayLabel(gen).toLowerCase().includes(q) && !gen.model.toLowerCase().includes(q)) return false;
       return true;
     });
   }, [generations, filter, search]);
@@ -1206,7 +1295,9 @@ export function MediaStudio({
     [generations, selectedId],
   );
 
-  const showReferenceZone = mode === "edit" || mode === "i2v" || (showRefInTextMode && canAddReferenceInTextMode);
+  const showReferenceZone = mode === "edit" || mode === "i2v" || isFilterMode || (showRefInTextMode && canAddReferenceInTextMode);
+  const upscaleScales = activeModelObj?.capabilities.upscaleScales ?? [1, 2, 4, 8];
+  const upscaleLevels = activeModelObj?.capabilities.upscaleLevels ?? 0;
   const showLastFrame = mode === "i2v" && Boolean(activeModelObj?.capabilities.videoKeyframes);
   const showMask = mode === "edit" && Boolean(activeModelObj?.capabilities.imageEditMask || activeModelObj?.capabilities.imageMask);
   const showBackground = kind === "image" && (Boolean(activeModelObj?.capabilities.imageTransparent) || effectiveProvider === "openai");
@@ -1257,6 +1348,18 @@ export function MediaStudio({
       setSampler("");
     }
   }, [sampler, videoSamplers]);
+
+  useEffect(() => {
+    if (isUpscaleMode && upscaleScale !== "" && !isValidUpscaleScaleSelection(upscaleScale, activeModelObj?.capabilities.upscaleScales)) {
+      setUpscaleScale("");
+    }
+  }, [isUpscaleMode, upscaleScale, activeModelObj]);
+
+  useEffect(() => {
+    if (isUpscaleMode && creativity !== "" && !isValidCreativitySelection(creativity, activeModelObj?.capabilities.upscaleLevels)) {
+      setCreativity("");
+    }
+  }, [isUpscaleMode, creativity, activeModelObj]);
 
   const trackBlobUrl = (url: string | null) => {
     if (url && url.startsWith("blob:")) blobUrlsRef.current.add(url);
@@ -1364,11 +1467,21 @@ export function MediaStudio({
       setUploadingGuideAudio(false);
       setGuideFrame("");
     }
-    if (prevKind !== nextKind) {
+    if (modelPoolOfMode(mode) !== modelPoolOfMode(next)) {
       setModelValue("");
       setCustomModelMode(false);
+    }
+    const crossFilter = isFilterMode || next === "upscale_image" || next === "mask";
+    if (prevKind !== nextKind || crossFilter) {
       setSize("");
       setCustomSizeMode(false);
+    }
+    if (crossFilter) {
+      setUpscaleScale("");
+      setOutscale("");
+      setCreativity("");
+    }
+    if (prevKind !== nextKind) {
       setAspectRatio("");
       setBackground("auto");
       setRebalance("");
@@ -1377,12 +1490,25 @@ export function MediaStudio({
       setSampler("");
       setUpscaleRefineSteps("");
     }
+    if (next === "mask" && maskBackground === "transparent" && outputFormat === "jpeg") {
+      setOutputFormat("png");
+    }
   };
 
   const switchModality = (nextKind: MediaKind) => {
     if (nextKind === kind) return;
     let target = lastSubModeRef.current[nextKind];
-    if (nextKind === "image" && target === "edit" && editTabDisabled) target = "generate";
+    if (nextKind === "image") {
+      if (target === "generate" && !imageGenerateAvailable) {
+        target = imageUpscaleAvailable ? "upscale_image" : imageMaskAvailable ? "mask" : "generate";
+      } else if (target === "edit" && (!imageGenerateAvailable || editTabDisabled)) {
+        target = imageGenerateAvailable ? "generate" : imageUpscaleAvailable ? "upscale_image" : "mask";
+      } else if (target === "upscale_image" && !imageUpscaleAvailable) {
+        target = imageGenerateAvailable ? "generate" : "mask";
+      } else if (target === "mask" && !imageMaskAvailable) {
+        target = imageGenerateAvailable ? "generate" : "upscale_image";
+      }
+    }
     if (nextKind === "video" && target === "i2v" && i2vTabDisabled) target = "t2v";
     if (nextKind === "audio") target = "t2a";
     switchMode(target);
@@ -1390,6 +1516,70 @@ export function MediaStudio({
 
   const generate = () => {
     if (submitting || visibleRefUploading) return;
+    if (isFilterMode) {
+      if (!reference.mediaId && !reference.uploadId) {
+        setComposerError(words.needsReference);
+        return;
+      }
+      const input: MediaGenerateInput = {
+        kind: "image",
+        mode,
+        prompt: "",
+        caller: "studio",
+        resume: false,
+        ...(workspaceId ? { workspaceId } : {}),
+        ...(conversationId ? { conversationId } : {}),
+      };
+      if (modelValue.trim()) input.model = modelValue.trim();
+      if (reference.mediaId) input.referenceMediaId = reference.mediaId;
+      else if (reference.uploadId) input.referenceUploadId = reference.uploadId;
+      if (isUpscaleMode) {
+        if (isValidUpscaleScaleSelection(upscaleScale, activeModelObj?.capabilities.upscaleScales)) {
+          input.scale = Number(upscaleScale);
+        }
+        if (outscale.trim() !== "") {
+          const parsedOutscale = Number(outscale);
+          if (Number.isFinite(parsedOutscale) && parsedOutscale > 0) input.outscale = parsedOutscale;
+        } else if (size.trim()) {
+          input.size = size.trim();
+        }
+        if (isValidCreativitySelection(creativity, activeModelObj?.capabilities.upscaleLevels)) {
+          input.creativity = Number(creativity);
+        }
+        if (outputFormat !== "png") input.outputFormat = outputFormat;
+      } else {
+        input.background = maskBackground;
+        const effectiveFormat = maskBackground === "transparent" && outputFormat === "jpeg" ? "png" : outputFormat;
+        if (effectiveFormat !== "png") input.outputFormat = effectiveFormat;
+      }
+
+      setSubmitting(true);
+      setComposerError(null);
+      const requestId = randomId();
+      const finish = (unsubscribe: () => void) => {
+        unsubscribe();
+        clearTimeout(timer);
+        setSubmitting(false);
+      };
+      const unsubscribe = connection.onMessage((message) => {
+        if (message.type === "media.update" && message.requestId === requestId) {
+          finish(unsubscribe);
+          setSelectedId(message.generation.id);
+          return;
+        }
+        if (message.type === "error" && message.requestId === requestId) {
+          finish(unsubscribe);
+          setComposerError(hostErrorText(message));
+        }
+      });
+      const timer = setTimeout(() => {
+        finish(unsubscribe);
+        setComposerError(words.startTimeout);
+      }, 30_000);
+      connection.send({ type: "media.generate", requestId, input });
+      return;
+    }
+
     const trimmedPrompt = prompt.trim();
     if (!trimmedPrompt) {
       setComposerError(words.needsPrompt);
@@ -1562,7 +1752,7 @@ export function MediaStudio({
   };
 
   const handleReuse = (gen: MediaGeneration) => {
-    const nextMode: MediaGenerationMode = gen.kind === "image" && !imageAvailable ? "t2v" : gen.mode;
+    const nextMode: MediaGenerationMode = gen.kind === "image" && !imageTabAvailable ? "t2v" : gen.mode;
     const sameKind = mediaKindOfMode(nextMode) === gen.kind;
     setMode(nextMode);
     lastSubModeRef.current[mediaKindOfMode(nextMode)] = nextMode;
@@ -1586,9 +1776,13 @@ export function MediaStudio({
         discovered !== undefined &&
         (nextMode === "edit"
           ? discovered.capabilities.imageEdit !== false
-          : nextMode === "i2v"
-            ? discovered.capabilities.videoImageCond !== false || discovered.capabilities.videoKeyframes === true
-            : true);
+          : nextMode === "upscale_image"
+            ? discovered.capabilities.imageUpscale === true
+            : nextMode === "mask"
+              ? discovered.capabilities.imageMask === true
+              : nextMode === "i2v"
+                ? discovered.capabilities.videoImageCond !== false || discovered.capabilities.videoKeyframes === true
+                : true);
       const source = activeMediaEndpointSource(settings, gen.kind);
       const activeProvider = source === "video" ? settings.videoServer?.provider : source === "shared" ? settings.server?.provider : null;
       if (discovered !== undefined) {
@@ -1612,7 +1806,19 @@ export function MediaStudio({
       setRebalance("");
       setSampler("");
     }
-    if (sameKind && gen.kind === "image") {
+    if (sameKind && nextMode === "upscale_image") {
+      const nextScale = gen.scale !== undefined ? String(gen.scale) : "";
+      const nextCreativity = gen.creativity !== undefined ? String(gen.creativity) : "";
+      setUpscaleScale(isValidUpscaleScaleSelection(nextScale, targetModelObj?.capabilities.upscaleScales) ? nextScale : "");
+      setOutscale(gen.outscale !== undefined ? String(gen.outscale) : "");
+      setCreativity(isValidCreativitySelection(nextCreativity, targetModelObj?.capabilities.upscaleLevels) ? nextCreativity : "");
+      setSize(gen.outscale === undefined ? (gen.size ?? "") : "");
+      setCustomSizeMode(false);
+    } else if (sameKind && nextMode === "mask") {
+      const nextMaskBg = gen.background === "auto" ? "auto" : "transparent";
+      setMaskBackground(nextMaskBg);
+      if (nextMaskBg === "transparent" && outputFormat === "jpeg") setOutputFormat("png");
+    } else if (sameKind && gen.kind === "image") {
       if (gen.aspectRatio) setAspectRatio(gen.aspectRatio);
       if (gen.size) {
         setSize(gen.size);
@@ -1691,7 +1897,7 @@ export function MediaStudio({
       <div className="media-studio-header">
         <div className="media-studio-header-top">
           <div className="media-studio-modalities" role="tablist" aria-label={words.modalityGroup}>
-            {imageAvailable && (
+            {imageTabAvailable && (
               <button
                 type="button"
                 role="tab"
@@ -1738,20 +1944,46 @@ export function MediaStudio({
           </div>
         </div>
         <div className="media-studio-submodes" role="tablist" aria-label={words.modeGroup}>
-          {kind === "image" &&
-            (["generate", "edit"] as const).map((each) => (
-              <button
-                key={each}
-                type="button"
-                role="tab"
-                aria-selected={mode === each}
-                className={mode === each ? "active" : undefined}
-                disabled={!imageAvailable || (each === "edit" && editTabDisabled)}
-                onClick={() => switchMode(each)}
-              >
-                {words.modes[each]}
-              </button>
-            ))}
+          {kind === "image" && (
+            <>
+              {imageGenerateAvailable &&
+                (["generate", "edit"] as const).map((each) => (
+                  <button
+                    key={each}
+                    type="button"
+                    role="tab"
+                    aria-selected={mode === each}
+                    className={mode === each ? "active" : undefined}
+                    disabled={each === "edit" && editTabDisabled}
+                    onClick={() => switchMode(each)}
+                  >
+                    {words.modes[each]}
+                  </button>
+                ))}
+              {imageUpscaleAvailable && (
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={mode === "upscale_image"}
+                  className={mode === "upscale_image" ? "active" : undefined}
+                  onClick={() => switchMode("upscale_image")}
+                >
+                  {words.modes.upscale_image}
+                </button>
+              )}
+              {imageMaskAvailable && (
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={mode === "mask"}
+                  className={mode === "mask" ? "active" : undefined}
+                  onClick={() => switchMode("mask")}
+                >
+                  {words.modes.mask}
+                </button>
+              )}
+            </>
+          )}
           {kind === "video" &&
             (["t2v", "i2v"] as const).map((each) => (
               <button
@@ -1836,6 +2068,151 @@ export function MediaStudio({
           </div>
         )}
 
+        {isFilterMode ? (
+          <>
+            <div className="media-studio-refs">
+              <ImageDropzone
+                label={words.referenceImage}
+                value={reference}
+                galleryImages={galleryImages}
+                onChange={setReference}
+                onError={setComposerError}
+                onUploadingChange={setUploadingRef}
+              />
+            </div>
+
+            {isUpscaleMode && (
+              <div className="media-studio-params">
+                <label className="media-studio-param">
+                  <span>{words.scale}</span>
+                  <select value={upscaleScale} onChange={(event) => setUpscaleScale(event.target.value)}>
+                    <option value="">{words.auto}</option>
+                    {upscaleScales.map((s) => (
+                      <option key={s} value={String(s)}>
+                        {s}×
+                      </option>
+                    ))}
+                  </select>
+                </label>
+
+                <label className="media-studio-param">
+                  <span>{words.outscale}</span>
+                  <input
+                    type="number"
+                    min="0.1"
+                    max="16"
+                    step="0.1"
+                    value={outscale}
+                    placeholder={words.outscalePlaceholder}
+                    onChange={(event) => {
+                      const next = event.target.value;
+                      setOutscale(next);
+                      if (next.trim() !== "") setSize("");
+                    }}
+                  />
+                </label>
+
+                <label className="media-studio-param">
+                  <span>{words.targetSize}</span>
+                  <input
+                    type="text"
+                    value={size}
+                    disabled={outscale.trim() !== ""}
+                    placeholder={words.customSizePlaceholder}
+                    spellCheck={false}
+                    onChange={(event) => setSize(event.target.value)}
+                  />
+                </label>
+
+                {upscaleLevels > 0 && (
+                  <label className="media-studio-param">
+                    <span>{words.creativity}</span>
+                    <select value={creativity} onChange={(event) => setCreativity(event.target.value)}>
+                      <option value="">{words.auto}</option>
+                      {Array.from({ length: upscaleLevels }, (_, level) => (
+                        <option key={level} value={String(level)}>
+                          {words.creativityLevel(level)}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                )}
+
+                <label className="media-studio-param">
+                  <span>{words.outputFormat}</span>
+                  <select value={outputFormat} onChange={(event) => setOutputFormat(event.target.value as "png" | "webp" | "jpeg")}>
+                    <option value="png">PNG</option>
+                    <option value="webp">WebP</option>
+                    <option value="jpeg">JPEG</option>
+                  </select>
+                </label>
+              </div>
+            )}
+
+            {isMaskMode && (
+              <div className="media-studio-params">
+                <div className="media-studio-param">
+                  <span>{words.maskResult}</span>
+                  <div className="media-segmented compact" role="radiogroup" aria-label={words.maskResult}>
+                    <button
+                      type="button"
+                      role="radio"
+                      aria-checked={maskBackground === "transparent"}
+                      className={maskBackground === "transparent" ? "active" : undefined}
+                      onClick={() => {
+                        setMaskBackground("transparent");
+                        if (outputFormat === "jpeg") setOutputFormat("png");
+                      }}
+                    >
+                      {words.maskCutout}
+                    </button>
+                    <button
+                      type="button"
+                      role="radio"
+                      aria-checked={maskBackground === "auto"}
+                      className={maskBackground === "auto" ? "active" : undefined}
+                      onClick={() => setMaskBackground("auto")}
+                    >
+                      {words.maskGreyscale}
+                    </button>
+                  </div>
+                </div>
+
+                <label className="media-studio-param">
+                  <span>{words.outputFormat}</span>
+                  <select value={outputFormat} onChange={(event) => setOutputFormat(event.target.value as "png" | "webp" | "jpeg")}>
+                    <option value="png">PNG</option>
+                    <option value="webp">WebP</option>
+                    {maskBackground === "auto" && <option value="jpeg">JPEG</option>}
+                  </select>
+                </label>
+              </div>
+            )}
+
+            <div className="media-studio-prompt-footer">
+              <div />
+              <div className="media-studio-submit-row">
+                <button
+                  type="button"
+                  className="media-canvas-btn primary"
+                  disabled={submitting || visibleRefUploading || (!reference.mediaId && !reference.uploadId)}
+                  onClick={generate}
+                >
+                  {isUpscaleMode
+                    ? submitting
+                      ? words.upscaling
+                      : words.upscaleAction
+                    : submitting
+                      ? words.masking
+                      : maskBackground === "auto"
+                        ? words.maskCreateAction
+                        : words.maskCutoutAction}
+                </button>
+              </div>
+            </div>
+          </>
+        ) : (
+        <>
         <div className="media-studio-prompt-box">
           <textarea
             ref={promptRef}
@@ -2261,6 +2638,8 @@ export function MediaStudio({
             )}
           </div>
         )}
+        </>
+        )}
 
         {composerError && (
           <div className="media-canvas-notice error" role="alert">
@@ -2292,9 +2671,25 @@ export function MediaStudio({
               setShowRefInTextMode(false);
               promptRef.current?.focus();
             }}
+            onUpscale={(gen) => {
+              switchMode("upscale_image");
+              setReference({ mediaId: gen.id, uploadId: null, previewUrl: null });
+              setLastFrame(EMPTY_IMAGE_INPUT);
+              setMask(EMPTY_IMAGE_INPUT);
+              setShowRefInTextMode(false);
+            }}
+            onMask={(gen) => {
+              switchMode("mask");
+              setReference({ mediaId: gen.id, uploadId: null, previewUrl: null });
+              setLastFrame(EMPTY_IMAGE_INPUT);
+              setMask(EMPTY_IMAGE_INPUT);
+              setShowRefInTextMode(false);
+            }}
             onReuse={handleReuse}
-            canEditImage={imageAvailable && !editTabDisabled}
+            canEditImage={imageGenerateAvailable && !editTabDisabled}
             canAnimateImage={!i2vTabDisabled}
+            canUpscaleImage={imageUpscaleAvailable}
+            canMaskImage={imageMaskAvailable}
             onDeleted={(id) => {
               if (selectedId === id) setSelectedId(null);
             }}
@@ -2338,17 +2733,18 @@ export function MediaStudio({
             {filteredGenerations.map((gen) => {
               const active = gen.state === "queued" || gen.state === "generating";
               const isSelected = selectedGeneration?.id === gen.id;
+              const tileLabel = mediaDisplayLabel(gen);
               const previewSrc = previews[gen.id] ?? (gen.hasThumbnail ? thumbUrlOf(gen.id) : gen.state === "ready" && gen.kind === "image" ? mediaUrlOf(gen.id) : null);
               return (
                 <button
                   key={gen.id}
                   type="button"
                   className={`media-studio-tile${isSelected ? " selected" : ""} state-${gen.state}`}
-                  title={gen.prompt}
+                  title={tileLabel}
                   onClick={() => setSelectedId(gen.id)}
                 >
                   {previewSrc ? (
-                    <img src={previewSrc} alt={gen.prompt} loading="lazy" />
+                    <img src={previewSrc} alt={tileLabel} loading="lazy" />
                   ) : (
                     <div className="media-studio-tile-placeholder" aria-hidden="true">
                       {{ image: "✦", video: "▶", audio: "♪" }[gen.kind]}

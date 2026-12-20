@@ -14,6 +14,8 @@ export interface MediaGenSettings {
   server: MediaProviderEndpoint | null;
   videoServer: MediaProviderEndpoint | null;
   defaultImageModel: string;
+  defaultImageUpscaleModel: string;
+  defaultMaskModel: string;
   defaultVideoModel: string;
   defaultAudioModel: string;
 }
@@ -22,6 +24,8 @@ export const defaultMediaGenSettings: MediaGenSettings = {
   server: null,
   videoServer: null,
   defaultImageModel: "",
+  defaultImageUpscaleModel: "",
+  defaultMaskModel: "",
   defaultVideoModel: "",
   defaultAudioModel: "",
 };
@@ -97,7 +101,7 @@ export function mediaGenSettingsProblem(settings: MediaGenSettings): HostProblem
 }
 
 export type MediaKind = "image" | "video" | "audio";
-export type MediaGenerationMode = "generate" | "edit" | "t2v" | "i2v" | "t2a";
+export type MediaGenerationMode = "generate" | "edit" | "upscale_image" | "mask" | "t2v" | "i2v" | "t2a";
 export type MediaGenerationState = "queued" | "generating" | "ready" | "failed" | "cancelled";
 export type GeminiModelMethod = "generateContent" | "predict" | "predictLongRunning" | "interactions";
 
@@ -194,6 +198,8 @@ export function mediaKindOfMode(mode: MediaGenerationMode): MediaKind {
   switch (mode) {
     case "generate":
     case "edit":
+    case "upscale_image":
+    case "mask":
       return "image";
     case "t2v":
     case "i2v":
@@ -236,13 +242,78 @@ export function modelsForMediaKind(
   return snapshot.models.filter((model) => model.source === source && model.kinds.includes(kind));
 }
 
+/** Shared image models that can generate (or are not pure upscalers/maskers). */
+export function modelsForImageGenerate(
+  settings: MediaGenSettings,
+  snapshot: MediaModelsSnapshot | null | undefined,
+): DiscoveredMediaModel[] {
+  return modelsForMediaKind(settings, snapshot, "image").filter(
+    (model) => model.capabilities.imageGeneration === true || (!model.capabilities.imageUpscale && !model.capabilities.imageMask),
+  );
+}
+
+/** Shared image models that can edit a reference image (excluding pure upscalers/maskers). */
+export function modelsForImageEdit(
+  settings: MediaGenSettings,
+  snapshot: MediaModelsSnapshot | null | undefined,
+): DiscoveredMediaModel[] {
+  return modelsForImageGenerate(settings, snapshot).filter((model) => model.capabilities.imageEdit !== false);
+}
+
+/** Shared image models that advertise image upscaling (`image_upscale: true`). */
+export function modelsForImageUpscale(
+  settings: MediaGenSettings,
+  snapshot: MediaModelsSnapshot | null | undefined,
+): DiscoveredMediaModel[] {
+  return modelsForMediaKind(settings, snapshot, "image").filter((model) => model.capabilities.imageUpscale === true);
+}
+
+/** Shared image models that advertise subject masking/cutout (`image_mask: true`). */
+export function modelsForImageMask(
+  settings: MediaGenSettings,
+  snapshot: MediaModelsSnapshot | null | undefined,
+): DiscoveredMediaModel[] {
+  return modelsForMediaKind(settings, snapshot, "image").filter((model) => model.capabilities.imageMask === true);
+}
+
+export function mediaImageGenerateAvailable(
+  settings: MediaGenSettings,
+  snapshot: MediaModelsSnapshot | null | undefined,
+): boolean {
+  if (!isMediaProviderConfigured(settings.server)) return false;
+  return (
+    settings.defaultImageModel.trim() !== "" ||
+    modelsForImageGenerate(settings, snapshot).length > 0 ||
+    !snapshot ||
+    snapshot.error !== null
+  );
+}
+
 export function mediaImageEditAvailable(
   settings: MediaGenSettings,
   snapshot: MediaModelsSnapshot | null | undefined,
 ): boolean {
   if (!isMediaProviderConfigured(settings.server)) return false;
-  const models = modelsForMediaKind(settings, snapshot, "image");
+  const allImageModels = modelsForMediaKind(settings, snapshot, "image");
+  const models = modelsForImageGenerate(settings, snapshot);
+  if (allImageModels.length > 0 && models.length === 0) return false;
   return models.length === 0 || models.some((model) => model.capabilities.imageEdit !== false);
+}
+
+export function mediaImageUpscaleAvailable(
+  settings: MediaGenSettings,
+  snapshot: MediaModelsSnapshot | null | undefined,
+): boolean {
+  if (settings.server?.provider !== "openai" || !isMediaProviderConfigured(settings.server)) return false;
+  return settings.defaultImageUpscaleModel.trim() !== "" || modelsForImageUpscale(settings, snapshot).length > 0;
+}
+
+export function mediaImageMaskAvailable(
+  settings: MediaGenSettings,
+  snapshot: MediaModelsSnapshot | null | undefined,
+): boolean {
+  if (settings.server?.provider !== "openai" || !isMediaProviderConfigured(settings.server)) return false;
+  return settings.defaultMaskModel.trim() !== "" || modelsForImageMask(settings, snapshot).length > 0;
 }
 
 export function mediaImageToVideoAvailable(
@@ -280,6 +351,7 @@ export interface MediaGeneration {
   model: string;
   provider: MediaProviderKind;
   size: string | null;
+  resultSize?: string;
   aspectRatio: string | null;
   seconds: number | "auto" | null;
   steps: number | null;
@@ -292,6 +364,9 @@ export interface MediaGeneration {
   sampler?: string;
   upscaleRefineSteps?: number;
   guideFrame?: number;
+  scale?: number;
+  outscale?: number;
+  creativity?: number;
   sourceMediaId: string | null;
   sourceLabel: string | null;
   remoteJobId: string | null;
@@ -321,7 +396,7 @@ export type MediaReferenceItem =
 export interface MediaGenerateInput {
   kind: MediaKind;
   mode?: MediaGenerationMode;
-  prompt: string;
+  prompt?: string;
   lyrics?: string;
   model?: string;
   size?: string;
@@ -339,6 +414,9 @@ export interface MediaGenerateInput {
   sampler?: string;
   upscaleRefineSteps?: number;
   guideFrame?: number;
+  scale?: number;
+  outscale?: number;
+  creativity?: number;
   referenceMediaId?: string;
   referenceMediaIds?: string[];
   referenceImageIds?: string[];
@@ -383,6 +461,8 @@ export function mediaFilenameSlug(prompt: string, fallback = "media"): string {
 }
 
 export const IMAGE_COMMAND = "image";
+export const UPSCALE_COMMAND = "upscale";
+export const MASK_COMMAND = "mask";
 export const VIDEO_COMMAND = "video";
 export const SOUND_COMMAND = "sound";
 
@@ -399,6 +479,10 @@ export interface ParsedMediaSlashArgs {
   seed?: number;
   background?: "auto" | "transparent" | "opaque";
   negativePrompt?: string;
+  scale?: number;
+  outscale?: number;
+  creativity?: number;
+  outputFormat?: "png" | "webp" | "jpeg";
 }
 
 const SLASH_OPTION_PATTERN = /(?:^|\s)([a-zA-Z_][a-zA-Z0-9_]*)=(?:"((?:\\.|[^"\\])*)"|'((?:\\.|[^'\\])*)'|(\S+))/g;
@@ -407,6 +491,7 @@ const IMAGE_TOKEN_PATTERN = /\[Image #\d+\]/gi;
 const unescapeQuoted = (value: string) => value.replace(/\\(["'\\])/g, "$1");
 
 const VALID_BACKGROUNDS = new Set<NonNullable<ParsedMediaSlashArgs["background"]>>(["auto", "transparent", "opaque"]);
+const VALID_OUTPUT_FORMATS = new Set<NonNullable<ParsedMediaSlashArgs["outputFormat"]>>(["png", "webp", "jpeg"]);
 
 /** A sound's description is its first line; the lines after it are the lyrics, or the words to speak. */
 export function parseMediaSlashArgs(kind: MediaKind, raw: string): ParsedMediaSlashArgs {
@@ -505,6 +590,32 @@ function applySlashOption(target: ParsedMediaSlashArgs, key: string, value: stri
     case "negative_prompt":
       target.negativePrompt = value;
       return true;
+    case "scale": {
+      const num = Number(trimmed);
+      if (!Number.isInteger(num) || num <= 0) return false;
+      target.scale = num;
+      return true;
+    }
+    case "outscale": {
+      const num = Number(trimmed);
+      if (!Number.isFinite(num) || num <= 0 || num > 16) return false;
+      target.outscale = num;
+      return true;
+    }
+    case "creativity":
+    case "level": {
+      const num = Number(trimmed);
+      if (!Number.isInteger(num) || num < 0) return false;
+      target.creativity = num;
+      return true;
+    }
+    case "format":
+    case "output_format": {
+      const normalized = trimmed.toLowerCase() as NonNullable<ParsedMediaSlashArgs["outputFormat"]>;
+      if (!VALID_OUTPUT_FORMATS.has(normalized)) return false;
+      target.outputFormat = normalized;
+      return true;
+    }
     default:
       return false;
   }
