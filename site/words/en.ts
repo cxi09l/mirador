@@ -40,6 +40,8 @@ export const en = {
     download: "Download",
     try: "Try it live",
     star: "Star on GitHub",
+    mobileBetaTag: "iOS & Android apps:",
+    mobileBeta: 'We\'d be happy to have testers — email <a href="mailto:hello@getmirador.app">hello@getmirador.app</a> and mention iOS or Android.',
   },
   trailerCaption: "Watch the trailer (1:46)",
   why: {
@@ -208,7 +210,10 @@ export const en = {
       question: "Does it replace my terminal?",
       answer: "No. It runs the same agent with your settings, hooks and MCP servers, and it can continue a session you started in a terminal.",
     },
-    phones: { question: "What about phones?", answer: "Android and iOS apps are coming." },
+    phones: {
+      question: "What about phones?",
+      answer: 'iOS and Android apps are in testing. We\'d be happy to have testers — email <a href="mailto:hello@getmirador.app">hello@getmirador.app</a> and mention iOS or Android.',
+    },
   },
   footer: { madeBy: "Mirador · MIT license · Made by Péter Erdős", releases: "Releases", trailer: "Trailer", privacy: "Privacy" },
   privacy: {

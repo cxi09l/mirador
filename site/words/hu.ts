@@ -36,6 +36,8 @@ export const hu: SiteWords = {
     download: "Letöltés",
     try: "Próbáld ki élőben",
     star: "Csillagozd meg a GitHubon",
+    mobileBetaTag: "iOS- és Android-app:",
+    mobileBeta: 'Örömmel várunk tesztelőket — írj a <a href="mailto:hello@getmirador.app">hello@getmirador.app</a> címre, és jelezd, hogy iOS-t vagy Androidot használsz.',
   },
   trailerCaption: "Nézd meg az előzetest (1:46)",
   why: {
@@ -204,7 +206,10 @@ export const hu: SiteWords = {
       question: "Kiváltja a terminált?",
       answer: "Nem. Ugyanazt az agentet futtatja a beállításaiddal, hookjaiddal és MCP-szervereiddel, és egy terminálban indított munkamenetet is tud folytatni.",
     },
-    phones: { question: "És telefonon?", answer: "Androidos és iOS-es app is készül." },
+    phones: {
+      question: "És telefonon?",
+      answer: 'Az iOS-es és androidos app tesztelés alatt van. Örömmel várunk tesztelőket — írj a <a href="mailto:hello@getmirador.app">hello@getmirador.app</a> címre, és jelezd, hogy iOS-t vagy Androidot használsz.',
+    },
   },
   footer: { madeBy: "Mirador · MIT-licenc · Készítette: Erdős Péter", releases: "Kiadások", trailer: "Előzetes", privacy: "Adatvédelem" },
   privacy: {

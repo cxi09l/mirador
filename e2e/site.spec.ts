@@ -101,6 +101,9 @@ test("the first screen says what Mirador is, with the install line, the way to t
   const hero = page.locator(".hero");
   await expect(hero.locator(".command code")).toHaveText(INSTALL);
   await expect(hero.getByText("brew install --cask getmirador/tap/mirador")).toBeVisible();
+  const mobileBeta = hero.locator(".mobile-beta");
+  await expect(mobileBeta).toBeVisible();
+  await expect(mobileBeta.getByRole("link", { name: "hello@getmirador.app" })).toHaveAttribute("href", "mailto:hello@getmirador.app");
   await hero.getByRole("link", { name: "Windows" }).click();
   await expect(page.locator("#install .command code").filter({ hasText: WINDOWS_INSTALL })).toBeInViewport();
   await expect(hero.getByRole("link", { name: "Download" })).toHaveAttribute("href", "https://github.com/getmirador/mirador/releases/latest");
@@ -157,6 +160,9 @@ test("on a phone the page fits the screen without sideways scrolling, and the qu
   const question = page.locator("details", { hasText: "Does my code leave my computer?" });
   await question.locator("summary").click();
   await expect(question.getByText("There is no telemetry.")).toBeVisible();
+  const phonesQuestion = page.locator("details", { hasText: "What about phones?" });
+  await phonesQuestion.locator("summary").click();
+  await expect(phonesQuestion.getByRole("link", { name: "hello@getmirador.app" })).toHaveAttribute("href", "mailto:hello@getmirador.app");
 });
 
 test("the footer leads to the privacy policy, which loads without errors and leads back home", async ({ page }) => {
@@ -194,6 +200,9 @@ for (const language of TRANSLATED) {
     await expect(page.locator("html")).toHaveAttribute("lang", languageTags[language]);
     await expect(page).toHaveTitle(words.attributes.title);
     await expect(page.locator(".hero .button.primary")).toHaveText(words.hero.download);
+    const mobileBeta = page.locator(".hero .mobile-beta");
+    await expect(mobileBeta).toBeVisible();
+    await expect(mobileBeta.getByRole("link", { name: "hello@getmirador.app" })).toHaveAttribute("href", "mailto:hello@getmirador.app");
     expect(await page.locator("h1").evaluate((heading) => getComputedStyle(heading).hyphens), "headings break between words, never inside one").toBe("manual");
     await expect(page.locator("link[rel=alternate]")).toHaveCount(LANGUAGES.length + 1);
     await expect(page.locator('link[rel="canonical"]')).toHaveAttribute("href", `https://getmirador.app/${language}/`);

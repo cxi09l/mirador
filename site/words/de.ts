@@ -36,6 +36,8 @@ export const de: SiteWords = {
     download: "Download",
     try: "Live ausprobieren",
     star: "Star auf GitHub",
+    mobileBetaTag: "iOS- & Android-Apps:",
+    mobileBeta: 'Wir freuen uns über Tester — schreibe an <a href="mailto:hello@getmirador.app">hello@getmirador.app</a> und gib an, ob du iOS oder Android nutzt.',
   },
   trailerCaption: "Trailer ansehen (1:46)",
   why: {
@@ -204,7 +206,10 @@ export const de: SiteWords = {
       question: "Ersetzt es mein Terminal?",
       answer: "Nein. Es startet denselben Agenten mit deinen Einstellungen, Hooks und MCP-Servern und kann eine Session fortsetzen, die du im Terminal angefangen hast.",
     },
-    phones: { question: "Und auf dem Handy?", answer: "Apps für Android und iOS sind in Arbeit." },
+    phones: {
+      question: "Und auf dem Handy?",
+      answer: 'Die Apps für iOS und Android sind in der Testphase. Wir freuen uns über Tester — schreibe an <a href="mailto:hello@getmirador.app">hello@getmirador.app</a> und gib an, ob du iOS oder Android nutzt.',
+    },
   },
   footer: { madeBy: "Mirador · MIT-Lizenz · Von Péter Erdős", releases: "Releases", trailer: "Trailer", privacy: "Datenschutz" },
   privacy: {

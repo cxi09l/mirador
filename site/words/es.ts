@@ -36,6 +36,8 @@ export const es: SiteWords = {
     download: "Descargar",
     try: "Pruébalo en vivo",
     star: "Dale una estrella en GitHub",
+    mobileBetaTag: "Apps de iOS y Android:",
+    mobileBeta: 'Nos encantaría contar con testers — escribe a <a href="mailto:hello@getmirador.app">hello@getmirador.app</a> e indica si usas iOS o Android.',
   },
   trailerCaption: "Ver el tráiler (1:46)",
   why: {
@@ -204,7 +206,10 @@ export const es: SiteWords = {
       question: "¿Reemplaza a mi terminal?",
       answer: "No. Ejecuta el mismo agente con tu configuración, tus hooks y tus servidores MCP, y puede continuar una sesión que empezaste en una terminal.",
     },
-    phones: { question: "¿Y en el teléfono?", answer: "Las apps para Android e iOS están en camino." },
+    phones: {
+      question: "¿Y en el teléfono?",
+      answer: 'Las apps para iOS y Android están en pruebas. Nos encantaría contar con testers — escribe a <a href="mailto:hello@getmirador.app">hello@getmirador.app</a> e indica si usas iOS o Android.',
+    },
   },
   footer: { madeBy: "Mirador · Licencia MIT · Hecho por Péter Erdős", releases: "Releases", trailer: "Tráiler", privacy: "Privacidad" },
   privacy: {

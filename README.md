@@ -6,6 +6,8 @@
 
 Mirador runs your coding agents (Claude Code, opencode, pi, Codex, Copilot, Antigravity, Mistral Vibe and DeepSeek Harness) and gives them a **canvas** beside the conversation. On the canvas they draw what they mean, ask you with pictures, walk you through code, and hand you code reviews you can walk through. It runs on your own computer, with your own agent settings.
 
+> **iOS & Android apps in testing:** We'd be happy to have testers — email [hello@getmirador.app](mailto:hello@getmirador.app) and mention iOS or Android.
+
 [![The trailer: no more walls of text, your agent draws now. A chat transcript crossed out beside a checkout sequence diagram on the canvas](docs/screenshots/trailer.jpg)](https://youtu.be/WXC6VZq3JaQ)
 
 ▶ [Watch the trailer](https://youtu.be/WXC6VZq3JaQ) (1:46) · [Try it live](https://getmirador.app/try/) · [Website](https://getmirador.app/)
@@ -74,7 +76,7 @@ Mirador also brings [sandboxes](#sandboxes-experimental) (run agents freely insi
 
 ## Get it
 
-Mirador runs on **macOS** (Apple Silicon), **Linux** (x64 and arm64) and **Windows** (x64, experimental), and in any browser on your network. Android and iOS apps are coming.
+Mirador runs on **macOS** (Apple Silicon), **Linux** (x64 and arm64) and **Windows** (x64, experimental), and in any browser on your network. iOS and Android apps are in testing — email [hello@getmirador.app](mailto:hello@getmirador.app) and mention iOS or Android if you'd like to try them.
 
 ### The desktop app
 

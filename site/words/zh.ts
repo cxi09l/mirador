@@ -36,6 +36,8 @@ export const zh: SiteWords = {
     download: "下载",
     try: "在线体验",
     star: "GitHub 点个 Star",
+    mobileBetaTag: "iOS 和 Android 应用：",
+    mobileBeta: '欢迎加入测试，请发邮件到 <a href="mailto:hello@getmirador.app">hello@getmirador.app</a>，注明你用的是 iOS 还是 Android。',
   },
   trailerCaption: "观看预告片（1:46）",
   why: {
@@ -204,7 +206,10 @@ export const zh: SiteWords = {
       question: "它会取代我的终端吗？",
       answer: "不会。它跑的是同一个 Agent，带着你的设置、hooks 和 MCP server，还能接着你在终端里开的会话继续。",
     },
-    phones: { question: "手机上能用吗？", answer: "Android 和 iOS 应用即将推出。" },
+    phones: {
+      question: "手机上能用吗？",
+      answer: 'iOS 和 Android 应用正在测试中。欢迎加入测试：请发邮件到 <a href="mailto:hello@getmirador.app">hello@getmirador.app</a>，注明你用的是 iOS 还是 Android。',
+    },
   },
   footer: { madeBy: "Mirador · MIT 许可证 · 由 Péter Erdős 开发", releases: "版本发布", trailer: "预告片", privacy: "隐私" },
   privacy: {

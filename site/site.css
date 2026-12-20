@@ -198,6 +198,26 @@ h1 {
 .button.try { border-color: rgba(255, 138, 107, 0.55); background: rgba(255, 138, 107, 0.12); }
 .button.try:hover { border-color: var(--coral); background: rgba(255, 138, 107, 0.22); }
 
+.mobile-beta {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 4px 8px;
+  max-width: 100%;
+  margin: 22px 0 0;
+  padding: 8px 16px;
+  border-radius: 20px;
+  border: 1px solid rgba(255, 138, 107, 0.4);
+  background: rgba(255, 138, 107, 0.08);
+  color: #e4e2f5;
+  font-size: 14px;
+  line-height: 1.45;
+}
+.mobile-beta-tag { font-weight: 700; color: var(--coral); }
+.mobile-beta a { color: #c8c6ff; font-weight: 600; text-underline-offset: 2px; overflow-wrap: anywhere; }
+.mobile-beta a:hover { color: var(--ink); }
+
 .trailer { max-width: 980px; padding: 28px 0 24px; }
 
 .video, .trailer iframe {
