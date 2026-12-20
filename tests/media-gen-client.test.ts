@@ -396,6 +396,44 @@ describe("OpenAI / Radiance provider", () => {
     await cancelOpenAIVideoJob(endpoint, "vid_123");
     expect(calls).toContain("DELETE /v1/videos/vid_123");
   });
+  test("downloadOpenAIVideo propagates thumbnail aborts and ignores HTTP thumbnail failures", async () => {
+    let releaseThumbnail!: () => void;
+    let markThumbnailStarted!: () => void;
+    const thumbnailGate = new Promise<void>((resolve) => {
+      releaseThumbnail = resolve;
+    });
+    const thumbnailStarted = new Promise<void>((resolve) => {
+      markThumbnailStarted = resolve;
+    });
+    const server = serve(async (req) => {
+      const url = new URL(req.url);
+      if (url.pathname.endsWith("/content")) {
+        if (url.searchParams.get("variant") === "thumbnail") {
+          if (url.pathname.includes("vid_abort")) {
+            markThumbnailStarted();
+            await thumbnailGate;
+          }
+          return new Response("thumbnail unavailable", { status: url.pathname.includes("vid_abort") ? 200 : url.pathname.includes("vid_404") ? 404 : 500 });
+        }
+        return new Response(MP4_BYTES, { headers: { "Content-Type": "video/mp4" } });
+      }
+      return new Response("not found", { status: 404 });
+    });
+
+    const endpoint: MediaProviderEndpoint = { provider: "openai", url: `http://127.0.0.1:${server.port}`, apiKey: "k" };
+    const controller = new AbortController();
+    const aborted = downloadOpenAIVideo(endpoint, "vid_abort", { signal: controller.signal });
+    await thumbnailStarted;
+    controller.abort();
+    releaseThumbnail();
+    await expect(aborted).rejects.toThrow();
+
+    for (const id of ["vid_404", "vid_500"]) {
+      const downloaded = await downloadOpenAIVideo(endpoint, id);
+      expect(downloaded.video.mimeType).toBe("video/mp4");
+      expect(downloaded.thumbnail).toBeNull();
+    }
+  });
 });
 
 describe("Google Gemini API provider", () => {

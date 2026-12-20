@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { ConversationService } from "../host/conversations.ts";
@@ -38,6 +38,14 @@ function serve(handler: (req: Request) => Response | Promise<Response>) {
   const server = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: handler });
   activeServers.push(server);
   return server;
+}
+
+function expectNoMediaFiles(service: MediaGenService, dataDir: string, id: string): void {
+  expect(service.mediaFile(id, "main")).toBeNull();
+  const mediaDir = join(dataDir, "media");
+  if (existsSync(mediaDir)) {
+    expect(readdirSync(mediaDir).filter((name) => name.startsWith(id))).toEqual([]);
+  }
 }
 
 function setupEnv(options: {
@@ -574,6 +582,169 @@ describe("MediaGenService generation & lifecycle", () => {
       expect(canvasItem.generation.hasThumbnail).toBe(false);
       expect(canvasItem.generation.error).toBe("Deleted from media library");
     }
+  });
+
+  test("cancel during OpenAI video thumbnail download stays cancelled without files", async () => {
+    let releaseThumbnail!: () => void;
+    let markThumbnailStarted!: () => void;
+    const thumbnailGate = new Promise<void>((resolve) => {
+      releaseThumbnail = resolve;
+    });
+    const thumbnailStarted = new Promise<void>((resolve) => {
+      markThumbnailStarted = resolve;
+    });
+    const server = serve(async (req) => {
+      const url = new URL(req.url);
+      if (req.method === "POST" && url.pathname === "/v1/videos") {
+        return Response.json({ id: "vid_cancel_thumbnail", status: "queued", progress: 0 });
+      }
+      if (req.method === "GET" && url.pathname === "/v1/videos/vid_cancel_thumbnail") {
+        return Response.json({ id: "vid_cancel_thumbnail", status: "completed", progress: 100 });
+      }
+      if (req.method === "GET" && url.pathname === "/v1/videos/vid_cancel_thumbnail/content") {
+        if (url.searchParams.get("variant") === "thumbnail") {
+          markThumbnailStarted();
+          await thumbnailGate;
+          return new Response(WEBP_BYTES, { headers: { "Content-Type": "image/webp" } });
+        }
+        return new Response(MP4_BYTES, { headers: { "Content-Type": "video/mp4" } });
+      }
+      return new Response("not found", { status: 404 });
+    });
+
+    const woken: string[] = [];
+    const { service, store, dataDir, conversation } = setupEnv({ onVideoFinished: (id) => woken.push(id) });
+    service.saveSettings({
+      server: { provider: "openai", url: `http://127.0.0.1:${server.port}`, apiKey: "" },
+      videoServer: null,
+      defaultImageModel: "",
+      defaultVideoModel: "ltx-2.5",
+    });
+    const started = await service.startGeneration({
+      kind: "video",
+      prompt: "cancel thumbnail",
+      conversationId: conversation.id,
+      resume: true,
+    });
+    const completion = service.awaitGeneration(started.id, 5000);
+    await thumbnailStarted;
+    await service.cancel(started.id);
+    releaseThumbnail();
+    const done = await completion;
+
+    expect(done.generation.state).toBe("cancelled");
+    expect(store.findMediaGeneration(started.id)?.state).toBe("cancelled");
+    expectNoMediaFiles(service, dataDir, started.id);
+    expect(woken).toEqual([]);
+  });
+
+  test("delete during OpenAI video thumbnail download does not resurrect the generation", async () => {
+    let releaseThumbnail!: () => void;
+    let markThumbnailStarted!: () => void;
+    const thumbnailGate = new Promise<void>((resolve) => {
+      releaseThumbnail = resolve;
+    });
+    const thumbnailStarted = new Promise<void>((resolve) => {
+      markThumbnailStarted = resolve;
+    });
+    const server = serve(async (req) => {
+      const url = new URL(req.url);
+      if (req.method === "POST" && url.pathname === "/v1/videos") {
+        return Response.json({ id: "vid_delete_thumbnail", status: "queued", progress: 0 });
+      }
+      if (req.method === "GET" && url.pathname === "/v1/videos/vid_delete_thumbnail") {
+        return Response.json({ id: "vid_delete_thumbnail", status: "completed", progress: 100 });
+      }
+      if (req.method === "GET" && url.pathname === "/v1/videos/vid_delete_thumbnail/content") {
+        if (url.searchParams.get("variant") === "thumbnail") {
+          markThumbnailStarted();
+          await thumbnailGate;
+          return new Response(WEBP_BYTES, { headers: { "Content-Type": "image/webp" } });
+        }
+        return new Response(MP4_BYTES, { headers: { "Content-Type": "video/mp4" } });
+      }
+      return new Response("not found", { status: 404 });
+    });
+
+    const { service, store, dataDir, conversation } = setupEnv();
+    service.saveSettings({
+      server: { provider: "openai", url: `http://127.0.0.1:${server.port}`, apiKey: "" },
+      videoServer: null,
+      defaultImageModel: "",
+      defaultVideoModel: "ltx-2.5",
+    });
+    const started = await service.startGeneration({
+      kind: "video",
+      prompt: "delete thumbnail",
+      conversationId: conversation.id,
+      resume: true,
+    });
+    const completion = service.awaitGeneration(started.id, 5000);
+    await thumbnailStarted;
+    expect(await service.delete(started.id)).toBe(true);
+    releaseThumbnail();
+    await completion;
+
+    expect(store.findMediaGeneration(started.id)).toBeNull();
+    expectNoMediaFiles(service, dataDir, started.id);
+  });
+
+  test("cancel during Gemini video download stays cancelled without files", async () => {
+    let releaseDownload!: () => void;
+    let markDownloadStarted!: () => void;
+    const downloadGate = new Promise<void>((resolve) => {
+      releaseDownload = resolve;
+    });
+    const downloadStarted = new Promise<void>((resolve) => {
+      markDownloadStarted = resolve;
+    });
+    const server = serve(async (req) => {
+      const url = new URL(req.url);
+      const origin = `http://127.0.0.1:${server.port}`;
+      if (req.method === "POST" && url.pathname === "/v1beta/models/veo-cancel:predictLongRunning") {
+        return Response.json({ name: "models/veo-cancel/operations/op-cancel" });
+      }
+      if (req.method === "GET" && url.pathname === "/v1beta/models/veo-cancel/operations/op-cancel") {
+        return Response.json({
+          done: true,
+          response: { generateVideoResponse: { generatedSamples: [{ video: { uri: `${origin}/v1beta/files/veo-cancel.mp4` } }] } },
+        });
+      }
+      if (req.method === "GET" && url.pathname === "/v1beta/files/veo-cancel.mp4") {
+        markDownloadStarted();
+        await downloadGate;
+        return new Response(MP4_BYTES, { headers: { "Content-Type": "video/mp4" } });
+      }
+      if (req.method === "POST" && url.pathname === "/v1beta/models/veo-cancel/operations/op-cancel:cancel") {
+        return Response.json({});
+      }
+      return new Response("not found", { status: 404 });
+    });
+
+    const woken: string[] = [];
+    const { service, store, dataDir, conversation } = setupEnv({ onVideoFinished: (id) => woken.push(id) });
+    service.saveSettings({
+      server: { provider: "gemini", url: `http://127.0.0.1:${server.port}/v1beta`, apiKey: "gem-key" },
+      videoServer: null,
+      defaultImageModel: "",
+      defaultVideoModel: "veo-cancel",
+    });
+    const started = await service.startGeneration({
+      kind: "video",
+      prompt: "cancel Gemini download",
+      conversationId: conversation.id,
+      resume: true,
+    });
+    const completion = service.awaitGeneration(started.id, 5000);
+    await downloadStarted;
+    await service.cancel(started.id);
+    releaseDownload();
+    const done = await completion;
+
+    expect(done.generation.state).toBe("cancelled");
+    expect(store.findMediaGeneration(started.id)?.state).toBe("cancelled");
+    expectNoMediaFiles(service, dataDir, started.id);
+    expect(woken).toEqual([]);
   });
 
   test("stale discoverModels response does not overwrite newer settings models", async () => {

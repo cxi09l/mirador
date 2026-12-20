@@ -914,7 +914,8 @@ export async function downloadOpenAIVideo(
     if (thumbFormat) {
       thumbnail = { bytes: thumbRes.bytes, mimeType: thumbFormat.mimeType, ext: thumbFormat.ext };
     }
-  } catch {
+  } catch (error) {
+    if (options.signal?.aborted) throw error;
     thumbnail = null;
   }
 

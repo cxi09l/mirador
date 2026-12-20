@@ -611,7 +611,8 @@ export class MediaGenService {
       replace: options.replace ?? false,
     });
 
-    const latest = this.store.findMediaGeneration(id) ?? gen;
+    const latest = this.store.findMediaGeneration(id);
+    if (!latest) return { path: savedPath, savedPaths: [savedPath] };
     const savedPaths = latest.savedPaths.includes(savedPath) ? latest.savedPaths : [...latest.savedPaths, savedPath];
     this.persistAndBroadcast({ ...latest, savedPaths });
     return { path: savedPath, savedPaths };
@@ -961,20 +962,21 @@ export class MediaGenService {
     video: MediaBinaryAsset,
     thumbnail: MediaBinaryAsset | null,
   ): Promise<MediaGeneration> {
-    if (latest.state === "cancelled" || this.stopped) return latest;
+    const current = this.store.findMediaGeneration(latest.id);
+    if (!current || isTerminalState(current.state) || this.stopped) return current ?? latest;
     this.ensureMediaDir();
-    const fileName = `${latest.id}.${video.ext}`;
+    const fileName = `${current.id}.${video.ext}`;
     writeAtomic(join(this.mediaDir, fileName), video.bytes);
 
     let hasThumbnail = false;
     if (thumbnail) {
-      const thumbFile = `${latest.id}.thumb.${thumbnail.ext}`;
+      const thumbFile = `${current.id}.thumb.${thumbnail.ext}`;
       writeAtomic(join(this.mediaDir, thumbFile), thumbnail.bytes);
       hasThumbnail = true;
     }
 
     let completed = this.persistAndBroadcast({
-      ...latest,
+      ...current,
       state: "ready",
       progress: 100,
       fileName,
@@ -999,8 +1001,10 @@ export class MediaGenService {
       await this.saveToWorkspace(gen.id, workspace, conversation, gen.saveToOnComplete, { replace: false });
       return this.store.findMediaGeneration(gen.id) ?? gen;
     } catch (error) {
+      const current = this.store.findMediaGeneration(gen.id);
+      if (!current || current.state === "cancelled") return current ?? gen;
       return this.persistAndBroadcast({
-        ...gen,
+        ...current,
         error: `Media is ready, but saving to ${gen.saveToOnComplete} failed: ${errorText(error)}`,
       });
     }
