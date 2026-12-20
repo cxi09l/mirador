@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type ClipboardEvent, type DragEvent, type FormEvent, type KeyboardEvent } from "react";
 import {
+  activeMediaEndpointSource,
   isMediaGenConfigured,
   isMediaProviderConfigured,
   mediaFilenameSlug,
@@ -283,6 +284,7 @@ function StageViewer({
   onEdit,
   onReuse,
   onDeleted,
+  canEditImage,
 }: {
   generation: MediaGeneration;
   livePreview?: string;
@@ -292,6 +294,7 @@ function StageViewer({
   onEdit: (gen: MediaGeneration) => void;
   onReuse: (gen: MediaGeneration) => void;
   onDeleted: (id: string) => void;
+  canEditImage: boolean;
 }) {
   const mediaWords = t.canvas.media;
   const videoRef = useRef<HTMLVideoElement>(null);
@@ -539,9 +542,11 @@ function StageViewer({
               <button type="button" className="media-canvas-btn" onClick={() => onAnimate(generation)}>
                 {mediaWords.animateToVideo}
               </button>
-              <button type="button" className="media-canvas-btn" onClick={() => onEdit(generation)}>
-                {mediaWords.editImage}
-              </button>
+              {canEditImage && (
+                <button type="button" className="media-canvas-btn" onClick={() => onEdit(generation)}>
+                  {mediaWords.editImage}
+                </button>
+              )}
             </>
           )}
           {generation.state === "ready" && workspaceId && (
@@ -617,7 +622,8 @@ export function MediaStudio({
   onPopOut,
 }: MediaStudioProps) {
   const configured = isMediaGenConfigured(settings);
-  const [mode, setMode] = useState<MediaGenerationMode>("generate");
+  const imageAvailable = isMediaProviderConfigured(settings.server);
+  const [mode, setMode] = useState<MediaGenerationMode>(() => (imageAvailable ? "generate" : "t2v"));
   const kind = kindOfMode(mode);
 
   const [modelValue, setModelValue] = useState("");
@@ -693,10 +699,22 @@ export function MediaStudio({
     }
   }, [intent]);
 
-  const modelsForKind = useMemo(
-    () => (models?.models ?? []).filter((model) => model.kinds.includes(kind)),
-    [models, kind],
+  useEffect(() => {
+    if (!imageAvailable && kind === "image") setMode("t2v");
+  }, [imageAvailable, kind]);
+
+  const endpointSource = activeMediaEndpointSource(settings, kind);
+  const sourceModelsForKind = useMemo(
+    () => (models?.models ?? []).filter((model) => model.source === endpointSource && model.kinds.includes(kind)),
+    [models, kind, endpointSource],
   );
+  const modelsForKind = sourceModelsForKind;
+
+  useEffect(() => {
+    if (!customModelMode && modelValue.trim() !== "" && !modelsForKind.some((model) => model.id === modelValue)) {
+      setModelValue("");
+    }
+  }, [customModelMode, modelValue, modelsForKind]);
 
   const configuredDefaultModel = kind === "video" ? settings.defaultVideoModel : settings.defaultImageModel;
   const activeModelObj = useMemo(() => {
@@ -966,6 +984,7 @@ export function MediaStudio({
                 role="tab"
                 aria-selected={mode === each}
                 className={mode === each ? "active" : undefined}
+                disabled={!imageAvailable}
                 onClick={() => switchMode(each)}
               >
                 {words.modes[each]}
@@ -1310,6 +1329,7 @@ export function MediaStudio({
               promptRef.current?.focus();
             }}
             onReuse={handleReuse}
+            canEditImage={imageAvailable}
             onDeleted={(id) => {
               if (selectedId === id) setSelectedId(null);
             }}

@@ -355,6 +355,7 @@ export const chat: Messages["chat"] = {
   },
   mediaCommands: {
     notConfigured: "A médiagenerálás még nincs beállítva. Állíts be egy szervert a Beállítások > Média menüpontban.",
+    noImageServer: "A képgeneráláshoz még nincs elsődleges szerver. Állíts be egyet a Beállítások > Média menüpontban.",
     emptyPrompt: "Adj meg egy leírást a parancs után, vagy futtasd argumentumok nélkül a Média Stúdió megnyitásához.",
   },
   duration: {

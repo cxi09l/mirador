@@ -199,6 +199,11 @@ const geminiServer = createServer(async (request, response) => {
           supportedGenerationMethods: ["predictLongRunning"],
         },
         {
+          name: "models/imagen-3.0-generate-002",
+          displayName: "Imagen 3",
+          supportedGenerationMethods: ["predict"],
+        },
+        {
           name: "models/gemini-2.5-pro",
           displayName: "Gemini 2.5 Pro",
           supportedGenerationMethods: ["generateContent"],
@@ -218,6 +223,11 @@ const geminiServer = createServer(async (request, response) => {
         },
       ],
     });
+  }
+
+  if (method === "POST" && url.pathname === "/v1beta/models/imagen-3.0-generate-002:predict") {
+    await readBody(request);
+    return sendJson(response, { predictions: [{ bytesBase64Encoded: PNG_B64 }] });
   }
 
   if (method === "POST" && url.pathname === "/v1beta/models/veo-3.1-generate-preview:predictLongRunning") {
@@ -532,6 +542,94 @@ test.describe.serial("Media generation workflows", () => {
     await popout.close();
 
     popoutErrors.assertNone();
+    errors.assertNone();
+  });
+
+  test("separate servers keep image and video models on their own endpoints, including video-only mode", async ({ page }) => {
+    test.setTimeout(180_000);
+    const errors = watchErrors(page);
+    await signIn(page, host);
+    await page.goto(conversationUrl);
+    radianceRequests.length = 0;
+    geminiRequests.length = 0;
+    radianceHasVideo = true;
+
+    const settings = await openSettings(page, "Media");
+    await settings.getByRole("radiogroup", { name: "Provider", exact: true }).getByRole("radio", { name: /OpenAI-compatible/ }).click();
+    await settings.locator("#media-primary-url").fill(serverOrigin(radianceServer));
+    await settings.getByRole("checkbox", { name: /Use a separate server for video/ }).check();
+    await settings
+      .getByRole("radiogroup", { name: "Separate video server Provider" })
+      .getByRole("radio", { name: /Google Gemini API/ })
+      .click();
+    await settings.locator("#media-video-key").fill("test-gemini-key");
+    await settings.locator("#media-video-base-url").fill(`${serverOrigin(geminiServer)}/v1beta`);
+    await settings.getByRole("button", { name: "Test & discover models" }).click();
+    await expect(settings.locator(".media-settings-models").getByText("veo-3.1-generate-preview")).toBeVisible();
+    await settings.getByRole("button", { name: "Save", exact: true }).click();
+    await expect(settings.getByRole("status")).toHaveText("Saved.");
+    await settings.getByRole("button", { name: "Close" }).click();
+
+    const canvas = page.locator(".canvas-panel:visible");
+    const mediaTab = canvas.getByRole("button", { name: "Media", exact: true });
+    await expect(mediaTab).toBeVisible();
+    const studio = canvas.locator(".media-studio");
+    if (!(await studio.isVisible().catch(() => false))) await mediaTab.click();
+    await expect(studio).toBeVisible();
+
+    const imageModelSelect = studio.locator(".media-studio-model-row select").first();
+    const imageOptions = await imageModelSelect.locator("option").allTextContents();
+    expect(imageOptions.some((text) => text.includes("qwen-image-2.1"))).toBe(true);
+    expect(imageOptions.some((text) => text.includes("gemini-2.5-flash-image"))).toBe(false);
+    expect(imageOptions.some((text) => text.includes("imagen-3.0-generate-002"))).toBe(false);
+    expect(imageOptions.some((text) => text.includes("ltx-2.5"))).toBe(false);
+
+    await studio.locator(".media-studio-prompt").fill("primary image");
+    await studio.getByRole("button", { name: "Generate", exact: true }).click();
+    await expect.poll(() => radianceRequests.filter((request) => request.method === "POST" && request.path === "/v1/images/generations").length).toBe(1);
+    await expect(studio.locator(".media-studio-stage-card")).toHaveAttribute("data-media-state", "ready", { timeout: 20_000 });
+
+    await studio.getByRole("tab", { name: "Text to video", exact: true }).click();
+    const videoModelSelect = studio.locator(".media-studio-model-row select").first();
+    const videoOptions = await videoModelSelect.locator("option").allTextContents();
+    expect(videoOptions.some((text) => text.includes("veo-3.1-generate-preview"))).toBe(true);
+    expect(videoOptions.some((text) => text.includes("ltx-2.5"))).toBe(false);
+    await studio.locator(".media-studio-prompt").fill("video server video");
+    await studio.getByRole("button", { name: "Generate", exact: true }).click();
+    await expect.poll(() => geminiRequests.filter((request) => request.method === "POST" && request.path.endsWith(":predictLongRunning")).length).toBe(1);
+    await expect(studio.locator(".media-studio-stage-card")).toHaveAttribute("data-media-state", "ready", { timeout: 25_000 });
+    expect(radianceRequests.some((request) => request.method === "POST" && request.path === "/v1/videos")).toBe(false);
+
+    const videoOnlySettings = await openSettings(page, "Media");
+    await videoOnlySettings.getByRole("radiogroup", { name: "Provider", exact: true }).getByRole("radio", { name: "Off", exact: true }).click();
+    await videoOnlySettings.getByRole("button", { name: "Test & discover models" }).click();
+    await videoOnlySettings.getByRole("button", { name: "Save", exact: true }).click();
+    await expect(videoOnlySettings.getByRole("status")).toHaveText("Saved.");
+    await videoOnlySettings.getByRole("button", { name: "Close" }).click();
+    await page.goto(conversationUrl);
+
+    const videoOnlyCanvas = page.locator(".canvas-panel:visible");
+    const videoOnlyMediaTab = videoOnlyCanvas.getByRole("button", { name: "Media", exact: true });
+    await expect(videoOnlyMediaTab).toBeVisible();
+    const videoOnlyStudio = videoOnlyCanvas.locator(".media-studio");
+    if (!(await videoOnlyStudio.isVisible().catch(() => false))) await videoOnlyMediaTab.click();
+    await expect(videoOnlyStudio).toBeVisible();
+    await expect(videoOnlyStudio.getByRole("tab", { name: "Generate", exact: true })).toBeDisabled();
+    await expect(videoOnlyStudio.getByRole("tab", { name: "Edit", exact: true })).toBeDisabled();
+    await expect(videoOnlyStudio.getByRole("tab", { name: "Text to video", exact: true })).toHaveAttribute("aria-selected", "true");
+
+    const composer = page.locator(".composer:visible textarea");
+    await composer.fill("/");
+    const menu = page.locator(".slash-command-menu:visible, [role='listbox']:visible").first();
+    await expect(menu.locator(".slash-command-name").getByText("/video", { exact: true })).toBeVisible();
+    await expect(menu.locator(".slash-command-name").getByText("/image", { exact: true })).toHaveCount(0);
+    await composer.fill("/image foo");
+    await composer.press("Enter");
+    await expect(page.locator(".composer-problem:visible")).toContainText("Image generation has no primary server yet");
+    await composer.fill("");
+
+    await videoOnlyStudio.locator(".media-studio-tile[title='primary image']").first().click();
+    await expect(videoOnlyStudio.locator(".media-studio-stage-card").getByRole("button", { name: "Edit image", exact: true })).toHaveCount(0);
     errors.assertNone();
   });
 });

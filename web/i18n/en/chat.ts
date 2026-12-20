@@ -364,6 +364,7 @@ export const chat = {
   } as Record<string, string>,
   mediaCommands: {
     notConfigured: "Media generation is not configured yet. Set up a server in Settings > Media.",
+    noImageServer: "Image generation has no primary server yet. Set one up in Settings > Media.",
     emptyPrompt: "Add a prompt after the command, or run it without arguments to open Media Studio.",
   },
   duration: {

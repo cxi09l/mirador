@@ -361,6 +361,7 @@ export const chat: Messages["chat"] = {
   },
   mediaCommands: {
     notConfigured: "Medienerzeugung ist noch nicht eingerichtet. Richte einen Server unter Einstellungen > Medien ein.",
+    noImageServer: "Für die Bilderzeugung ist noch kein Hauptserver eingerichtet. Richte einen unter Einstellungen > Medien ein.",
     emptyPrompt: "Gib einen Prompt nach dem Befehl an oder führe ihn ohne Argumente aus, um das Medienstudio zu öffnen.",
   },
   duration: {

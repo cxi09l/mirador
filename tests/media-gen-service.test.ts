@@ -228,6 +228,92 @@ describe("MediaGenService generation & lifecycle", () => {
     }
   });
 
+  test("separate video endpoint contributes only video models and routes by source", async () => {
+    let primaryImagePosts = 0;
+    let primaryVideoPosts = 0;
+    let videoServerVideoPosts = 0;
+    const primary = serve((req) => {
+      const url = new URL(req.url);
+      if (req.method === "GET" && url.pathname === "/v1/models") {
+        return Response.json({
+          data: [
+            { id: "qwen-image-2.1", capabilities: { image_generation: true, image_edit: true, video_generation: true, video_image_cond: true } },
+            { id: "shared-ltx", capabilities: { video_generation: true } },
+          ],
+        });
+      }
+      if (req.method === "POST" && url.pathname === "/v1/images/generations") {
+        primaryImagePosts += 1;
+        return Response.json({ data: [{ b64_json: b64(PNG_BYTES) }] });
+      }
+      if (req.method === "POST" && url.pathname === "/v1/videos") {
+        primaryVideoPosts += 1;
+        return Response.json({ id: "vid_primary", status: "queued", progress: 0 });
+      }
+      return new Response("not found", { status: 404 });
+    });
+    const videoServer = serve((req) => {
+      const url = new URL(req.url);
+      if (req.method === "GET" && url.pathname === "/v1/models") {
+        return Response.json({
+          data: [
+            { id: "video-image-only", capabilities: { image_generation: true } },
+            { id: "video-ltx", capabilities: { video_generation: true } },
+          ],
+        });
+      }
+      if (req.method === "POST" && url.pathname === "/v1/videos") {
+        videoServerVideoPosts += 1;
+        return Response.json({ id: "vid_video_source", status: "queued", progress: 0 });
+      }
+      if (req.method === "GET" && url.pathname === "/v1/videos/vid_video_source") {
+        return Response.json({ id: "vid_video_source", status: "completed", progress: 100 });
+      }
+      if (req.method === "GET" && url.pathname === "/v1/videos/vid_video_source/content") {
+        if (url.searchParams.get("variant") === "thumbnail") return new Response("not found", { status: 404 });
+        return new Response(MP4_BYTES, { headers: { "Content-Type": "video/mp4" } });
+      }
+      return new Response("not found", { status: 404 });
+    });
+
+    const { service } = setupEnv();
+    const primaryEndpoint = { provider: "openai" as const, url: `http://127.0.0.1:${primary.port}`, apiKey: "" };
+    const videoEndpoint = { provider: "openai" as const, url: `http://127.0.0.1:${videoServer.port}`, apiKey: "" };
+    service.saveSettings({
+      server: primaryEndpoint,
+      videoServer: videoEndpoint,
+      defaultImageModel: "",
+      defaultVideoModel: "",
+    });
+    const snapshot = await service.discoverModels();
+    expect(snapshot.models.map((model) => [model.id, model.source, model.kinds])).toEqual([
+      ["qwen-image-2.1", "shared", ["image", "video"]],
+      ["shared-ltx", "shared", ["video"]],
+      ["video-ltx", "video", ["video"]],
+    ]);
+    expect(service.availability().imageModels.map((model) => model.id)).toEqual(["qwen-image-2.1"]);
+    expect(service.availability().videoModels.map((model) => model.id)).toEqual(["video-ltx"]);
+
+    const image = await service.startGeneration({ kind: "image", prompt: "primary image" });
+    const video = await service.startGeneration({ kind: "video", prompt: "video server video" });
+    await service.awaitGeneration(image.id, 5000);
+    await service.awaitGeneration(video.id, 5000);
+    expect(primaryImagePosts).toBe(1);
+    expect(primaryVideoPosts).toBe(0);
+    expect(videoServerVideoPosts).toBe(1);
+
+    service.saveSettings({ server: null, videoServer: videoEndpoint, defaultImageModel: "", defaultVideoModel: "" });
+    await service.discoverModels();
+    expect(service.availability().image).toBe(false);
+    expect(service.availability().video).toBe(true);
+    await expect(service.startGeneration({ kind: "image", prompt: "no primary image server" })).rejects.toThrow(
+      "No image generation server is configured.",
+    );
+    const videoOnly = await service.startGeneration({ kind: "video", prompt: "video only" });
+    await service.awaitGeneration(videoOnly.id, 5000);
+    expect(videoServerVideoPosts).toBe(2);
+  });
+
   test("polls async video to completion, stores MP4 + thumbnail, wakes conversation only when resume: true, and supports restart recovery", async () => {
     let pollCount = 0;
     const server = serve((req) => {

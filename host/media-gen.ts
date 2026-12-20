@@ -6,6 +6,7 @@ import {
   isMediaId,
   isMediaProviderConfigured,
   mediaGenSettingsProblem,
+  modelsForMediaKind,
   type DiscoveredMediaModel,
   type MediaGenerateInput,
   type MediaGeneration,
@@ -195,8 +196,8 @@ export class MediaGenService {
       return { configured: false, image: false, video: false, imageModels: [], videoModels: [] };
     }
     const snapshot = this.modelsSnapshot;
-    const imageModels = snapshot?.models.filter((model) => model.kinds.includes("image")) ?? [];
-    const videoModels = snapshot?.models.filter((model) => model.kinds.includes("video")) ?? [];
+    const imageModels = modelsForMediaKind(settings, snapshot, "image");
+    const videoModels = modelsForMediaKind(settings, snapshot, "video");
 
     const image =
       isMediaProviderConfigured(settings.server) &&
@@ -234,9 +235,12 @@ export class MediaGenService {
       : Promise.resolve({ models: [] as DiscoveredMediaModel[], error: null });
 
     const [sharedResult, videoResult] = await Promise.all([sharedTask, videoTask]);
+    const videoModels = videoResult.models
+      .filter((model) => model.kinds.includes("video"))
+      .map((model): DiscoveredMediaModel => ({ ...model, kinds: ["video"] }));
     const merged: DiscoveredMediaModel[] = [];
     const seen = new Set<string>();
-    for (const model of [...sharedResult.models, ...videoResult.models]) {
+    for (const model of [...sharedResult.models, ...videoModels]) {
       const key = `${model.source}:${model.id}`;
       if (seen.has(key)) continue;
       seen.add(key);
@@ -1062,7 +1066,7 @@ export class MediaGenService {
   }
 
   private endpointBySource(settings: MediaGenSettings, source: "shared" | "video"): MediaProviderEndpoint | null {
-    if (source === "video") return settings.videoServer ?? settings.server;
+    if (source === "video") return settings.videoServer;
     return settings.server;
   }
 
@@ -1071,20 +1075,15 @@ export class MediaGenService {
     if (explicit) return explicit;
     const configuredDefault = (kind === "video" ? settings.defaultVideoModel : settings.defaultImageModel).trim();
     if (configuredDefault) return configuredDefault;
-    const discovered = this.modelsSnapshot?.models ?? [];
-    const exactMatch = discovered.find((model) => model.source === source && model.kinds.includes(kind));
-    if (exactMatch) return exactMatch.id;
-    const anyMatch = discovered.find((model) => model.kinds.includes(kind));
-    if (anyMatch) return anyMatch.id;
+    const discovered = (this.modelsSnapshot?.models ?? []).filter((model) => model.source === source && model.kinds.includes(kind));
+    const firstMatch = discovered[0];
+    if (firstMatch) return firstMatch.id;
     throw new Error(`No ${kind} generation model is configured or discovered.`);
   }
 
   private findDiscoveredModel(modelId: string, provider: MediaProviderEndpoint["provider"], source: "shared" | "video"): DiscoveredMediaModel | undefined {
     const models = this.modelsSnapshot?.models ?? [];
-    return (
-      models.find((m) => m.id === modelId && m.provider === provider && m.source === source) ??
-      models.find((m) => m.id === modelId && m.provider === provider)
-    );
+    return models.find((model) => model.id === modelId && model.provider === provider && model.source === source);
   }
 
   private async loadMediaImage(mediaId: string): Promise<{ asset: MediaBinaryAsset; label: string }> {

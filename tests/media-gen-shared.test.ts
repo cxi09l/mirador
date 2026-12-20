@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import {
+  activeMediaEndpointSource,
   defaultMediaGenSettings,
   GEMINI_DEFAULT_BASE_URL,
   IMAGE_COMMAND,
@@ -10,10 +11,13 @@ import {
   mediaGenSettingsProblem,
   mediaGenSettingsWithoutKeys,
   mediaProviderBaseUrl,
+  modelsForMediaKind,
   parseMediaSlashArgs,
   VIDEO_COMMAND,
+  type DiscoveredMediaModel,
   type MediaGeneration,
   type MediaGenSettings,
+  type MediaModelsSnapshot,
 } from "../shared/media-gen.ts";
 import type { MediaCanvasItem, ShowItem } from "../shared/model.ts";
 import { formatRoomCanvas } from "../shared/room-canvas.ts";
@@ -135,6 +139,44 @@ describe("media-gen configuration helpers", () => {
         server: { provider: "bogus", url: "http://x", apiKey: "" } as unknown as MediaGenSettings["server"],
       }),
     ).toEqual({ code: "media-server-provider-invalid" });
+  });
+  test("media endpoint sources select models by both source and kind", () => {
+    const settings: MediaGenSettings = {
+      server: { provider: "openai", url: "http://127.0.0.1:8000", apiKey: "" },
+      videoServer: { provider: "openai", url: "http://127.0.0.1:8001", apiKey: "" },
+      defaultImageModel: "",
+      defaultVideoModel: "",
+    };
+    const model = (id: string, source: "shared" | "video", kinds: DiscoveredMediaModel["kinds"]): DiscoveredMediaModel => ({
+      id,
+      provider: "openai",
+      source,
+      kinds,
+      capabilities: {},
+    });
+    const snapshot: MediaModelsSnapshot = {
+      models: [
+        model("shared-image", "shared", ["image"]),
+        model("shared-video", "shared", ["video"]),
+        model("video-image", "video", ["image"]),
+        model("video-model", "video", ["video"]),
+      ],
+      fetchedAt: 1,
+      error: null,
+    };
+
+    expect(activeMediaEndpointSource(settings, "image")).toBe("shared");
+    expect(activeMediaEndpointSource(settings, "video")).toBe("video");
+    expect(modelsForMediaKind(settings, snapshot, "image").map((entry) => entry.id)).toEqual(["shared-image"]);
+    expect(modelsForMediaKind(settings, snapshot, "video").map((entry) => entry.id)).toEqual(["video-model"]);
+    expect(modelsForMediaKind(settings, null, "video")).toEqual([]);
+
+    const videoOnly = { ...settings, server: null };
+    expect(activeMediaEndpointSource(settings, "image")).toBe("shared");
+    expect(activeMediaEndpointSource(videoOnly, "image")).toBeNull();
+    expect(activeMediaEndpointSource(videoOnly, "video")).toBe("video");
+    expect(modelsForMediaKind(videoOnly, snapshot, "image")).toEqual([]);
+    expect(modelsForMediaKind(videoOnly, snapshot, "video").map((entry) => entry.id)).toEqual(["video-model"]);
   });
 });
 

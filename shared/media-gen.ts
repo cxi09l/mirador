@@ -154,6 +154,25 @@ export interface MediaModelsSnapshot {
   videoError?: string | null;
 }
 
+export function activeMediaEndpointSource(settings: MediaGenSettings, kind: MediaKind): "shared" | "video" | null {
+  if (kind === "video") {
+    if (isMediaProviderConfigured(settings.videoServer)) return "video";
+    if (isMediaProviderConfigured(settings.server)) return "shared";
+    return null;
+  }
+  return isMediaProviderConfigured(settings.server) ? "shared" : null;
+}
+
+export function modelsForMediaKind(
+  settings: MediaGenSettings,
+  snapshot: MediaModelsSnapshot | null | undefined,
+  kind: MediaKind,
+): DiscoveredMediaModel[] {
+  const source = activeMediaEndpointSource(settings, kind);
+  if (!source || !snapshot) return [];
+  return snapshot.models.filter((model) => model.source === source && model.kinds.includes(kind));
+}
+
 export type MediaGenerationCaller = "studio" | "agent" | "slash";
 
 export interface MediaGeneration {

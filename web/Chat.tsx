@@ -98,6 +98,7 @@ import { imageSlashCommand, useSlashCommandMenu, videoSlashCommand } from "./Sla
 import {
   defaultMediaGenSettings,
   isMediaGenConfigured,
+  isMediaProviderConfigured,
   parseMediaSlashArgs,
   VIDEO_COMMAND,
   type MediaGenSettings,
@@ -2392,6 +2393,10 @@ function Composer({
         return;
       }
       const kind = mediaCommand.command.name === VIDEO_COMMAND ? "video" : "image";
+      if (kind === "image" && !isMediaProviderConfigured(mediaGenSettings.server)) {
+        setMediaCommandProblem(t.chat.mediaCommands.noImageServer);
+        return;
+      }
       if (mediaCommand.writtenArguments.trim() === "") {
         setText("");
         onOpenMediaStudio?.(kind === "image" ? "generate" : "t2v");

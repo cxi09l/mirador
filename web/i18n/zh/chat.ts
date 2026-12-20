@@ -355,6 +355,7 @@ export const chat: Messages["chat"] = {
   },
   mediaCommands: {
     notConfigured: "媒体生成尚未配置。请在 设置 > 媒体 中配置服务器。",
+    noImageServer: "图像生成尚未配置主服务器。请在 设置 > 媒体 中配置一个。",
     emptyPrompt: "请在命令后添加提示词，或不带参数运行以打开媒体工作室。",
   },
   duration: {

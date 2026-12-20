@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState, type KeyboardEvent } from "react";
 import type { HarnessId, StoredEvent } from "../shared/model.ts";
 import { panelSlashCommands } from "../shared/panel-commands.ts";
 import { clearSlashCommand, latestSlashCommands, matchingCommands, reloadSlashCommand, runsOnEnter, slashQuery, type SlashCommand } from "../shared/slash-commands.ts";
-import { IMAGE_COMMAND, isMediaGenConfigured, isMediaProviderConfigured, VIDEO_COMMAND, type MediaGenSettings, type MediaModelsSnapshot } from "../shared/media-gen.ts";
+import { IMAGE_COMMAND, isMediaGenConfigured, isMediaProviderConfigured, modelsForMediaKind, VIDEO_COMMAND, type MediaGenSettings, type MediaModelsSnapshot } from "../shared/media-gen.ts";
 import { connection } from "./connection.ts";
 import { loginSlashCommand } from "./login-request.ts";
 import { laterSlashCommand, remindSlashCommand } from "./reminders.ts";
@@ -62,11 +62,12 @@ const miradorCommands = [clearSlashCommand, reloadSlashCommand, loginSlashComman
 
 const mediaSlashCommandsFor = (settings?: MediaGenSettings, models?: MediaModelsSnapshot | null): SlashCommand[] => {
   if (!settings || !isMediaGenConfigured(settings)) return [];
-  const list: SlashCommand[] = [imageSlashCommand];
+  const list: SlashCommand[] = [];
+  if (isMediaProviderConfigured(settings.server)) list.push(imageSlashCommand);
   const supportsVideo =
     isMediaProviderConfigured(settings.videoServer) ||
     settings.defaultVideoModel.trim() !== "" ||
-    (models?.models.some((model) => model.kinds.includes("video")) ?? false);
+    modelsForMediaKind(settings, models, "video").length > 0;
   if (supportsVideo) list.push(videoSlashCommand);
   return list.map(inPageLanguage);
 };

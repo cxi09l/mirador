@@ -360,6 +360,7 @@ export const chat: Messages["chat"] = {
   },
   mediaCommands: {
     notConfigured: "La generación de medios aún no está configurada. Configura un servidor en Ajustes > Medios.",
+    noImageServer: "La generación de imágenes aún no tiene servidor principal. Configura uno en Ajustes > Medios.",
     emptyPrompt: "Añade una descripción después del comando, o ejecútalo sin argumentos para abrir el Estudio de medios.",
   },
   duration: {

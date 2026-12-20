@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import {
   GEMINI_DEFAULT_BASE_URL,
   mediaGenSettingsProblem,
+  modelsForMediaKind,
   type DiscoveredMediaModel,
   type MediaGenSettings as Settings,
   type MediaModelsSnapshot,
@@ -300,8 +301,8 @@ export function MediaGenSettings({
   };
 
   const allModels = discovered?.models ?? [];
-  const imageModels = allModels.filter((model) => model.kinds.includes("image"));
-  const videoModels = allModels.filter((model) => model.kinds.includes("video"));
+  const imageModels = modelsForMediaKind(draft, discovered, "image");
+  const videoModels = modelsForMediaKind(draft, discovered, "video");
   const hasServerDraft = draft.server !== null || draft.videoServer !== null;
 
   return (
