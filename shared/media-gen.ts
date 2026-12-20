@@ -19,6 +19,7 @@ export interface MediaGenSettings {
   defaultVideoModel: string;
   defaultVideoUpscaleModel: string;
   defaultAudioModel: string;
+  defaultSpeechModel: string;
 }
 
 export const defaultMediaGenSettings: MediaGenSettings = {
@@ -30,6 +31,7 @@ export const defaultMediaGenSettings: MediaGenSettings = {
   defaultVideoModel: "",
   defaultVideoUpscaleModel: "",
   defaultAudioModel: "",
+  defaultSpeechModel: "",
 };
 
 const isHttpUrl = (value: string) => URL.canParse(value) && /^https?:$/.test(new URL(value).protocol);
@@ -103,7 +105,8 @@ export function mediaGenSettingsProblem(settings: MediaGenSettings): HostProblem
 }
 
 export type MediaKind = "image" | "video" | "audio";
-export type MediaGenerationMode = "generate" | "edit" | "upscale_image" | "mask" | "t2v" | "i2v" | "upscale_video" | "t2a";
+export type MediaGenerationMode = "generate" | "edit" | "upscale_image" | "mask" | "t2v" | "i2v" | "upscale_video" | "t2a" | "speech" | "music";
+export type MediaSplitGranularity = "none" | "sentence" | "clause";
 export type MediaGenerationState = "queued" | "generating" | "ready" | "failed" | "cancelled";
 export type GeminiModelMethod = "generateContent" | "predict" | "predictLongRunning" | "interactions";
 
@@ -208,6 +211,8 @@ export function mediaKindOfMode(mode: MediaGenerationMode): MediaKind {
     case "upscale_video":
       return "video";
     case "t2a":
+    case "speech":
+    case "music":
       return "audio";
   }
 }
@@ -397,10 +402,37 @@ export function mediaVideoUsesKeyframes(model: DiscoveredMediaModel | null | und
   return Boolean(model?.capabilities.videoKeyframes && model.capabilities.videoImageCond === false);
 }
 
-/** Sound needs a positive sign that the server makes it: a default sound model, or one discovered. */
-export function mediaAudioAvailable(settings: MediaGenSettings, snapshot: MediaModelsSnapshot | null | undefined): boolean {
+/** Shared audio models that can generate speech (`audioKind !== "music"`). */
+export function modelsForSpeech(
+  settings: MediaGenSettings,
+  snapshot: MediaModelsSnapshot | null | undefined,
+): DiscoveredMediaModel[] {
+  return modelsForMediaKind(settings, snapshot, "audio").filter((model) => model.capabilities.audioKind !== "music");
+}
+
+/** Shared audio models that can generate music/sound (`audioKind !== "speech"`). */
+export function modelsForMusic(
+  settings: MediaGenSettings,
+  snapshot: MediaModelsSnapshot | null | undefined,
+): DiscoveredMediaModel[] {
+  return modelsForMediaKind(settings, snapshot, "audio").filter((model) => model.capabilities.audioKind !== "speech");
+}
+
+/** Speech needs an OpenAI-compatible primary server and a default speech model or a discovered speech-capable audio model. */
+export function mediaSpeechAvailable(settings: MediaGenSettings, snapshot: MediaModelsSnapshot | null | undefined): boolean {
   if (!activeMediaEndpointSource(settings, "audio")) return false;
-  return settings.defaultAudioModel.trim() !== "" || modelsForMediaKind(settings, snapshot, "audio").length > 0;
+  return settings.defaultSpeechModel.trim() !== "" || modelsForSpeech(settings, snapshot).length > 0;
+}
+
+/** Music/sound needs an OpenAI-compatible primary server and a default sound model or a discovered music-capable audio model. */
+export function mediaMusicAvailable(settings: MediaGenSettings, snapshot: MediaModelsSnapshot | null | undefined): boolean {
+  if (!activeMediaEndpointSource(settings, "audio")) return false;
+  return settings.defaultAudioModel.trim() !== "" || modelsForMusic(settings, snapshot).length > 0;
+}
+
+/** Sound needs a positive sign that the server makes speech or music: a default model, or one discovered. */
+export function mediaAudioAvailable(settings: MediaGenSettings, snapshot: MediaModelsSnapshot | null | undefined): boolean {
+  return mediaSpeechAvailable(settings, snapshot) || mediaMusicAvailable(settings, snapshot);
 }
 
 export type MediaGenerationCaller = "studio" | "agent" | "slash";
@@ -414,6 +446,9 @@ export interface MediaGeneration {
   progressText: string | null;
   prompt: string;
   lyrics?: string;
+  voice?: string;
+  language?: string;
+  splitGranularity?: MediaSplitGranularity;
   negativePrompt: string | null;
   model: string;
   provider: MediaProviderKind;
@@ -460,11 +495,22 @@ export type MediaReferenceItem =
   | { imageId: string }
   | { dataUrl: string };
 
+export interface MediaVoiceReferenceInput {
+  mediaId?: string;
+  uploadId?: string;
+  dataUrl?: string;
+  text: string;
+}
+
 export interface MediaGenerateInput {
   kind: MediaKind;
   mode?: MediaGenerationMode;
   prompt?: string;
   lyrics?: string;
+  voice?: string;
+  language?: string;
+  splitGranularity?: MediaSplitGranularity;
+  voiceReferences?: MediaVoiceReferenceInput[];
   model?: string;
   size?: string;
   aspectRatio?: string;
@@ -534,11 +580,16 @@ export const UPSCALE_COMMAND = "upscale";
 export const MASK_COMMAND = "mask";
 export const VIDEO_COMMAND = "video";
 export const SOUND_COMMAND = "sound";
+export const SPEECH_COMMAND = "speech";
 
 export interface ParsedMediaSlashArgs {
   kind: MediaKind;
   prompt: string;
   lyrics?: string;
+  instructions?: string;
+  voice?: string;
+  language?: string;
+  splitGranularity?: MediaSplitGranularity;
   model?: string;
   size?: string;
   aspectRatio?: string;
@@ -561,6 +612,7 @@ const unescapeQuoted = (value: string) => value.replace(/\\(["'\\])/g, "$1");
 
 const VALID_BACKGROUNDS = new Set<NonNullable<ParsedMediaSlashArgs["background"]>>(["auto", "transparent", "opaque"]);
 const VALID_OUTPUT_FORMATS = new Set<NonNullable<ParsedMediaSlashArgs["outputFormat"]>>(["png", "webp", "jpeg"]);
+const VALID_SPLIT_GRANULARITIES = new Set<MediaSplitGranularity>(["none", "sentence", "clause"]);
 
 /** A sound's description is its first line; the lines after it are the lyrics, or the words to speak. */
 export function parseMediaSlashArgs(kind: MediaKind, raw: string): ParsedMediaSlashArgs {
@@ -573,7 +625,24 @@ export function parseMediaSlashArgs(kind: MediaKind, raw: string): ParsedMediaSl
   return parseSlashPromptAndOptions(kind, raw);
 }
 
-function parseSlashPromptAndOptions(kind: MediaKind, raw: string): ParsedMediaSlashArgs {
+/** Parses `/speech [options] <text to speak>` into spoken text (`lyrics`) and optional voice design (`prompt`). */
+export function parseSpeechSlashArgs(raw: string): ParsedMediaSlashArgs {
+  const parsed = parseSlashPromptAndOptions("audio", raw, { stripImageTokens: false, preserveNewlines: true });
+  const text = parsed.prompt;
+  const instructions = parsed.instructions?.trim() ?? "";
+  return {
+    ...parsed,
+    prompt: instructions,
+    ...(text ? { lyrics: text } : {}),
+  };
+}
+
+function parseSlashPromptAndOptions(
+  kind: MediaKind,
+  raw: string,
+  options: { stripImageTokens?: boolean; preserveNewlines?: boolean } = {},
+): ParsedMediaSlashArgs {
+  const stripImageTokens = options.stripImageTokens ?? true;
   const parsed: ParsedMediaSlashArgs = { kind, prompt: "" };
   const promptParts: string[] = [];
   let cursor = 0;
@@ -590,11 +659,15 @@ function parseSlashPromptAndOptions(kind: MediaKind, raw: string): ParsedMediaSl
   }
   promptParts.push(raw.slice(cursor));
 
-  parsed.prompt = promptParts
-    .join(" ")
-    .replace(IMAGE_TOKEN_PATTERN, " ")
-    .replace(/\s+/g, " ")
-    .trim();
+  const joined = promptParts.join(" ");
+  const cleaned = stripImageTokens ? joined.replace(IMAGE_TOKEN_PATTERN, " ") : joined;
+  parsed.prompt = options.preserveNewlines
+    ? cleaned
+        .split(/\r?\n/)
+        .map((line) => line.replace(/[ \t]+/g, " ").trim())
+        .join("\n")
+        .trim()
+    : cleaned.replace(/\s+/g, " ").trim();
 
   return parsed;
 }
@@ -683,6 +756,27 @@ function applySlashOption(target: ParsedMediaSlashArgs, key: string, value: stri
       const normalized = trimmed.toLowerCase() as NonNullable<ParsedMediaSlashArgs["outputFormat"]>;
       if (!VALID_OUTPUT_FORMATS.has(normalized)) return false;
       target.outputFormat = normalized;
+      return true;
+    }
+    case "voice":
+      if (target.kind !== "audio" || !trimmed) return false;
+      target.voice = trimmed;
+      return true;
+    case "lang":
+    case "language":
+      if (target.kind !== "audio" || !trimmed) return false;
+      target.language = trimmed;
+      return true;
+    case "instructions":
+      if (target.kind !== "audio") return false;
+      target.instructions = value;
+      return true;
+    case "split":
+    case "split_granularity": {
+      if (target.kind !== "audio") return false;
+      const normalized = trimmed.toLowerCase() as MediaSplitGranularity;
+      if (!VALID_SPLIT_GRANULARITIES.has(normalized)) return false;
+      target.splitGranularity = normalized;
       return true;
     }
     default:

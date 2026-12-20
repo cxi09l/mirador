@@ -143,10 +143,19 @@ export interface OpenAIVideoDownload {
   thumbnail: MediaBinaryAsset | null;
 }
 
+export interface OpenAIAudioVoiceReference {
+  audio: MediaBinaryAsset;
+  text: string;
+}
+
 export interface OpenAIAudioParams {
   model: string;
-  description: string;
+  description?: string;
   lyrics: string;
+  voice?: string;
+  language?: string;
+  splitGranularity?: "none" | "sentence" | "clause";
+  references?: OpenAIAudioVoiceReference[];
   seconds?: number;
   steps?: number;
   guidanceScale?: number;
@@ -602,7 +611,8 @@ const IMAGE_UPSCALE_PATTERN = /esrgan|realplksr|kandinsky.*(?:image)?sr|\bdat\b/
 const VIDEO_UPSCALE_PATTERN = /flashvsr|kandinsky[-_. ]*6(?!.*image).*sr|seedvr2/i;
 const IMAGE_MASK_PATTERN = /u2net|isnet|is-net/i;
 const VIDEO_MODEL_PATTERN = /sora|ltx|wan|minimax-h3(?!-image)|fasth3|veo|kling|cogvideo/i;
-const AUDIO_MODEL_PATTERN = /music|song|tts|lyria|stable-audio|ace-step|audioldm|breeze-tts|fish|drama-3|drama3|ming-.*tts|voxcpm/i;
+const SPEECH_MODEL_PATTERN = /breeze[-_]?tts|fish|drama[-_]?3|ming[-_. ]*3.*tts|voxcpm|\btts\b/i;
+const MUSIC_MODEL_PATTERN = /music|song|lyria|stable-audio|ace-step|audioldm/i;
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -667,7 +677,10 @@ export async function discoverOpenAIModels(
     const isImageUpscale = IMAGE_UPSCALE_PATTERN.test(id) || isVideoUpscale;
     const isImageMask = IMAGE_MASK_PATTERN.test(id);
     const isVideoGen = VIDEO_MODEL_PATTERN.test(id);
-    const isAudioGen = AUDIO_MODEL_PATTERN.test(id);
+    const isSpeechGen = SPEECH_MODEL_PATTERN.test(id);
+    const isMusicGen = MUSIC_MODEL_PATTERN.test(id);
+    const isAudioGen = isSpeechGen || isMusicGen;
+    const inferredAudioKind = isSpeechGen && !isMusicGen ? "speech" : isMusicGen && !isSpeechGen ? "music" : undefined;
     if (isImageGen || isImageUpscale || isImageMask) kinds.push("image");
     if (isVideoGen || isVideoUpscale) kinds.push("video");
     if (isAudioGen) kinds.push("audio");
@@ -686,6 +699,7 @@ export async function discoverOpenAIModels(
         ...(isVideoGen && { videoGeneration: true }),
         ...(isVideoUpscale && { videoUpscale: true }),
         ...(isAudioGen && { audioGeneration: true }),
+        ...(inferredAudioKind && { audioKind: inferredAudioKind }),
       },
     });
   }
@@ -1067,11 +1081,39 @@ function concatBytes(chunks: Uint8Array[]): Uint8Array<ArrayBuffer> {
   return out;
 }
 
+/** Lists voice-library entries from OpenAI / Radiance `GET /v1/audio/voices?model=<id>`. Returns `[]` on 404/501. */
+export async function listOpenAIAudioVoices(
+  endpoint: MediaProviderEndpoint,
+  model?: string,
+  options: MediaRequestOptions = {},
+): Promise<string[]> {
+  const baseUrl = requireBaseUrl(endpoint);
+  const trimmedModel = model?.trim() ?? "";
+  const url = trimmedModel
+    ? `${baseUrl}/audio/voices?model=${encodeURIComponent(trimmedModel)}`
+    : `${baseUrl}/audio/voices`;
+  assertNotMiradorPort(url, options.forbiddenPorts);
+
+  const response = await fetch(url, {
+    method: "GET",
+    redirect: "error",
+    headers: { Accept: "application/json", ...openAIAuthHeaders(endpoint) },
+    signal: combineSignals(DISCOVER_TIMEOUT_MS, options.signal),
+  });
+  if (response.status === 404 || response.status === 501) return [];
+  if (!response.ok) throw await readHttpError("Audio voice discovery failed", response);
+  const payload = await parseJsonStrict(response, "Audio voice discovery");
+  if (!isPlainObject(payload) || !Array.isArray(payload.voices)) return [];
+  return payload.voices
+    .filter((entry): entry is string => typeof entry === "string" && entry.trim().length > 0)
+    .map((entry) => entry.trim());
+}
+
 /**
  * Makes a song or speech via OpenAI / Radiance `POST /v1/audio/speech`: `input` carries the lyrics (or the words
- * to speak), `instructions` the description. Asks for the WAV as it is made, which keeps a long song's connection
- * busy and reports progress, and falls back to the whole file when the server refuses the stream field.
- * Sends only fields Radiance reads, since it refuses any other.
+ * to speak), `instructions` the description (omitted when empty). Asks for the WAV as it is made, which keeps a long
+ * song's connection busy and reports progress, and falls back to the whole file when the server refuses the stream
+ * field. Sends only fields Radiance reads, since it refuses any other.
  */
 export async function generateOpenAIAudio(
   endpoint: MediaProviderEndpoint,
@@ -1086,9 +1128,21 @@ export async function generateOpenAIAudio(
     const body: Record<string, unknown> = {
       model: params.model,
       input: params.lyrics,
-      instructions: params.description,
       response_format: "wav",
     };
+    const instructions = params.description?.trim();
+    if (instructions) body.instructions = instructions;
+    const voice = params.voice?.trim();
+    if (voice) body.voice = voice;
+    const language = params.language?.trim();
+    if (language) body.language = language;
+    if (params.splitGranularity) body.split_granularity = params.splitGranularity;
+    if (params.references && params.references.length > 0) {
+      body.references = params.references.map((ref) => ({
+        audio: toDataUrl(ref.audio.bytes, ref.audio.mimeType),
+        text: ref.text,
+      }));
+    }
     if (params.seconds !== undefined) body.duration = params.seconds;
     if (params.steps !== undefined) body.num_inference_steps = params.steps;
     if (params.guidanceScale !== undefined) body.guidance_scale = params.guidanceScale;

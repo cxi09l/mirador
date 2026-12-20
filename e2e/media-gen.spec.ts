@@ -85,6 +85,7 @@ const host = new TestHost();
 
 let radianceHasVideo = false;
 let radianceHasMusic = false;
+let radianceHasSpeech = false;
 let radianceHasMiniMaxH3 = false;
 let radianceHasUpscale = false;
 let radianceHasVideoUpscale = false;
@@ -155,7 +156,44 @@ const radianceServer = createServer(async (request, response) => {
         },
       });
     }
-    if (radianceHasMusic) data.push({ id: "minimax-music3", capabilities: { audio_generation: true } });
+    if (radianceHasMusic && !radianceHasSpeech) {
+      data.push({ id: "minimax-music3", capabilities: { audio_generation: true } });
+    }
+    if (radianceHasSpeech) {
+      data.push(
+        {
+          id: "minimax-music3",
+          capabilities: {
+            audio_generation: true,
+            audio_kind: "music",
+            audio_instructions: true,
+            audio_instructions_required: true,
+          },
+        },
+        {
+          id: "ming-3.0-tts",
+          capabilities: {
+            audio_generation: true,
+            audio_kind: "speech",
+            audio_instructions: true,
+            audio_instructions_required: false,
+            audio_voice: true,
+            audio_voice_library: true,
+            audio_max_references: 2,
+          },
+        },
+        {
+          id: "fish-drama-3",
+          capabilities: {
+            audio_generation: true,
+            audio_kind: "speech",
+            audio_instructions: false,
+            audio_instructions_required: false,
+            audio_max_references: 2,
+          },
+        },
+      );
+    }
     if (radianceHasUpscale) {
       data.push({
         id: "kandinsky-imagesr",
@@ -203,8 +241,41 @@ const radianceServer = createServer(async (request, response) => {
     return sendJson(response, { object: "list", data });
   }
 
+  if (method === "GET" && url.pathname === "/v1/audio/voices") {
+    radianceRequests.push({ method, path: `${url.pathname}${url.search}` });
+    return sendJson(response, { voices: ["narrator", "host"] });
+  }
+
   if (method === "POST" && url.pathname === "/v1/audio/speech") {
+    const allowedFields = new Set([
+      "model",
+      "input",
+      "instructions",
+      "voice",
+      "language",
+      "response_format",
+      "speed",
+      "stream",
+      "stream_format",
+      "seed",
+      "max_new_tokens",
+      "duration",
+      "num_inference_steps",
+      "guidance_scale",
+      "user",
+      "references",
+      "split_granularity",
+      "timestamp_granularities",
+    ]);
     const parsed = JSON.parse((await readBody(request)).toString("utf8")) as Record<string, unknown>;
+    for (const key of Object.keys(parsed)) {
+      if (!allowedFields.has(key)) {
+        return sendJson(response, { error: { message: `Unknown field: ${key}` } }, 400);
+      }
+    }
+    if (parsed.model === "fish-drama-3" && "instructions" in parsed) {
+      return sendJson(response, { error: { message: "fish-drama-3 does not accept instructions" } }, 400);
+    }
     radianceRequests.push({ method, path: url.pathname, body: parsed });
     response.writeHead(200, { "Content-Type": "audio/wav", "X-Seed": "11" });
     response.end(streamedWavTone());
@@ -771,7 +842,7 @@ test.describe.serial("Media generation workflows", () => {
     await expect(page.locator(".composer-problem:visible")).toHaveCount(0);
     const studio = page.locator(".canvas-panel:visible .media-studio");
     await expect(studio).toBeVisible();
-    await expect(studio.getByRole("tab", { name: "Text to sound" })).toHaveAttribute("aria-selected", "true");
+    await expect(studio.getByRole("tab", { name: "Music", exact: true })).toHaveAttribute("aria-selected", "true");
 
     const stage = studio.locator(".media-studio-stage-card");
     await studio.locator("textarea.media-studio-prompt").first().fill("A calm lullaby");
@@ -1247,7 +1318,7 @@ test.describe.serial("Media generation workflows", () => {
     await expect(modalityTabs.getByRole("tab", { name: "Audio", exact: true })).toBeVisible();
 
     await modalityTabs.getByRole("tab", { name: "Audio", exact: true }).click();
-    await expect(studio.getByRole("tab", { name: "Text to sound", exact: true })).toHaveAttribute("aria-selected", "true");
+    await expect(studio.getByRole("tab", { name: "Music", exact: true })).toHaveAttribute("aria-selected", "true");
     await modalityTabs.getByRole("tab", { name: "Video", exact: true }).click();
     await expect(studio.getByRole("tab", { name: "Image to video", exact: true })).toBeEnabled();
     await studio.getByRole("tab", { name: "Image to video", exact: true }).click();
@@ -1727,6 +1798,168 @@ test.describe.serial("Media generation workflows", () => {
     radianceServeWebm = false;
     radianceHasVideoUpscale = false;
     radianceHasVideo = false;
+    errors.assertNone();
+  });
+
+  test("Radiance speech and music support voice library, hidden instructions, zero-shot cloning, and /speech", async ({ page }) => {
+    test.setTimeout(120_000);
+    const errors = watchErrors(page);
+    await signIn(page, host);
+    await page.goto(conversationUrl);
+
+    radianceRequests.length = 0;
+    radianceHasMusic = true;
+    radianceHasSpeech = true;
+
+    const settings = await openSettings(page, "Media");
+    await settings.getByRole("button", { name: "Test & discover models" }).click();
+    const mingRow = settings.locator(".media-settings-models .media-settings-model-row", { hasText: "ming-3.0-tts" });
+    await expect(mingRow.locator(".media-pill")).toContainText(["Speech", "Voice library", "Voice cloning"]);
+    const musicRow = settings.locator(".media-settings-models .media-settings-model-row", { hasText: "minimax-music3" });
+    await expect(musicRow.locator(".media-pill")).toContainText(["Music"]);
+
+    const speechDefault = settings
+      .locator(".media-settings-defaults-grid .media-settings-field")
+      .filter({ hasText: "Default speech model" })
+      .locator("select");
+    await speechDefault.selectOption("ming-3.0-tts");
+    const soundDefault = settings
+      .locator(".media-settings-defaults-grid .media-settings-field")
+      .filter({ hasText: "Default sound model" })
+      .locator("select");
+    await soundDefault.selectOption("minimax-music3");
+    await settings.getByRole("button", { name: "Save", exact: true }).click();
+    await expect(settings.getByRole("status")).toHaveText("Saved.");
+    await settings.getByRole("button", { name: "Close" }).click();
+    await expect(settings).toBeHidden();
+
+    const composer = page.locator(".composer:visible textarea");
+    await expect(composer).toBeVisible();
+    await composer.fill("/speech voice=narrator Hello from Mirador");
+    await composer.press("Enter");
+    await expect(composer).toHaveValue("");
+    await expect(page.locator(".timeline:visible .message.user")).toHaveCount(0);
+    await expect
+      .poll(() => radianceRequests.filter((r) => r.path === "/v1/audio/speech").map((r) => r.body))
+      .toEqual([
+        {
+          model: "ming-3.0-tts",
+          input: "Hello from Mirador",
+          response_format: "wav",
+          voice: "narrator",
+          stream_format: "audio",
+        },
+      ]);
+
+    const canvasMedia = page.locator(".canvas-panel:visible .media-canvas-view");
+    await expect(canvasMedia).toHaveAttribute("data-media-state", "ready", { timeout: 20_000 });
+    await expect(canvasMedia.locator(".media-canvas-prompt")).toHaveText("Hello from Mirador");
+
+    await composer.fill("/speech");
+    await composer.press("Enter");
+    const studio = page.locator(".canvas-panel:visible .media-studio");
+    await expect(studio).toBeVisible();
+
+    const submodes = studio.getByRole("tablist", { name: "Generation mode" });
+    await expect(submodes.getByRole("tab", { name: "Speech", exact: true })).toHaveAttribute("aria-selected", "true");
+    await expect(submodes.getByRole("tab", { name: "Music", exact: true })).toBeVisible();
+
+    // Library voices loaded for ming-3.0-tts.
+    const voiceSelect = studio.getByLabel("Voice", { exact: true });
+    await expect(voiceSelect.locator("option", { hasText: "narrator" })).toHaveCount(1);
+    await expect(voiceSelect.locator("option", { hasText: "host" })).toHaveCount(1);
+
+    // Switching to fish-drama-3 hides Voice description.
+    const modelSelect = studio.locator(".media-studio-model-row select");
+    await modelSelect.selectOption("fish-drama-3");
+    await expect(studio.getByRole("textbox", { name: /Voice description/ })).toHaveCount(0);
+
+    // Switch back to ming-3.0-tts: Voice description returns, add zero-shot cloning ref + transcript.
+    await modelSelect.selectOption("ming-3.0-tts");
+    await expect(studio.getByRole("textbox", { name: /Voice description/ })).toBeVisible();
+    await studio.getByRole("textbox", { name: "Text to speak" }).fill("Cloned line");
+    await studio.getByRole("textbox", { name: /Voice description/ }).fill("warm storytelling tone");
+    await voiceSelect.selectOption("host");
+
+    const refWav = streamedWavTone();
+    await studio.getByRole("button", { name: "Add reference voice", exact: true }).click();
+    const refCard = studio.locator(".media-studio-voice-ref-card").first();
+    await refCard.locator('input[type="file"]').setInputFiles({
+      name: "sample.wav",
+      mimeType: "audio/wav",
+      buffer: refWav,
+    });
+    await expect(refCard.locator(".media-studio-drop-text")).toHaveText("sample.wav");
+    await refCard.getByRole("textbox", { name: "Transcript" }).fill("Exact sample transcript");
+
+    const beforeCount = radianceRequests.filter((r) => r.path === "/v1/audio/speech").length;
+    await studio.getByRole("button", { name: "Speak", exact: true }).click();
+    await expect
+      .poll(() => radianceRequests.filter((r) => r.path === "/v1/audio/speech").length)
+      .toBe(beforeCount + 1);
+    const body = radianceRequests.filter((r) => r.path === "/v1/audio/speech").at(-1)!.body as Record<string, unknown>;
+    expect(body).toEqual({
+      model: "ming-3.0-tts",
+      input: "Cloned line",
+      instructions: "warm storytelling tone",
+      response_format: "wav",
+      voice: "host",
+      references: [{ audio: `data:audio/wav;base64,${refWav.toString("base64")}`, text: "Exact sample transcript" }],
+      stream_format: "audio",
+    });
+    await expect(studio.locator(".media-studio-stage-card")).toHaveAttribute("data-media-state", "ready", { timeout: 20_000 });
+    await expect(studio.locator(".media-studio-stage-card .media-canvas-prompt")).toHaveText("Cloned line");
+
+    // Steps is hidden for discovered speech models.
+    await studio.getByRole("button", { name: /Parameters/ }).click();
+    await expect(studio.locator(".media-studio-params").getByLabel("Steps")).toHaveCount(0);
+
+    // Switching ming-3.0-tts (with voice instructions, voice, and refs) -> fish-drama-3 clears stale state and succeeds.
+    await modelSelect.selectOption("fish-drama-3");
+    await expect(studio.getByRole("textbox", { name: /Voice description/ })).toHaveCount(0);
+    await expect(studio.getByLabel("Voice", { exact: true })).toHaveCount(0);
+    await studio.getByRole("textbox", { name: "Text to speak" }).fill("Drama line");
+    const beforeDramaCount = radianceRequests.filter((r) => r.path === "/v1/audio/speech").length;
+    await studio.getByRole("button", { name: "Speak", exact: true }).click();
+    await expect
+      .poll(() => radianceRequests.filter((r) => r.path === "/v1/audio/speech").length)
+      .toBe(beforeDramaCount + 1);
+    const dramaBody = radianceRequests.filter((r) => r.path === "/v1/audio/speech").at(-1)!.body as Record<string, unknown>;
+    expect(dramaBody).toMatchObject({
+      model: "fish-drama-3",
+      input: "Drama line",
+      response_format: "wav",
+      stream_format: "audio",
+    });
+    expect("instructions" in dramaBody).toBe(false);
+    expect("voice" in dramaBody).toBe(false);
+    expect("num_inference_steps" in dramaBody).toBe(false);
+    await expect(studio.locator(".media-studio-stage-card")).toHaveAttribute("data-media-state", "ready", { timeout: 20_000 });
+
+    // Switching Music (with description/lyrics/duration) <-> Speech clears stale inputs.
+    await submodes.getByRole("tab", { name: "Music", exact: true }).click();
+    const musicDesc = studio.locator(".media-studio-prompt").first();
+    const musicLyrics = studio.getByRole("textbox", { name: "Lyrics" });
+    await expect(musicDesc).toHaveValue("");
+    await expect(musicLyrics).toHaveValue("");
+    await musicDesc.fill("ambient electronic pad");
+    await musicLyrics.fill("[verse]\nFloating lights");
+    const musicDuration = studio.locator(".media-studio-params").getByLabel("Duration");
+    await musicDuration.selectOption("30");
+
+    await submodes.getByRole("tab", { name: "Speech", exact: true }).click();
+    await expect(studio.getByRole("textbox", { name: "Text to speak" })).toHaveValue("");
+    await expect(studio.getByRole("textbox", { name: /Voice description/ })).toHaveValue("");
+    await expect(studio.locator(".media-studio-params").getByLabel("Duration")).toHaveValue("");
+
+    await studio.getByRole("textbox", { name: "Text to speak" }).fill("Back to speech");
+    await submodes.getByRole("tab", { name: "Music", exact: true }).click();
+    await expect(studio.locator(".media-studio-prompt").first()).toHaveValue("");
+    await expect(studio.getByRole("textbox", { name: "Lyrics" })).toHaveValue("");
+    await expect(studio.locator(".media-studio-params").getByLabel("Duration")).toHaveValue("");
+
+    radianceHasSpeech = false;
+    radianceHasMusic = false;
     errors.assertNone();
   });
 });

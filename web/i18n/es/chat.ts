@@ -352,6 +352,7 @@ export const chat: Messages["chat"] = {
     mask: "Recorta un sujeto o crea una máscara a partir de una imagen adjunta: /mask [bg=transparent|auto]",
     video: "Genera un video en el lienzo: /video descripción",
     sound: "Crea una canción en el lienzo: /sound descripción, y la letra en las líneas siguientes",
+    speech: "Sintetiza voz en el lienzo: /speech [voice=...] [lang=...] texto",
     plugin: "Instala, activa y desactiva plugins, en una pestaña de terminal",
     hooks: "Muestra y cambia los comandos que Claude Code ejecuta alrededor del agente, en una pestaña de terminal",
     permissions: "Muestra y cambia lo que el agente puede hacer sin preguntar, en una pestaña de terminal",
@@ -373,7 +374,9 @@ export const chat: Messages["chat"] = {
     needsAttachedImage: "Adjunta una imagen para usar este comando, o ejecútalo sin argumentos para abrir el Estudio de medios.",
     emptyPrompt: "Añade una descripción después del comando, o ejecútalo sin argumentos para abrir el Estudio de medios.",
     noSoundServer: "El sonido necesita un servidor de medios compatible con OpenAI con un modelo de sonido. Configura uno en Ajustes > Medios.",
+    noSpeechServer: "La voz necesita un servidor de medios compatible con OpenAI con un modelo de voz. Configura uno en Ajustes > Medios.",
     emptyLyrics: "Escribe la letra, o las palabras que se dirán, en las líneas después de la descripción.",
+    emptySpeechText: "Añade el texto que se dirá después de /speech, o ejecútalo sin argumentos para abrir el Estudio de medios.",
   },
   duration: {
     seconds: (seconds) => `${seconds} s`,

@@ -356,6 +356,7 @@ export const chat = {
     mask: "Cut out a subject or create a mask from an attached image: /mask [bg=transparent|auto]",
     video: "Generate a video on the canvas: /video prompt",
     sound: "Make a song on the canvas: /sound description, then the lyrics on the next lines",
+    speech: "Synthesize speech on the canvas: /speech [voice=...] [lang=...] text",
     plugin: "Install, enable and disable plugins, in a terminal tab",
     hooks: "See and change the commands Claude Code runs around the agent, in a terminal tab",
     permissions: "See and change what the agent may do without asking, in a terminal tab",
@@ -377,7 +378,9 @@ export const chat = {
     needsAttachedImage: "Attach an image to use this command, or run it without arguments to open Media Studio.",
     emptyPrompt: "Add a prompt after the command, or run it without arguments to open Media Studio.",
     noSoundServer: "Sound needs an OpenAI-compatible media server with a sound model. Set one up in Settings > Media.",
+    noSpeechServer: "Speech needs an OpenAI-compatible media server with a speech model. Set one up in Settings > Media.",
     emptyLyrics: "Put the lyrics, or the words to speak, on the lines after the description.",
+    emptySpeechText: "Add the text to speak after /speech, or run it without arguments to open Media Studio.",
   },
   duration: {
     seconds: (seconds: number) => `${seconds} s`,

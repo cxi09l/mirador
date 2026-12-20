@@ -104,12 +104,14 @@ export type FileMediaProviderEndpoint = Omit<MediaProviderEndpoint, "apiKey"> & 
 
 export type FileMediaGenSettings = Omit<
   MediaGenSettings,
-  "server" | "videoServer" | "defaultAudioModel" | "defaultImageUpscaleModel" | "defaultMaskModel" | "defaultVideoUpscaleModel"
+  "server" | "videoServer" | "defaultAudioModel" | "defaultSpeechModel" | "defaultImageUpscaleModel" | "defaultMaskModel" | "defaultVideoUpscaleModel"
 > & {
   server: FileMediaProviderEndpoint | null;
   videoServer: FileMediaProviderEndpoint | null;
   /** Absent in files written before Mirador made sound. */
   defaultAudioModel?: string;
+  /** Absent in files written before Mirador supported speech defaults separately. */
+  defaultSpeechModel?: string;
   /** Absent in files written before image upscaling was added. */
   defaultImageUpscaleModel?: string;
   /** Absent in files written before subject masking was added. */

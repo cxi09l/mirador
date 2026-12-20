@@ -5,7 +5,8 @@ import {
   modelsForImageGenerate,
   modelsForImageMask,
   modelsForImageUpscale,
-  modelsForMediaKind,
+  modelsForMusic,
+  modelsForSpeech,
   modelsForVideoGenerate,
   modelsForVideoUpscale,
   type DiscoveredMediaModel,
@@ -56,7 +57,8 @@ const capabilityLabels = (model: DiscoveredMediaModel): string[] => {
   if (model.kinds.includes("audio") || caps.audioGeneration) pills.push(words.capabilities.sound);
   if (caps.audioKind === "speech") pills.push(words.capabilities.speech);
   if (caps.audioKind === "music") pills.push(words.capabilities.music);
-  if (caps.audioVoiceLibrary || (caps.audioMaxReferences ?? 0) > 0) pills.push(words.capabilities.voiceCloning);
+  if (caps.audioVoiceLibrary) pills.push(words.capabilities.voiceLibrary);
+  if ((caps.audioMaxReferences ?? 0) > 0) pills.push(words.capabilities.voiceCloning);
   if (caps.shapeGeneration) pills.push(words.capabilities.shape);
   return pills;
 };
@@ -329,7 +331,9 @@ export function MediaGenSettings({
   const imageMaskModels = modelsForImageMask(draft, discovered);
   const videoModels = modelsForVideoGenerate(draft, discovered);
   const videoUpscaleModels = modelsForVideoUpscale(draft, discovered);
-  const audioModels = modelsForMediaKind(draft, discovered, "audio");
+  const speechModels = modelsForSpeech(draft, discovered);
+  const musicModels = modelsForMusic(draft, discovered);
+  const soundPickerModels = musicModels;
   const hasServerDraft = draft.server !== null || draft.videoServer !== null;
 
   return (
@@ -473,6 +477,7 @@ export function MediaGenSettings({
           words.defaultVideoModel,
           words.defaultVideoUpscaleModel,
           words.defaultAudioModel,
+          words.defaultSpeechModel,
         )}
       >
         <legend>{words.defaultsSection}</legend>
@@ -530,15 +535,28 @@ export function MediaGenSettings({
             />
           )}
           {draft.server?.provider === "openai" ? (
-            <DefaultModelField
-              label={words.defaultAudioModel}
-              value={draft.defaultAudioModel}
-              discovered={audioModels}
-              onChange={(defaultAudioModel) => {
-                setSaveOutcome(null);
-                setDraft((current) => ({ ...current, defaultAudioModel }));
-              }}
-            />
+            <>
+              <DefaultModelField
+                label={words.defaultAudioModel}
+                value={draft.defaultAudioModel}
+                discovered={soundPickerModels}
+                onChange={(defaultAudioModel) => {
+                  setSaveOutcome(null);
+                  setDraft((current) => ({ ...current, defaultAudioModel }));
+                }}
+              />
+              {(speechModels.length > 0 || draft.defaultSpeechModel !== "") && (
+                <DefaultModelField
+                  label={words.defaultSpeechModel}
+                  value={draft.defaultSpeechModel}
+                  discovered={speechModels}
+                  onChange={(defaultSpeechModel) => {
+                    setSaveOutcome(null);
+                    setDraft((current) => ({ ...current, defaultSpeechModel }));
+                  }}
+                />
+              )}
+            </>
           ) : (
             <p className="hint">{words.soundNeedsOpenAI}</p>
           )}

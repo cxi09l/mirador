@@ -10,6 +10,8 @@ import {
   mediaImageToVideoAvailable,
   mediaImageUpscaleAvailable,
   mediaKindOfMode,
+  mediaMusicAvailable,
+  mediaSpeechAvailable,
   mediaVideoGenerateAvailable,
   mediaVideoUpscaleAvailable,
   modelsForImageEdit,
@@ -17,6 +19,8 @@ import {
   modelsForImageMask,
   modelsForImageUpscale,
   modelsForMediaKind,
+  modelsForMusic,
+  modelsForSpeech,
   modelsForVideoGenerate,
   modelsForVideoI2v,
   modelsForVideoUpscale,
@@ -28,6 +32,8 @@ import {
   type MediaKind,
   type MediaModelsSnapshot,
   type MediaReferenceItem,
+  type MediaSplitGranularity,
+  type MediaVoiceReferenceInput,
 } from "../shared/media-gen.ts";
 import { randomId } from "../shared/random-id.ts";
 import { besideThePage, connection } from "./connection.ts";
@@ -182,6 +188,8 @@ const modelPoolOfMode = (m: MediaGenerationMode): string => {
   if (m === "upscale_image") return "upscale";
   if (m === "upscale_video") return "upscale_video";
   if (m === "mask") return "mask";
+  if (m === "speech") return "speech";
+  if (m === "music" || m === "t2a") return "music";
   return mediaKindOfMode(m);
 };
 
@@ -218,7 +226,8 @@ function modelCapabilityPills(model: DiscoveredMediaModel, mode?: MediaGeneratio
   }
   if (caps.audioKind === "speech") pills.push(settingWords.capabilities.speech);
   if (caps.audioKind === "music") pills.push(settingWords.capabilities.music);
-  if (caps.audioVoiceLibrary || (caps.audioMaxReferences ?? 0) > 0) pills.push(settingWords.capabilities.voiceCloning);
+  if (caps.audioVoiceLibrary) pills.push(settingWords.capabilities.voiceLibrary);
+  if ((caps.audioMaxReferences ?? 0) > 0) pills.push(settingWords.capabilities.voiceCloning);
   if (caps.shapeGeneration) pills.push(settingWords.capabilities.shape);
   const defaultSize = model.kinds.includes("video") ? caps.videoDefaultSize ?? caps.imageDefaultSize : caps.imageDefaultSize;
   if (defaultSize) pills.push(defaultSize);
@@ -236,6 +245,15 @@ interface ImageInputValue {
 
 interface MultiRefItem extends ImageInputValue {
   id: string;
+  uploading?: boolean;
+}
+
+interface VoiceRefItem {
+  id: string;
+  mediaId: string | null;
+  uploadId: string | null;
+  label: string | null;
+  text: string;
   uploading?: boolean;
 }
 
@@ -1059,6 +1077,9 @@ function StageViewer({
   if (generation.kind !== "image" && generation.seconds !== null) {
     chips.push(generation.seconds === "auto" ? words.auto : words.seconds(generation.seconds));
   }
+  if (generation.voice) chips.push(`${words.voice}: ${generation.voice}`);
+  if (generation.language) chips.push(`${words.language}: ${generation.language}`);
+  if (generation.splitGranularity) chips.push(words.splitChip(generation.splitGranularity));
   if (generation.steps !== null) chips.push(`${words.steps} ${generation.steps}`);
   if (generation.seed !== null) chips.push(`${words.seed} ${generation.seed}`);
 
@@ -1265,6 +1286,11 @@ export function MediaStudio({
   const videoUpscaleAvailable = mediaVideoUpscaleAvailable(settings, models);
   const showVideoGenSubmodes = videoGenerateAvailable || !videoUpscaleAvailable;
   const audioAvailable = activeMediaEndpointSource(settings, "audio") !== null;
+  const speechAvailable = mediaSpeechAvailable(settings, models);
+  const musicAvailable = mediaMusicAvailable(settings, models);
+  const showSpeechSubmode = speechAvailable || !musicAvailable;
+  const showMusicSubmode = musicAvailable || !speechAvailable;
+  const defaultAudioMode: MediaGenerationMode = musicAvailable ? "music" : "speech";
   const [mode, setMode] = useState<MediaGenerationMode>(() =>
     imageGenerateAvailable
       ? "generate"
@@ -1280,13 +1306,23 @@ export function MediaStudio({
   const lastSubModeRef = useRef<Record<MediaKind, MediaGenerationMode>>({
     image: imageGenerateAvailable ? "generate" : imageUpscaleAvailable ? "upscale_image" : imageMaskAvailable ? "mask" : "generate",
     video: showVideoGenSubmodes ? "t2v" : "upscale_video",
-    audio: "t2a",
+    audio: defaultAudioMode,
   });
 
   const [modelValue, setModelValue] = useState("");
   const [customModelMode, setCustomModelMode] = useState(false);
   const [prompt, setPrompt] = useState("");
   const [lyrics, setLyrics] = useState("");
+  const [voice, setVoice] = useState("");
+  const [customVoiceMode, setCustomVoiceMode] = useState(false);
+  const [language, setLanguage] = useState("");
+  const [splitGranularity, setSplitGranularity] = useState<"" | MediaSplitGranularity>("");
+  const [voiceRefs, setVoiceRefs] = useState<VoiceRefItem[]>([]);
+  const [voicesByModel, setVoicesByModel] = useState<Record<string, string[]>>({});
+  const [voicesLoadingModel, setVoicesLoadingModel] = useState<string | null>(null);
+  const [voicesError, setVoicesError] = useState<string | null>(null);
+  const [voicesRetryTick, setVoicesRetryTick] = useState(0);
+  const voiceListSeqRef = useRef(0);
   const [negativePrompt, setNegativePrompt] = useState("");
   const [reference, setReference] = useState<ImageInputValue>(EMPTY_IMAGE_INPUT);
   const [additionalRefs, setAdditionalRefs] = useState<MultiRefItem[]>([]);
@@ -1349,6 +1385,7 @@ export function MediaStudio({
   const [search, setSearch] = useState("");
 
   const promptRef = useRef<HTMLTextAreaElement>(null);
+  const voiceInstructionsRef = useRef<HTMLTextAreaElement>(null);
 
   // Fetch initial gallery list when mounted and on reconnect.
   useEffect(() => {
@@ -1359,7 +1396,10 @@ export function MediaStudio({
     };
     requestList();
     return connection.onStatus((status) => {
-      if (status === "open") requestList();
+      if (status === "open") {
+        requestList();
+        setVoicesRetryTick((n) => n + 1);
+      }
     });
   }, []);
 
@@ -1368,7 +1408,8 @@ export function MediaStudio({
     if (!intent || metStudioIntents.has(intent)) return;
     metStudioIntents.add(intent);
     if (intent.mode) {
-      switchMode(intent.mode);
+      const targetMode: MediaGenerationMode = intent.mode === "t2a" ? (musicAvailable ? "music" : "speech") : intent.mode;
+      switchMode(targetMode);
       setComposerError(null);
     }
     if (intent.referenceMediaId) {
@@ -1382,11 +1423,13 @@ export function MediaStudio({
     if (intent.selectedGenerationId) {
       setSelectedId(intent.selectedGenerationId);
     }
-  }, [intent, mode]);
+  }, [intent, mode, musicAvailable]);
 
   const isUpscaleMode = mode === "upscale_image";
   const isVideoUpscaleMode = mode === "upscale_video";
   const isMaskMode = mode === "mask";
+  const isSpeechMode = mode === "speech";
+  const isMusicMode = mode === "music" || mode === "t2a";
   const isFilterMode = isUpscaleMode || isVideoUpscaleMode || isMaskMode;
 
   const activeEndpointSource = isVideoUpscaleMode ? activeVideoUpscaleEndpointSource(settings) : activeMediaEndpointSource(settings, kind);
@@ -1405,6 +1448,8 @@ export function MediaStudio({
     if (mode === "t2v") return modelsForVideoGenerate(settings, models);
     if (mode === "i2v") return modelsForVideoI2v(settings, models);
     if (mode === "upscale_video") return modelsForVideoUpscale(settings, models);
+    if (mode === "speech") return modelsForSpeech(settings, models);
+    if (mode === "music" || mode === "t2a") return modelsForMusic(settings, models);
     return sourceModelsForKind;
   }, [mode, settings, models, sourceModelsForKind]);
   const editTabDisabled = !((mode === "generate" || mode === "edit") && customModelMode) && !mediaImageEditAvailable(settings, models);
@@ -1446,6 +1491,10 @@ export function MediaStudio({
                 ? "mask"
                 : "t2v",
       );
+    } else if (mode === "speech" && !showSpeechSubmode) {
+      switchMode("music");
+    } else if ((mode === "music" || mode === "t2a") && !showMusicSubmode) {
+      switchMode("speech");
     }
   }, [
     imageTabAvailable,
@@ -1455,6 +1504,8 @@ export function MediaStudio({
     showVideoGenSubmodes,
     videoUpscaleAvailable,
     audioAvailable,
+    showSpeechSubmode,
+    showMusicSubmode,
     kind,
     mode,
     editTabDisabled,
@@ -1468,7 +1519,9 @@ export function MediaStudio({
         ? settings.defaultVideoUpscaleModel.trim()
         : mode === "mask"
           ? settings.defaultMaskModel.trim()
-          : defaultMediaModel(settings, kind);
+          : mode === "speech"
+            ? settings.defaultSpeechModel.trim()
+            : defaultMediaModel(settings, kind);
   const needsReference = mode === "edit" || mode === "i2v" || isFilterMode;
   const activeModelObj = useMemo(() => {
     const requested = modelValue.trim();
@@ -1494,7 +1547,7 @@ export function MediaStudio({
     (activeEndpointSource === "video"
       ? settings.videoServer?.provider ?? "openai"
       : settings.server?.provider ?? "openai");
-  const showSteps = effectiveProvider === "openai";
+  const showSteps = effectiveProvider === "openai" && (!isSpeechMode || customModelMode);
   const showGuidance = effectiveProvider === "openai";
   const showOutputFormat = kind === "image" && effectiveProvider === "openai";
   const showSeed = effectiveProvider === "openai" || (kind === "image" && activeModelObj?.geminiMethod !== "interactions");
@@ -1575,6 +1628,92 @@ export function MediaStudio({
   const maxRef2vaVideos = kind === "video" ? (activeModelObj?.capabilities.videoMaxRefVideos ?? 0) : 0;
   const maxRef2vaAudios = kind === "video" ? (activeModelObj?.capabilities.videoMaxRefAudios ?? 0) : 0;
   const showRef2vaSection = mode === "t2v" && (maxRef2vaImages > 0 || maxRef2vaVideos > 0 || maxRef2vaAudios > 0);
+  const effectiveAudioModelId = modelValue.trim() || activeModelObj?.id || "";
+  const audioMaxSeconds = kind === "audio" ? activeModelObj?.capabilities.audioMaxSeconds : undefined;
+  const showSpeechInstructions = isSpeechMode && activeModelObj?.capabilities.audioInstructions !== false;
+  const speechInstructionsRequired = isSpeechMode && activeModelObj?.capabilities.audioInstructionsRequired === true;
+  const musicInstructionsOptional = isMusicMode && activeModelObj?.capabilities.audioInstructionsRequired === false;
+  const audioHasVoiceLibrary = isSpeechMode && Boolean(activeModelObj?.capabilities.audioVoiceLibrary);
+  const audioHasVoice = isSpeechMode && (Boolean(activeModelObj?.capabilities.audioVoice) || customModelMode);
+  const showVoiceField = isSpeechMode && (audioHasVoiceLibrary || audioHasVoice);
+  const maxAudioRefs = isSpeechMode ? (activeModelObj?.capabilities.audioMaxReferences ?? (customModelMode ? 1 : 0)) : 0;
+  const showVoiceReferences = isSpeechMode && maxAudioRefs > 0;
+  const cachedLibraryVoices = effectiveAudioModelId ? voicesByModel[effectiveAudioModelId] : undefined;
+
+  useEffect(() => {
+    if (!audioHasVoiceLibrary || !effectiveAudioModelId) {
+      setVoicesLoadingModel(null);
+      setVoicesError(null);
+      return;
+    }
+    if (voicesByModel[effectiveAudioModelId] !== undefined) {
+      setVoicesLoadingModel(null);
+      setVoicesError(null);
+      return;
+    }
+    if (connection.status !== "open") return;
+    const seq = ++voiceListSeqRef.current;
+    const requestId = randomId();
+    const targetModel = effectiveAudioModelId;
+    setVoicesLoadingModel(targetModel);
+    setVoicesError(null);
+    const unsubscribe = connection.onMessage((message) => {
+      if (message.type !== "media.audio.voices" || message.requestId !== requestId) return;
+      unsubscribe();
+      if (voiceListSeqRef.current !== seq) return;
+      setVoicesLoadingModel((current) => (current === targetModel ? null : current));
+      if (message.error) {
+        setVoicesError(message.error);
+      } else {
+        setVoicesError(null);
+        setVoicesByModel((prev) => ({ ...prev, [targetModel]: message.voices }));
+      }
+    });
+    connection.send({ type: "media.audio.voices", requestId, model: targetModel });
+    return () => {
+      unsubscribe();
+      if (voiceListSeqRef.current === seq) {
+        voiceListSeqRef.current += 1;
+        setVoicesLoadingModel((current) => (current === targetModel ? null : current));
+      }
+    };
+  }, [audioHasVoiceLibrary, effectiveAudioModelId, voicesByModel, voicesRetryTick]);
+
+  useEffect(() => {
+    if (kind !== "audio" || audioMaxSeconds === undefined) return;
+    if (duration.trim() !== "" && Number.isFinite(Number(duration)) && Number(duration) > audioMaxSeconds) {
+      setDuration("");
+      setCustomDurationMode(false);
+    }
+  }, [kind, audioMaxSeconds, duration]);
+
+  useEffect(() => {
+    if (!isSpeechMode) return;
+    if (!audioHasVoiceLibrary && !audioHasVoice) {
+      if (voice !== "") setVoice("");
+      if (customVoiceMode) setCustomVoiceMode(false);
+      return;
+    }
+    if (audioHasVoiceLibrary && cachedLibraryVoices !== undefined && voice !== "" && !cachedLibraryVoices.includes(voice)) {
+      if (!audioHasVoice) {
+        setVoice("");
+        setCustomVoiceMode(false);
+      } else if (!customVoiceMode) {
+        setCustomVoiceMode(true);
+      }
+    } else if (audioHasVoiceLibrary && !audioHasVoice && customVoiceMode) {
+      setCustomVoiceMode(false);
+    }
+  }, [isSpeechMode, audioHasVoiceLibrary, audioHasVoice, cachedLibraryVoices, voice, customVoiceMode]);
+
+  useEffect(() => {
+    if (!isSpeechMode) return;
+    if (maxAudioRefs <= 0) {
+      setVoiceRefs((prev) => (prev.length === 0 ? prev : []));
+    } else {
+      setVoiceRefs((prev) => (prev.length <= maxAudioRefs ? prev : prev.slice(0, maxAudioRefs)));
+    }
+  }, [isSpeechMode, maxAudioRefs]);
 
   const visibleRefUploading =
     (showReferenceZone && uploadingRef) ||
@@ -1582,6 +1721,7 @@ export function MediaStudio({
     (showMask && uploadingMask) ||
     (showGuideAudio && uploadingGuideAudio) ||
     (showAdditionalImageRefs && additionalRefs.some((item) => item.uploading)) ||
+    (showVoiceReferences && voiceRefs.some((item) => item.uploading)) ||
     (showRef2vaSection &&
       ref2vaOpen &&
       (ref2vaImages.some((item) => item.uploading) ||
@@ -1721,9 +1861,31 @@ export function MediaStudio({
       setUploadingGuideAudio(false);
       setGuideFrame("");
     }
+    if (prevKind === "audio" && nextKind === "audio") {
+      setPrompt("");
+      setLyrics("");
+      setDuration("");
+      setCustomDurationMode(false);
+      setSteps("");
+      setGuidance("");
+      setVoice("");
+      setCustomVoiceMode(false);
+      setLanguage("");
+      setSplitGranularity("");
+      setVoiceRefs([]);
+    }
     if (modelPoolOfMode(mode) !== modelPoolOfMode(next)) {
       setModelValue("");
       setCustomModelMode(false);
+      setVoice("");
+      setCustomVoiceMode(false);
+      setLanguage("");
+      setSplitGranularity("");
+      setVoiceRefs([]);
+      setVoicesError(null);
+    }
+    if (next !== "speech") {
+      setVoiceRefs([]);
     }
     if ((mode === "upscale_video") !== (next === "upscale_video")) {
       setReference(EMPTY_IMAGE_INPUT);
@@ -1777,7 +1939,16 @@ export function MediaStudio({
         target = showVideoGenSubmodes ? "t2v" : "upscale_video";
       }
     }
-    if (nextKind === "audio") target = "t2a";
+    if (nextKind === "audio") {
+      target =
+        target === "speech" && showSpeechSubmode
+          ? "speech"
+          : (target === "music" || target === "t2a") && showMusicSubmode
+            ? "music"
+            : showMusicSubmode
+              ? "music"
+              : "speech";
+    }
     switchMode(target);
   };
 
@@ -1898,19 +2069,48 @@ export function MediaStudio({
       return;
     }
 
-    const trimmedPrompt = prompt.trim();
-    if (!trimmedPrompt) {
+    const trimmedPrompt = showSpeechInstructions || !isSpeechMode ? prompt.trim() : "";
+    if (!isSpeechMode && !musicInstructionsOptional && !trimmedPrompt) {
       setComposerError(words.needsPrompt);
       promptRef.current?.focus();
+      return;
+    }
+    if (isSpeechMode && speechInstructionsRequired && !trimmedPrompt) {
+      setComposerError(words.needsVoiceInstructions);
+      voiceInstructionsRef.current?.focus();
       return;
     }
     if ((mode === "edit" || mode === "i2v") && !reference.mediaId && !reference.uploadId) {
       setComposerError(words.needsReference);
       return;
     }
-    if (kind === "audio" && !lyrics.trim()) {
+    if (isSpeechMode && !lyrics.trim()) {
+      setComposerError(words.needsSpeechText);
+      return;
+    }
+    if (isMusicMode && !lyrics.trim()) {
       setComposerError(words.needsLyrics);
       return;
+    }
+    let validatedVoiceRefs: MediaVoiceReferenceInput[] | undefined;
+    if (showVoiceReferences && voiceRefs.length > 0) {
+      const prepared: MediaVoiceReferenceInput[] = [];
+      for (const ref of voiceRefs) {
+        if (!ref.mediaId && !ref.uploadId) {
+          setComposerError(words.needsVoiceReferenceAudio);
+          return;
+        }
+        const transcript = ref.text.trim();
+        if (!transcript) {
+          setComposerError(words.needsVoiceReferenceTranscript);
+          return;
+        }
+        prepared.push({
+          ...(ref.mediaId ? { mediaId: ref.mediaId } : { uploadId: ref.uploadId! }),
+          text: transcript,
+        });
+      }
+      validatedVoiceRefs = prepared;
     }
 
     const activeRef2vaImages = showRef2vaSection && ref2vaOpen ? ref2vaImages : [];
@@ -1953,6 +2153,12 @@ export function MediaStudio({
       }
     } else if (kind === "audio") {
       input.lyrics = lyrics.trim();
+      if (isSpeechMode) {
+        if (showVoiceField && voice.trim()) input.voice = voice.trim();
+        if (language.trim()) input.language = language.trim();
+        if (splitGranularity) input.splitGranularity = splitGranularity;
+        if (validatedVoiceRefs && validatedVoiceRefs.length > 0) input.voiceReferences = validatedVoiceRefs;
+      }
       const secs = Number(duration);
       if (duration.trim() !== "" && Number.isFinite(secs) && secs > 0) input.seconds = secs;
     } else {
@@ -1993,7 +2199,8 @@ export function MediaStudio({
     }
     if (showGuidance && guidance.trim() !== "") {
       const n = Number(guidance);
-      if (Number.isFinite(n) && n >= 0) input.guidanceScale = n;
+      const valid = kind === "audio" ? Number.isFinite(n) && n >= 1 && n <= 30 : Number.isFinite(n) && n >= 0;
+      if (valid) input.guidanceScale = n;
     }
     if (showSeed && seed.trim() !== "") {
       const n = Number(seed);
@@ -2070,12 +2277,30 @@ export function MediaStudio({
   };
 
   const handleReuse = (gen: MediaGeneration) => {
-    const nextMode: MediaGenerationMode = gen.kind === "image" && !imageTabAvailable ? "t2v" : gen.mode;
+    const legacyAudioModel =
+      gen.mode === "t2a"
+        ? modelsForMediaKind(settings, models, "audio").find((model) => model.id === gen.model)
+        : undefined;
+    const nextMode: MediaGenerationMode =
+      gen.kind === "image" && !imageTabAvailable
+        ? "t2v"
+        : gen.mode === "t2a"
+          ? legacyAudioModel?.capabilities.audioKind === "speech"
+            ? "speech"
+            : legacyAudioModel?.capabilities.audioKind === "music"
+              ? "music"
+              : musicAvailable
+                ? "music"
+                : "speech"
+          : gen.mode;
     const sameKind = mediaKindOfMode(nextMode) === gen.kind;
     setMode(nextMode);
     lastSubModeRef.current[mediaKindOfMode(nextMode)] = nextMode;
     setPrompt(gen.prompt);
     setLyrics(gen.lyrics ?? "");
+    setLanguage(nextMode === "speech" ? (gen.language ?? "") : "");
+    setSplitGranularity(nextMode === "speech" ? (gen.splitGranularity ?? "") : "");
+    setVoiceRefs([]);
     setNegativePrompt(gen.negativePrompt ?? "");
     setLastFrame(EMPTY_IMAGE_INPUT);
     setMask(EMPTY_IMAGE_INPUT);
@@ -2088,6 +2313,7 @@ export function MediaStudio({
     setUploadingGuideAudio(false);
     setGuideFrame("");
     let targetModelObj: DiscoveredMediaModel | null = null;
+    let isCustomTargetModel = false;
     if (sameKind) {
       const reuseSource = nextMode === "upscale_video" ? activeVideoUpscaleEndpointSource(settings) : activeMediaEndpointSource(settings, gen.kind);
       const discovered =
@@ -2108,7 +2334,11 @@ export function MediaStudio({
                 ? discovered.capabilities.imageMask === true
                 : nextMode === "i2v"
                   ? discovered.capabilities.videoImageCond !== false || discovered.capabilities.videoKeyframes === true
-                  : true);
+                  : nextMode === "speech"
+                    ? discovered.capabilities.audioKind !== "music"
+                    : nextMode === "music"
+                      ? discovered.capabilities.audioKind !== "speech"
+                      : true);
       const activeProvider = reuseSource === "video" ? settings.videoServer?.provider : reuseSource === "shared" ? settings.server?.provider : null;
       if (discovered !== undefined) {
         setModelValue(capable ? gen.model : "");
@@ -2117,6 +2347,7 @@ export function MediaStudio({
       } else if (gen.model !== "" && activeProvider === gen.provider) {
         setModelValue(gen.model);
         setCustomModelMode(true);
+        isCustomTargetModel = true;
       } else {
         setModelValue("");
         setCustomModelMode(false);
@@ -2131,6 +2362,21 @@ export function MediaStudio({
       setRebalance("");
       setSampler("");
     }
+    const targetVoiceLibrary = Boolean(targetModelObj?.capabilities.audioVoiceLibrary);
+    const targetAllowsCustomVoice = Boolean(targetModelObj?.capabilities.audioVoice) || isCustomTargetModel;
+    const knownLibraryVoices = targetVoiceLibrary && targetModelObj ? voicesByModel[targetModelObj.id] : undefined;
+    const voiceInLibrary = Boolean(gen.voice && knownLibraryVoices?.includes(gen.voice));
+    setVoice(nextMode === "speech" ? (gen.voice ?? "") : "");
+    setCustomVoiceMode(
+      Boolean(
+        nextMode === "speech" &&
+          gen.voice &&
+          targetAllowsCustomVoice &&
+          targetVoiceLibrary &&
+          knownLibraryVoices !== undefined &&
+          !voiceInLibrary,
+      ),
+    );
     if (sameKind && nextMode === "upscale_image") {
       const nextScale = gen.scale !== undefined ? String(gen.scale) : "";
       const nextCreativity = gen.creativity !== undefined ? String(gen.creativity) : "";
@@ -2347,15 +2593,30 @@ export function MediaStudio({
             </>
           )}
           {kind === "audio" && (
-            <button
-              type="button"
-              role="tab"
-              aria-selected={mode === "t2a"}
-              className={mode === "t2a" ? "active" : undefined}
-              onClick={() => switchMode("t2a")}
-            >
-              {words.modes.t2a}
-            </button>
+            <>
+              {showSpeechSubmode && (
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={mode === "speech"}
+                  className={mode === "speech" ? "active" : undefined}
+                  onClick={() => switchMode("speech")}
+                >
+                  {words.modes.speech}
+                </button>
+              )}
+              {showMusicSubmode && (
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={mode === "music" || mode === "t2a"}
+                  className={mode === "music" || mode === "t2a" ? "active" : undefined}
+                  onClick={() => switchMode("music")}
+                >
+                  {words.modes.music}
+                </button>
+              )}
+            </>
           )}
         </div>
       </div>
@@ -2368,6 +2629,11 @@ export function MediaStudio({
               value={selectModelValue}
               onChange={(event) => {
                 const next = event.target.value;
+                if (isSpeechMode) {
+                  setVoice("");
+                  setCustomVoiceMode(false);
+                  setVoicesError(null);
+                }
                 if (next === "__custom__") {
                   setCustomModelMode(true);
                   setModelValue("");
@@ -2409,7 +2675,7 @@ export function MediaStudio({
 
         {kind !== "image" && modelsForKind.length === 0 && (
           <div className="media-settings-hint-box media-studio-video-hint">
-            <span>{kind === "audio" ? words.noSoundModelHint : words.noVideoModelHint}</span>{" "}
+            <span>{isSpeechMode ? words.noSpeechModelHint : kind === "audio" ? words.noSoundModelHint : words.noVideoModelHint}</span>{" "}
             <button type="button" className="link" onClick={onOpenSettings}>
               {words.openSettings}
             </button>
@@ -2605,31 +2871,66 @@ export function MediaStudio({
         ) : (
         <>
         <div className="media-studio-prompt-box">
-          <textarea
-            ref={promptRef}
-            className="media-studio-prompt"
-            rows={3}
-            value={prompt}
-            placeholder={words.promptPlaceholder[mode]}
-            onChange={(event) => {
-              setPrompt(event.target.value);
-              if (composerError) setComposerError(null);
-            }}
-            onKeyDown={handlePromptKeyDown}
-          />
-          {kind === "audio" && (
-            <textarea
-              className="media-studio-prompt media-studio-lyrics"
-              rows={6}
-              value={lyrics}
-              aria-label={words.lyrics}
-              placeholder={words.lyricsPlaceholder}
-              onChange={(event) => {
-                setLyrics(event.target.value);
-                if (composerError) setComposerError(null);
-              }}
-              onKeyDown={handlePromptKeyDown}
-            />
+          {isSpeechMode ? (
+            <>
+              <textarea
+                ref={promptRef}
+                className="media-studio-prompt media-studio-lyrics"
+                rows={4}
+                value={lyrics}
+                aria-label={words.speechText}
+                placeholder={words.speechTextPlaceholder}
+                onChange={(event) => {
+                  setLyrics(event.target.value);
+                  if (composerError) setComposerError(null);
+                }}
+                onKeyDown={handlePromptKeyDown}
+              />
+              {showSpeechInstructions && (
+                <textarea
+                  ref={voiceInstructionsRef}
+                  className="media-studio-prompt"
+                  rows={2}
+                  value={prompt}
+                  aria-label={speechInstructionsRequired ? words.voiceInstructionsRequired : words.voiceInstructions}
+                  placeholder={words.promptPlaceholder.speech}
+                  onChange={(event) => {
+                    setPrompt(event.target.value);
+                    if (composerError) setComposerError(null);
+                  }}
+                  onKeyDown={handlePromptKeyDown}
+                />
+              )}
+            </>
+          ) : (
+            <>
+              <textarea
+                ref={promptRef}
+                className="media-studio-prompt"
+                rows={3}
+                value={prompt}
+                placeholder={words.promptPlaceholder[mode]}
+                onChange={(event) => {
+                  setPrompt(event.target.value);
+                  if (composerError) setComposerError(null);
+                }}
+                onKeyDown={handlePromptKeyDown}
+              />
+              {kind === "audio" && (
+                <textarea
+                  className="media-studio-prompt media-studio-lyrics"
+                  rows={6}
+                  value={lyrics}
+                  aria-label={words.lyrics}
+                  placeholder={words.lyricsPlaceholder}
+                  onChange={(event) => {
+                    setLyrics(event.target.value);
+                    if (composerError) setComposerError(null);
+                  }}
+                  onKeyDown={handlePromptKeyDown}
+                />
+              )}
+            </>
           )}
           <div className="media-studio-prompt-footer">
             <div className="media-studio-prompt-toggles">
@@ -2650,11 +2951,147 @@ export function MediaStudio({
             <div className="media-studio-submit-row">
               <span className="hint">{words.promptHint(isMac ? "⌘" : "Ctrl+")}</span>
               <button type="button" className="media-canvas-btn primary" disabled={submitting || visibleRefUploading} onClick={generate}>
-                {submitting ? words.generating : words.generate}
+                {submitting ? words.generating : isSpeechMode ? words.speakAction : words.generate}
               </button>
             </div>
           </div>
         </div>
+
+        {showVoiceField && (
+          <div className="media-studio-extra-section">
+            <div className="media-studio-voice-row">
+              <label className="media-studio-inline-field">
+                <span className="media-studio-label">{words.voice}</span>
+                {audioHasVoiceLibrary ? (
+                  <select
+                    aria-label={words.voice}
+                    value={customVoiceMode ? "__custom__" : voice}
+                    onChange={(event) => {
+                      const next = event.target.value;
+                      if (next === "__custom__") {
+                        setCustomVoiceMode(true);
+                        if (cachedLibraryVoices?.includes(voice)) setVoice("");
+                      } else {
+                        setCustomVoiceMode(false);
+                        setVoice(next);
+                      }
+                    }}
+                  >
+                    <option value="">{words.voiceDefault}</option>
+                    {(cachedLibraryVoices ?? []).map((entry) => (
+                      <option key={entry} value={entry}>
+                        {entry}
+                      </option>
+                    ))}
+                    {audioHasVoice && <option value="__custom__">{words.voiceCustom}</option>}
+                  </select>
+                ) : (
+                  <input
+                    type="text"
+                    aria-label={words.voice}
+                    value={voice}
+                    placeholder={words.voicePlaceholder}
+                    spellCheck={false}
+                    onChange={(event) => setVoice(event.target.value)}
+                  />
+                )}
+              </label>
+              {audioHasVoiceLibrary && audioHasVoice && customVoiceMode && (
+                <input
+                  type="text"
+                  className="media-studio-custom-input"
+                  aria-label={words.voicePlaceholder}
+                  value={voice}
+                  placeholder={words.voicePlaceholder}
+                  spellCheck={false}
+                  onChange={(event) => setVoice(event.target.value)}
+                />
+              )}
+              {audioHasVoiceLibrary && voicesLoadingModel === effectiveAudioModelId && (
+                <span className="hint">{words.voicesLoading}</span>
+              )}
+              {audioHasVoiceLibrary && voicesLoadingModel !== effectiveAudioModelId && cachedLibraryVoices?.length === 0 && !voicesError && (
+                <span className="hint">{words.voicesEmpty}</span>
+              )}
+              {voicesError && <span className="hint">{voicesError}</span>}
+            </div>
+          </div>
+        )}
+
+        {showVoiceReferences && (
+          <div className="media-studio-extra-section media-studio-voice-refs">
+            <div className="media-studio-multi-refs-head">
+              <span className="media-studio-label">
+                {words.voiceReferences} ({words.refCount(voiceRefs.length, maxAudioRefs)})
+              </span>
+              {voiceRefs.length < maxAudioRefs && (
+                <button
+                  type="button"
+                  className="media-canvas-btn"
+                  onClick={() =>
+                    setVoiceRefs((prev) =>
+                      prev.length >= maxAudioRefs
+                        ? prev
+                        : [...prev, { id: randomId(), mediaId: null, uploadId: null, label: null, text: "" }],
+                    )
+                  }
+                >
+                  {words.addVoiceReference}
+                </button>
+              )}
+            </div>
+            {voiceRefs.map((ref) => (
+              <div key={ref.id} className="media-studio-voice-ref-card" data-voice-ref-id={ref.id}>
+                <AudioDropzone
+                  label={words.voiceReferences}
+                  value={{ mediaId: ref.mediaId, uploadId: ref.uploadId, previewUrl: null, label: ref.label ?? undefined }}
+                  galleryAudio={galleryAudio}
+                  onChange={(next) => {
+                    setVoiceRefs((prev) =>
+                      prev.map((item) =>
+                        item.id === ref.id
+                          ? { ...item, mediaId: next.mediaId, uploadId: next.uploadId, label: next.label ?? null }
+                          : item,
+                      ),
+                    );
+                  }}
+                  onError={setComposerError}
+                  onUploadingChange={(busy) => {
+                    setVoiceRefs((prev) =>
+                      prev.map((item) => (item.id === ref.id ? { ...item, uploading: busy } : item)),
+                    );
+                  }}
+                />
+                <label className="media-studio-voice-ref-transcript">
+                  <span>{words.referenceTranscript}</span>
+                  <input
+                    type="text"
+                    value={ref.text}
+                    placeholder={words.referenceTranscriptPlaceholder}
+                    onChange={(event) => {
+                      const nextText = event.target.value;
+                      setVoiceRefs((prev) =>
+                        prev.map((item) => (item.id === ref.id ? { ...item, text: nextText } : item)),
+                      );
+                      if (composerError) setComposerError(null);
+                    }}
+                  />
+                </label>
+                <div className="media-studio-voice-ref-actions">
+                  <button
+                    type="button"
+                    className="media-canvas-btn"
+                    onClick={() => {
+                      setVoiceRefs((prev) => prev.filter((item) => item.id !== ref.id));
+                    }}
+                  >
+                    {words.removeItem}
+                  </button>
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
 
         {showReferenceZone && (
           <div className="media-studio-refs">
@@ -2855,9 +3292,39 @@ export function MediaStudio({
               </label>
             )}
 
+            {isSpeechMode && (
+              <>
+                <label className="media-studio-param">
+                  <span>{words.language}</span>
+                  <input
+                    type="text"
+                    value={language}
+                    placeholder={words.languagePlaceholder}
+                    spellCheck={false}
+                    onChange={(event) => setLanguage(event.target.value)}
+                  />
+                </label>
+                <label className="media-studio-param">
+                  <span>{words.splitGranularity}</span>
+                  <select
+                    value={splitGranularity}
+                    onChange={(event) => setSplitGranularity(event.target.value as "" | MediaSplitGranularity)}
+                  >
+                    <option value="">{words.splitOptions.auto}</option>
+                    <option value="none">{words.splitOptions.none}</option>
+                    <option value="sentence">{words.splitOptions.sentence}</option>
+                    <option value="clause">{words.splitOptions.clause}</option>
+                  </select>
+                </label>
+              </>
+            )}
+
             {kind !== "image" && (
               <label className="media-studio-param">
-                <span>{words.duration}</span>
+                <span>
+                  {words.duration}
+                  {audioMaxSeconds !== undefined ? ` (${words.maxSecondsHint(audioMaxSeconds)})` : ""}
+                </span>
                 <select
                   value={selectDurationValue}
                   onChange={(event) => {
@@ -2872,17 +3339,20 @@ export function MediaStudio({
                   }}
                 >
                   <option value="">{words.auto}</option>
-                  {activeDurationPresets.map((secs) => (
-                    <option key={secs} value={String(secs)}>
-                      {words.seconds(secs)}
-                    </option>
-                  ))}
+                  {activeDurationPresets
+                    .filter((secs) => audioMaxSeconds === undefined || secs <= audioMaxSeconds)
+                    .map((secs) => (
+                      <option key={secs} value={String(secs)}>
+                        {words.seconds(secs)}
+                      </option>
+                    ))}
                   <option value="__custom__">{words.custom}</option>
                 </select>
                 {customDurationMode && (
                   <input
                     type="number"
                     min="1"
+                    max={audioMaxSeconds}
                     step="0.5"
                     value={duration}
                     placeholder={words.customDurationPlaceholder}
@@ -2926,7 +3396,15 @@ export function MediaStudio({
             {showGuidance && (
               <label className="media-studio-param">
                 <span>{words.guidance}</span>
-                <input type="number" min="0" step="0.5" value={guidance} placeholder={words.auto} onChange={(event) => setGuidance(event.target.value)} />
+                <input
+                  type="number"
+                  min={kind === "audio" ? "1" : "0"}
+                  max={kind === "audio" ? "30" : undefined}
+                  step="0.5"
+                  value={guidance}
+                  placeholder={words.auto}
+                  onChange={(event) => setGuidance(event.target.value)}
+                />
               </label>
             )}
             {showSeed && (

@@ -188,6 +188,8 @@ describe("MediaGenService availability", () => {
       video: false,
       videoUpscale: false,
       audio: false,
+      speech: false,
+      music: false,
       imageModels: [],
       imageUpscaleModels: [],
       imageMaskModels: [],
@@ -205,6 +207,7 @@ describe("MediaGenService availability", () => {
       defaultImageUpscaleModel: "",
       defaultMaskModel: "",
       defaultAudioModel: "",
+      defaultSpeechModel: "",
     });
     expect(availabilityChanges).toBe(1);
 
@@ -237,6 +240,7 @@ describe("MediaGenService availability", () => {
       defaultImageUpscaleModel: "",
       defaultMaskModel: "",
       defaultAudioModel: "",
+      defaultSpeechModel: "",
     });
     await service.discoverModels();
     expect(service.availability().audio).toBe(false);
@@ -257,6 +261,7 @@ describe("MediaGenService availability", () => {
       defaultImageUpscaleModel: "",
       defaultMaskModel: "",
       defaultAudioModel: "minimax-music3",
+      defaultSpeechModel: "",
     });
     expect(service.availability().audio).toBe(false);
     await expect(service.startGeneration({ kind: "audio", prompt: "pop", lyrics: "la la" })).rejects.toThrow(/No sound generation server/);
@@ -287,6 +292,7 @@ describe("MediaGenService generation & lifecycle", () => {
       defaultImageUpscaleModel: "",
       defaultMaskModel: "",
       defaultAudioModel: "",
+      defaultSpeechModel: "",
     });
 
     const started = await service.startGeneration({
@@ -375,6 +381,7 @@ describe("MediaGenService generation & lifecycle", () => {
       defaultImageUpscaleModel: "",
       defaultMaskModel: "",
       defaultAudioModel: "",
+      defaultSpeechModel: "",
     });
     const snapshot = await service.discoverModels();
     expect(snapshot.models.map((model) => [model.id, model.source, model.kinds])).toEqual([
@@ -393,7 +400,7 @@ describe("MediaGenService generation & lifecycle", () => {
     expect(primaryVideoPosts).toBe(0);
     expect(videoServerVideoPosts).toBe(1);
 
-    service.saveSettings({ server: null, videoServer: videoEndpoint, defaultImageModel: "", defaultImageUpscaleModel: "", defaultMaskModel: "", defaultVideoUpscaleModel: "", defaultVideoModel: "", defaultAudioModel: "" });
+    service.saveSettings({ server: null, videoServer: videoEndpoint, defaultImageModel: "", defaultImageUpscaleModel: "", defaultMaskModel: "", defaultVideoUpscaleModel: "", defaultVideoModel: "", defaultAudioModel: "", defaultSpeechModel: "" });
     await service.discoverModels();
     expect(service.availability().image).toBe(false);
     expect(service.availability().video).toBe(true);
@@ -437,6 +444,7 @@ describe("MediaGenService generation & lifecycle", () => {
       defaultImageUpscaleModel: "",
       defaultMaskModel: "",
       defaultAudioModel: "",
+      defaultSpeechModel: "",
     });
 
     const v1 = await service.startGeneration({
@@ -527,6 +535,7 @@ describe("MediaGenService generation & lifecycle", () => {
       defaultImageUpscaleModel: "",
       defaultMaskModel: "",
       defaultAudioModel: "minimax-music3",
+      defaultSpeechModel: "",
     });
 
     await expect(service.startGeneration({ kind: "audio", prompt: "synth pop", lyrics: "   " })).rejects.toThrow(/Lyrics/);
@@ -580,12 +589,283 @@ describe("MediaGenService generation & lifecycle", () => {
       defaultImageUpscaleModel: "",
       defaultMaskModel: "",
       defaultAudioModel: "minimax-music3",
+      defaultSpeechModel: "",
     });
     const started = await service.startGeneration({ kind: "audio", prompt: "ballad", lyrics: "oh", conversationId: conversation.id, resume: true });
     const { generation } = await service.awaitGeneration(started.id, 5000);
     expect(generation.state).toBe("failed");
     expect(generation.error).toContain("model minimax-music3 is loading");
     expect(woken).toEqual([started.id]);
+  });
+
+  test("speech supports optional/forbidden/required instructions, voice library, cloning refs, and model separation", async () => {
+    const bodies: Record<string, unknown>[] = [];
+    const voiceQueries: string[] = [];
+    const refWav = silentWav(8000, 16);
+    const server = serve(async (req) => {
+      const url = new URL(req.url);
+      if (url.pathname === "/v1/models") {
+        return Response.json({
+          data: [
+            {
+              id: "minimax-music3",
+              capabilities: {
+                audio_generation: true,
+                audio_kind: "music",
+                audio_instructions: true,
+                audio_instructions_required: true,
+                audio_max_seconds: 60,
+              },
+            },
+            {
+              id: "ming-3.0-tts",
+              capabilities: {
+                audio_generation: true,
+                audio_kind: "speech",
+                audio_instructions: true,
+                audio_instructions_required: false,
+                audio_voice: true,
+                audio_voice_library: true,
+                audio_max_references: 1,
+                audio_max_seconds: 30,
+              },
+            },
+            {
+              id: "fish-drama-3",
+              capabilities: {
+                audio_generation: true,
+                audio_kind: "speech",
+                audio_instructions: false,
+                audio_instructions_required: false,
+                audio_max_references: 0,
+              },
+            },
+            {
+              id: "breeze-tts-2",
+              capabilities: {
+                audio_generation: true,
+                audio_kind: "speech",
+                audio_instructions: true,
+                audio_instructions_required: true,
+              },
+            },
+          ],
+        });
+      }
+      if (url.pathname === "/v1/audio/voices") {
+        voiceQueries.push(url.searchParams.get("model") ?? "");
+        return Response.json({ voices: ["narrator", "host"] });
+      }
+      if (url.pathname === "/v1/audio/speech") {
+        bodies.push((await req.json()) as Record<string, unknown>);
+        return new Response(silentWav(8000, 16), { headers: { "Content-Type": "audio/wav" } });
+      }
+      return new Response("not found", { status: 404 });
+    });
+
+    const { service, store, conversation, workspace, workspaceDir } = setupEnv();
+    writeFileSync(join(workspaceDir, "clip.wav"), refWav);
+    service.saveSettings({
+      server: { provider: "openai", url: `http://127.0.0.1:${server.port}`, apiKey: "" },
+      videoServer: null,
+      defaultImageModel: "",
+      defaultVideoModel: "",
+      defaultVideoUpscaleModel: "",
+      defaultImageUpscaleModel: "",
+      defaultMaskModel: "",
+      defaultAudioModel: "minimax-music3",
+      defaultSpeechModel: "ming-3.0-tts",
+    });
+    await service.discoverModels();
+    expect(service.availability().speech).toBe(true);
+    expect(service.availability().music).toBe(true);
+
+    expect(await service.listAudioVoices()).toEqual({ model: "ming-3.0-tts", voices: ["narrator", "host"] });
+    expect(voiceQueries).toEqual(["ming-3.0-tts"]);
+
+    await expect(
+      service.startGeneration({ kind: "audio", mode: "speech", model: "fish-drama-3", prompt: "warm voice", lyrics: "hi" }),
+    ).rejects.toThrow(/does not accept voice instructions/i);
+
+    await expect(
+      service.startGeneration({ kind: "audio", mode: "speech", model: "breeze-tts-2", prompt: "", lyrics: "hi" }),
+    ).rejects.toThrow(/requires voice instructions/i);
+
+    await expect(
+      service.startGeneration({ kind: "audio", mode: "speech", model: "ming-3.0-tts", lyrics: "hi", seconds: 45 }),
+    ).rejects.toThrow(/up to 30 seconds/i);
+
+    await expect(
+      service.startGeneration({ kind: "audio", mode: "speech", model: "ming-3.0-tts", lyrics: "hi", guidanceScale: 40 }),
+    ).rejects.toThrow(/between 1 and 30/i);
+
+    const uploaded = await service.storeUploadedReference(refWav, "audio");
+    await expect(
+      service.startGeneration({
+        kind: "audio",
+        mode: "speech",
+        model: "fish-drama-3",
+        lyrics: "hi",
+        voiceReferences: [{ uploadId: uploaded.refId, text: "sample" }],
+      }),
+    ).rejects.toThrow(/does not support reference voices/i);
+
+    await expect(
+      service.startGeneration({
+        kind: "audio",
+        mode: "speech",
+        model: "ming-3.0-tts",
+        lyrics: "hi",
+        voiceReferences: [
+          { uploadId: uploaded.refId, text: "one" },
+          { uploadId: uploaded.refId, text: "two" },
+        ],
+      }),
+    ).rejects.toThrow(/at most 1 reference voice/i);
+
+    const created = await service.startGeneration({
+      kind: "audio",
+      mode: "speech",
+      lyrics: "Hello from Mirador",
+      voice: "narrator",
+      language: "en",
+      splitGranularity: "sentence",
+      voiceReferences: [{ uploadId: uploaded.refId, text: "Reference transcript" }],
+      conversationId: conversation.id,
+      workspaceId: workspace.id,
+    });
+    const { generation: ready } = await service.awaitGeneration(created.id, 5000);
+    expect(ready.state).toBe("ready");
+    expect(ready.model).toBe("ming-3.0-tts");
+    expect(ready.voice).toBe("narrator");
+    expect(ready.language).toBe("en");
+    expect(ready.splitGranularity).toBe("sentence");
+    const item = store.findCanvasItem(ready.canvasItemId!);
+    expect(item?.title).toBe("Hello from Mirador");
+    expect("instructions" in bodies[0]!).toBe(false);
+    expect(bodies[0]).toMatchObject({
+      model: "ming-3.0-tts",
+      input: "Hello from Mirador",
+      voice: "narrator",
+      language: "en",
+      split_granularity: "sentence",
+      references: [{ audio: `data:audio/wav;base64,${b64(refWav)}`, text: "Reference transcript" }],
+    });
+
+    const workspaceSpeech = await service.startGeneration(
+      {
+        kind: "audio",
+        mode: "speech",
+        prompt: "Crisp radio announcer direction",
+        lyrics: "From workspace",
+        workspaceId: workspace.id,
+      },
+      { workspace, conversation, workspaceVoiceReferences: [{ workspacePath: "clip.wav", text: "Workspace transcript" }] },
+    );
+    const { generation: wsReady } = await service.awaitGeneration(workspaceSpeech.id, 5000);
+    expect(wsReady.state).toBe("ready");
+    expect(store.findCanvasItem(wsReady.canvasItemId!)?.title).toBe("From workspace");
+    expect(bodies[1]?.references).toEqual([{ audio: `data:audio/wav;base64,${b64(refWav)}`, text: "Workspace transcript" }]);
+
+    // Music mode rejects speech-only fields.
+    for (const badMusic of [
+      { kind: "audio" as const, mode: "music" as const, prompt: "pop", lyrics: "la", voice: "narrator" },
+      { kind: "audio" as const, mode: "music" as const, prompt: "pop", lyrics: "la", language: "en" },
+      { kind: "audio" as const, mode: "music" as const, prompt: "pop", lyrics: "la", splitGranularity: "sentence" as const },
+      {
+        kind: "audio" as const,
+        mode: "music" as const,
+        prompt: "pop",
+        lyrics: "la",
+        voiceReferences: [{ uploadId: uploaded.refId, text: "sample" }],
+      },
+    ]) {
+      await expect(service.startGeneration(badMusic)).rejects.toThrow(/speech-only/i);
+    }
+
+    // Speech-only model in music mode rejects speech-only fields too.
+    await expect(
+      service.startGeneration({
+        kind: "audio",
+        mode: "music",
+        model: "minimax-music3",
+        prompt: "pop",
+        lyrics: "la",
+        voice: "narrator",
+      }),
+    ).rejects.toThrow(/speech-only/i);
+
+    // Oversized base64 dataUrl (> 50 MB decoded) is rejected before decoding.
+    const oversizedBase64 = "A".repeat(Math.ceil((50 * 1024 * 1024) / 0.75) + 4);
+    await expect(
+      service.startGeneration({
+        kind: "audio",
+        mode: "speech",
+        model: "breeze-tts-2",
+        prompt: "calm",
+        lyrics: "hi",
+        voiceReferences: [{ dataUrl: `data:audio/wav;base64,${oversizedBase64}`, text: "big" }],
+      }),
+    ).rejects.toThrow(/50 MB limit/i);
+
+    // Undefined audioMaxReferences caps voiceReferences at 8.
+    await expect(
+      service.startGeneration({
+        kind: "audio",
+        mode: "speech",
+        model: "breeze-tts-2",
+        prompt: "calm",
+        lyrics: "hi",
+        voiceReferences: Array.from({ length: 9 }, (_, i) => ({ uploadId: uploaded.refId, text: `ref ${i}` })),
+      }),
+    ).rejects.toThrow(/at most 8 reference voices/i);
+  });
+
+  test("mode music never falls back to speech-only models and listAudioVoices prefers speech models", async () => {
+    const voiceQueries: string[] = [];
+    const server = serve((req) => {
+      const url = new URL(req.url);
+      if (url.pathname === "/v1/models") {
+        return Response.json({
+          data: [
+            {
+              id: "fish-drama-3",
+              capabilities: { audio_generation: true, audio_kind: "speech", audio_voice_library: false },
+            },
+            {
+              id: "ming-3.0-tts",
+              capabilities: { audio_generation: true, audio_kind: "speech", audio_voice_library: true },
+            },
+          ],
+        });
+      }
+      if (url.pathname === "/v1/audio/voices") {
+        voiceQueries.push(url.searchParams.get("model") ?? "");
+        return Response.json({ voices: ["narrator"] });
+      }
+      return new Response("not found", { status: 404 });
+    });
+
+    const { service } = setupEnv();
+    service.saveSettings({
+      server: { provider: "openai", url: `http://127.0.0.1:${server.port}`, apiKey: "" },
+      videoServer: null,
+      defaultImageModel: "",
+      defaultVideoModel: "",
+      defaultVideoUpscaleModel: "",
+      defaultImageUpscaleModel: "",
+      defaultMaskModel: "",
+      defaultAudioModel: "",
+      defaultSpeechModel: "",
+    });
+    await service.discoverModels();
+
+    await expect(
+      service.startGeneration({ kind: "audio", mode: "music", prompt: "ambient pad", lyrics: "[inst]" }),
+    ).rejects.toThrow(/No music generation model/i);
+
+    expect(await service.listAudioVoices()).toEqual({ model: "ming-3.0-tts", voices: ["narrator"] });
+    expect(voiceQueries).toEqual(["ming-3.0-tts"]);
   });
 
   test("saveToWorkspace enforces side-chat permissions, traversal/symlink guards, extensions, and replace: false", async () => {
@@ -600,6 +880,7 @@ describe("MediaGenService generation & lifecycle", () => {
       defaultImageUpscaleModel: "",
       defaultMaskModel: "",
       defaultAudioModel: "",
+      defaultSpeechModel: "",
     });
 
     const started = await service.startGeneration({ kind: "image", prompt: "icon" });
@@ -657,6 +938,7 @@ describe("MediaGenService generation & lifecycle", () => {
       defaultImageUpscaleModel: "",
       defaultMaskModel: "",
       defaultAudioModel: "",
+      defaultSpeechModel: "",
     });
 
     const started = await service.startGeneration({
@@ -694,6 +976,7 @@ describe("MediaGenService generation & lifecycle", () => {
       defaultImageUpscaleModel: "",
       defaultMaskModel: "",
       defaultAudioModel: "",
+      defaultSpeechModel: "",
     });
     const started = await service.startGeneration({ kind: "image", prompt: "range test" });
     await service.awaitGeneration(started.id, 5000);
@@ -769,6 +1052,7 @@ describe("MediaGenService generation & lifecycle", () => {
       defaultImageUpscaleModel: "",
       defaultMaskModel: "",
       defaultAudioModel: "",
+      defaultSpeechModel: "",
     });
 
     const img = await service.startGeneration({ kind: "image", prompt: "vanishing image", conversationId: conversation.id });
@@ -819,6 +1103,7 @@ describe("MediaGenService generation & lifecycle", () => {
       defaultImageUpscaleModel: "",
       defaultMaskModel: "",
       defaultAudioModel: "",
+      defaultSpeechModel: "",
     });
 
     const started = await service.startGeneration({ kind: "video", prompt: "resilient poll" });
@@ -867,6 +1152,7 @@ describe("MediaGenService generation & lifecycle", () => {
       defaultImageUpscaleModel: "",
       defaultMaskModel: "",
       defaultAudioModel: "",
+      defaultSpeechModel: "",
     });
 
     const started = await service.startGeneration({ kind: "video", prompt: "cancel in flight" });
@@ -894,6 +1180,7 @@ describe("MediaGenService generation & lifecycle", () => {
       defaultImageUpscaleModel: "",
       defaultMaskModel: "",
       defaultAudioModel: "",
+      defaultSpeechModel: "",
     });
 
     const started = await service.startGeneration({ kind: "image", prompt: "to delete", conversationId: conversation.id });
@@ -950,6 +1237,7 @@ describe("MediaGenService generation & lifecycle", () => {
       defaultImageUpscaleModel: "",
       defaultMaskModel: "",
       defaultAudioModel: "",
+      defaultSpeechModel: "",
     });
     const started = await service.startGeneration({
       kind: "video",
@@ -1007,6 +1295,7 @@ describe("MediaGenService generation & lifecycle", () => {
       defaultImageUpscaleModel: "",
       defaultMaskModel: "",
       defaultAudioModel: "",
+      defaultSpeechModel: "",
     });
     const started = await service.startGeneration({
       kind: "video",
@@ -1053,6 +1342,7 @@ describe("MediaGenService generation & lifecycle", () => {
       defaultImageUpscaleModel: "",
       defaultMaskModel: "",
       defaultAudioModel: "",
+      defaultSpeechModel: "",
     });
     let deleted = false;
     const broadcast = hub.broadcast.bind(hub);
@@ -1121,6 +1411,7 @@ describe("MediaGenService generation & lifecycle", () => {
       defaultImageUpscaleModel: "",
       defaultMaskModel: "",
       defaultAudioModel: "",
+      defaultSpeechModel: "",
     });
     const started = await service.startGeneration({
       kind: "video",
@@ -1173,6 +1464,7 @@ describe("MediaGenService generation & lifecycle", () => {
       defaultImageUpscaleModel: "",
       defaultMaskModel: "",
       defaultAudioModel: "",
+      defaultSpeechModel: "",
     });
     await service.discoverModels();
     const source = await service.startGeneration({ kind: "image", prompt: "source", model: "gemini-2.5-flash-image" });
@@ -1230,6 +1522,7 @@ describe("MediaGenService generation & lifecycle", () => {
       defaultImageUpscaleModel: "",
       defaultMaskModel: "",
       defaultAudioModel: "",
+      defaultSpeechModel: "",
     });
     const oldPromise = service.discoverModels();
 
@@ -1242,6 +1535,7 @@ describe("MediaGenService generation & lifecycle", () => {
       defaultImageUpscaleModel: "",
       defaultMaskModel: "",
       defaultAudioModel: "",
+      defaultSpeechModel: "",
     });
     await service.discoverModels();
     releaseOld();
@@ -1332,6 +1626,7 @@ describe("MediaGenService generation & lifecycle", () => {
       defaultImageUpscaleModel: "",
       defaultMaskModel: "",
       defaultAudioModel: "",
+      defaultSpeechModel: "",
     });
     await service.discoverModels();
 
@@ -1544,6 +1839,7 @@ describe("MediaGenService generation & lifecycle", () => {
       defaultImageUpscaleModel: "",
       defaultMaskModel: "",
       defaultAudioModel: "",
+      defaultSpeechModel: "",
     });
     await service.discoverModels();
 
@@ -1633,6 +1929,7 @@ describe("MediaGenService generation & lifecycle", () => {
       defaultImageUpscaleModel: "",
       defaultMaskModel: "",
       defaultAudioModel: "",
+      defaultSpeechModel: "",
     });
     await service.discoverModels();
 
@@ -1681,6 +1978,7 @@ describe("MediaGenService generation & lifecycle", () => {
       defaultImageUpscaleModel: "",
       defaultMaskModel: "",
       defaultAudioModel: "",
+      defaultSpeechModel: "",
     });
     const afterExact = store.listMediaGenerations().length;
     await expect(
@@ -1741,6 +2039,7 @@ describe("MediaGenService generation & lifecycle", () => {
       defaultVideoModel: "",
       defaultVideoUpscaleModel: "",
       defaultAudioModel: "",
+      defaultSpeechModel: "",
     });
     await service.discoverModels();
 
@@ -1844,6 +2143,7 @@ describe("MediaGenService generation & lifecycle", () => {
       defaultVideoModel: "",
       defaultVideoUpscaleModel: "",
       defaultAudioModel: "",
+      defaultSpeechModel: "",
     });
     await expect(
       service.startGeneration({ kind: "image", mode: "upscale_image", prompt: "", referenceUploadId: ref.refId }),
@@ -1888,6 +2188,7 @@ describe("MediaGenService generation & lifecycle", () => {
       defaultVideoModel: "",
       defaultVideoUpscaleModel: "",
       defaultAudioModel: "",
+      defaultSpeechModel: "",
     });
     await service.discoverModels();
 
@@ -1938,6 +2239,7 @@ describe("MediaGenService generation & lifecycle", () => {
       defaultVideoModel: "",
       defaultVideoUpscaleModel: "",
       defaultAudioModel: "",
+      defaultSpeechModel: "",
     });
     await service.discoverModels();
 
@@ -2067,6 +2369,7 @@ describe("MediaGenService generation & lifecycle", () => {
       defaultVideoModel: "",
       defaultVideoUpscaleModel: "",
       defaultAudioModel: "",
+      defaultSpeechModel: "",
     });
     await service.discoverModels();
 
@@ -2156,6 +2459,7 @@ describe("MediaGenService generation & lifecycle", () => {
       defaultVideoModel: "",
       defaultVideoUpscaleModel: "flashvsr-plus",
       defaultAudioModel: "",
+      defaultSpeechModel: "",
     });
     await expect(
       service.startGeneration({ kind: "video", mode: "upscale_video", prompt: "", referenceVideoUploadId: mp4Ref.refId }),
@@ -2236,6 +2540,7 @@ describe("MediaGenService generation & lifecycle", () => {
       defaultVideoModel: "",
       defaultVideoUpscaleModel: "",
       defaultAudioModel: "",
+      defaultSpeechModel: "",
     });
     await service.discoverModels();
 

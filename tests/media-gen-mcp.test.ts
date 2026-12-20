@@ -627,7 +627,7 @@ describe("media generation MCP tools", () => {
     await env.mediaGen.discoverModels();
     const tools = await env.listTools("this-computer", env.ownerConvId);
     const audioTool = tools.find((t) => t.name === GENERATE_AUDIO_TOOL) as { inputSchema: { required?: string[] } } | undefined;
-    expect(audioTool?.inputSchema.required).toEqual(["prompt", "lyrics"]);
+    expect(audioTool?.inputSchema.required).toEqual(["lyrics"]);
     expect(JSON.stringify(audioTool?.inputSchema)).not.toMatch(/"exclusiveMinimum"|"anyOf"|"oneOf"|"const"/);
     expect((await env.initialize("this-computer", env.ownerConvId)).instructions).toContain("generate_audio");
     expect((await env.listTools("this-computer", env.roomConvId)).map((t) => t.name)).not.toContain(GENERATE_AUDIO_TOOL);
@@ -655,6 +655,120 @@ describe("media generation MCP tools", () => {
 
     const missingLyrics = await env.callTool(env.ownerConvId, GENERATE_AUDIO_TOOL, { prompt: "instrumental" });
     expect(missingLyrics.isError).toBe(true);
+  });
+
+  test("generate_audio supports speech mode without prompt and voice cloning references paired with transcripts", async () => {
+    const requests: Record<string, unknown>[] = [];
+    const refWav = silentWav(400);
+    const radiance = serve(async (req) => {
+      const url = new URL(req.url);
+      if (url.pathname === "/v1/models") {
+        return Response.json({
+          data: [
+            {
+              id: "ming-3.0-tts",
+              capabilities: {
+                audio_generation: true,
+                audio_kind: "speech",
+                audio_instructions: true,
+                audio_instructions_required: false,
+                audio_voice: true,
+                audio_voice_library: true,
+                audio_max_references: 2,
+              },
+            },
+          ],
+        });
+      }
+      if (url.pathname === "/v1/audio/speech" && req.method === "POST") {
+        requests.push((await req.json()) as Record<string, unknown>);
+        return new Response(silentWav(800), { headers: { "Content-Type": "audio/wav" } });
+      }
+      return new Response("not found", { status: 404 });
+    });
+
+    const env = setupMcpEnv();
+    writeFileSync(join(env.workspaceDir, "voice-ref.wav"), refWav);
+    env.mediaGen.saveSettings({
+      ...defaultMediaGenSettings,
+      server: { provider: "openai", url: `http://127.0.0.1:${radiance.port}`, apiKey: "" },
+    });
+    await env.mediaGen.discoverModels();
+
+    const init = await env.initialize("this-computer", env.ownerConvId);
+    expect(init.instructions).toContain("voice cloning");
+
+    const unpairedAudio = await env.callTool(env.ownerConvId, GENERATE_AUDIO_TOOL, {
+      mode: "speech",
+      lyrics: "Hello",
+      reference_audio: "voice-ref.wav",
+    });
+    expect(unpairedAudio.isError).toBe(true);
+
+    const unpairedText = await env.callTool(env.ownerConvId, GENERATE_AUDIO_TOOL, {
+      mode: "speech",
+      lyrics: "Hello",
+      reference_text: "Transcript without clip",
+    });
+    expect(unpairedText.isError).toBe(true);
+
+    const res = await env.callTool(env.ownerConvId, GENERATE_AUDIO_TOOL, {
+      mode: "speech",
+      lyrics: "Hello from Mirador",
+      voice: "narrator",
+      language: "en",
+      split_granularity: "sentence",
+      reference_audio: "voice-ref.wav",
+      reference_text: "Sample voice line",
+    });
+    expect(res.isError).toBeUndefined();
+    const mediaId = parseMediaId(res.content[0]!.text);
+    const { generation } = await env.mediaGen.awaitGeneration(mediaId, 3_000);
+    expect(generation.state).toBe("ready");
+    expect(generation.mode).toBe("speech");
+    expect(generation.voice).toBe("narrator");
+    expect(generation.language).toBe("en");
+    expect(generation.splitGranularity).toBe("sentence");
+    expect(requests[0]).toMatchObject({
+      model: "ming-3.0-tts",
+      input: "Hello from Mirador",
+      voice: "narrator",
+      language: "en",
+      split_granularity: "sentence",
+      references: [{ audio: `data:audio/wav;base64,${b64(refWav)}`, text: "Sample voice line" }],
+    });
+    expect("instructions" in requests[0]!).toBe(false);
+
+    // Without mode: omitting prompt infers speech.
+    const inferredNoPrompt = await env.callTool(env.ownerConvId, GENERATE_AUDIO_TOOL, {
+      lyrics: "Inferred speech without prompt",
+    });
+    expect(inferredNoPrompt.isError).toBeUndefined();
+    const { generation: inferred1 } = await env.mediaGen.awaitGeneration(parseMediaId(inferredNoPrompt.content[0]!.text), 3_000);
+    expect(inferred1.state).toBe("ready");
+    expect(inferred1.mode).toBe("speech");
+
+    // Without mode: passing voice or reference_audio infers speech even with prompt.
+    const inferredWithVoice = await env.callTool(env.ownerConvId, GENERATE_AUDIO_TOOL, {
+      prompt: "Warm tone",
+      lyrics: "Inferred speech with voice",
+      voice: "narrator",
+    });
+    expect(inferredWithVoice.isError).toBeUndefined();
+    const { generation: inferred2 } = await env.mediaGen.awaitGeneration(parseMediaId(inferredWithVoice.content[0]!.text), 3_000);
+    expect(inferred2.state).toBe("ready");
+    expect(inferred2.mode).toBe("speech");
+
+    const inferredWithRef = await env.callTool(env.ownerConvId, GENERATE_AUDIO_TOOL, {
+      prompt: "Warm tone",
+      lyrics: "Inferred speech with ref",
+      reference_audio: "voice-ref.wav",
+      reference_text: "Sample voice line",
+    });
+    expect(inferredWithRef.isError).toBeUndefined();
+    const { generation: inferred3 } = await env.mediaGen.awaitGeneration(parseMediaId(inferredWithRef.content[0]!.text), 3_000);
+    expect(inferred3.state).toBe("ready");
+    expect(inferred3.mode).toBe("speech");
   });
 
   test("generate_image, edit_image, and generate_video accept extended Radiance parameters", async () => {

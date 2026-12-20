@@ -77,6 +77,10 @@ These terms stay the same everywhere:
 | Voice on this Mac (the local engine) | Hang ezen a Macen | Voz en este Mac | 这台 Mac 上的语音 | Sprachfunktionen auf diesem Mac |
 | sound (what Media Studio makes from a description and lyrics: a song, or speech) | hang | sonido | 声音 | Ton (der) |
 | lyrics (of a sound, or the words a speech model speaks) | dalszöveg | letra | 歌词 | Songtext (der) |
+| speech (spoken audio mode in Media Studio) | beszéd | habla | 语音 | Sprachausgabe (die) |
+| voice (a speaker timbre/name for speech synthesis) | hangszín | voz | 音色 | Stimme (die) |
+| voice library (built-in voices a speech model serves) | hangtár | biblioteca de voces | 音色库 | Stimmenbibliothek (die) |
+| reference voice (a sample clip and transcript for voice cloning) | referenciahang | voz de referencia | 参考音色 | Referenzstimme (die) |
 | upscale (make an image or video larger and sharper) | felskálázás | escalar / imagen escalada / video escalado | 放大 | skalieren / Skaliertes Bild / Skaliertes Video |
 | push relay | push-továbbító | relé push | 推送中继 | Push-Relay (das) |
 | grant (a push relay's, which a phone holds) | engedély | permiso | 授权 | Freigabe |

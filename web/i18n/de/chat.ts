@@ -353,6 +353,7 @@ export const chat: Messages["chat"] = {
     mask: "Motiv freistellen oder Maske aus angehängtem Bild erstellen: /mask [bg=transparent|auto]",
     video: "Video auf der Leinwand erzeugen: /video Prompt",
     sound: "Song auf der Leinwand erzeugen: /sound Beschreibung, darunter der Songtext",
+    speech: "Sprache auf der Leinwand erzeugen: /speech [voice=...] [lang=...] Text",
     plugin: "Installiert, aktiviert und deaktiviert Plugins, in einem Terminal-Tab",
     hooks: "Zeigt und ändert die Befehle, die Claude Code rund um den Agenten ausführt, in einem Terminal-Tab",
     permissions: "Zeigt und ändert, was der Agent ohne Nachfrage tun darf, in einem Terminal-Tab",
@@ -374,7 +375,9 @@ export const chat: Messages["chat"] = {
     needsAttachedImage: "Hänge ein Bild an, um diesen Befehl zu nutzen, oder führe ihn ohne Argumente aus, um das Medienstudio zu öffnen.",
     emptyPrompt: "Gib einen Prompt nach dem Befehl an oder führe ihn ohne Argumente aus, um das Medienstudio zu öffnen.",
     noSoundServer: "Ton braucht einen OpenAI-kompatiblen Medienserver mit einem Tonmodell. Richte einen unter Einstellungen > Medien ein.",
+    noSpeechServer: "Sprache braucht einen OpenAI-kompatiblen Medienserver mit einem Sprachmodell. Richte einen unter Einstellungen > Medien ein.",
     emptyLyrics: "Schreib den Songtext oder die zu sprechenden Worte in die Zeilen nach der Beschreibung.",
+    emptySpeechText: "Gib den zu sprechenden Text nach /speech ein oder führe den Befehl ohne Argumente aus, um das Medienstudio zu öffnen.",
   },
   duration: {
     seconds: (seconds) => `${seconds} s`,

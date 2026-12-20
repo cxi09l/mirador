@@ -585,6 +585,7 @@ export type ClientMessage =
   | { type: "media.settings.save"; requestId: string; settings: MediaGenSettings }
   /** With `settings`, tests unsaved Settings dialog values; otherwise discovers from saved settings. */
   | { type: "media.models.discover"; requestId: string; settings?: MediaGenSettings }
+  | { type: "media.audio.voices"; requestId: string; model?: string }
   | { type: "media.list"; requestId: string; limit?: number; kind?: MediaKind }
   | { type: "media.generate"; requestId: string; input: MediaGenerateInput }
   | { type: "media.cancel"; requestId: string; id: string }
@@ -951,6 +952,7 @@ export type ServerMessage =
   | { type: "voice.engine"; engine: VoiceEngineStatus }
   | { type: "media.settings"; settings: MediaGenSettings; models: MediaModelsSnapshot | null; requestId?: string }
   | { type: "media.models"; models: MediaModelsSnapshot; requestId?: string }
+  | { type: "media.audio.voices"; requestId: string; model: string; voices: string[]; error?: string }
   | { type: "media.list"; generations: MediaGeneration[]; requestId?: string }
   | { type: "media.update"; generation: MediaGeneration; requestId?: string }
   | { type: "media.preview"; id: string; dataUrl: string; stepIndex?: number }

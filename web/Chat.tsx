@@ -98,6 +98,7 @@ import {
   imageSlashCommand,
   maskSlashCommand,
   soundSlashCommand,
+  speechSlashCommand,
   upscaleSlashCommand,
   useSlashCommandMenu,
   videoSlashCommand,
@@ -107,13 +108,16 @@ import {
   IMAGE_COMMAND,
   isMediaGenConfigured,
   MASK_COMMAND,
-  mediaAudioAvailable,
   mediaImageGenerateAvailable,
   mediaImageMaskAvailable,
   mediaImageUpscaleAvailable,
+  mediaMusicAvailable,
+  mediaSpeechAvailable,
   mediaVideoGenerateAvailable,
   mediaVideoUpscaleAvailable,
   parseMediaSlashArgs,
+  parseSpeechSlashArgs,
+  SPEECH_COMMAND,
   UPSCALE_COMMAND,
   VIDEO_COMMAND,
   type MediaGenerationMode,
@@ -197,7 +201,7 @@ const STOP_FORCE_GRACE_MS = 3000;
 
 const mediaKindOfCommand = (name: string): MediaKind => (name === IMAGE_COMMAND ? "image" : name === VIDEO_COMMAND ? "video" : "audio");
 
-const STUDIO_MODE_OF_KIND: Record<MediaKind, MediaGenerationMode> = { image: "generate", video: "t2v", audio: "t2a" };
+const STUDIO_MODE_OF_KIND: Record<MediaKind, MediaGenerationMode> = { image: "generate", video: "t2v", audio: "music" };
 
 function HeaderIcon({ shape }: { shape: "find" | "fork" | "clock" | "chat" }) {
   const paths = {
@@ -2412,6 +2416,7 @@ function Composer({
       maskSlashCommand,
       videoSlashCommand,
       soundSlashCommand,
+      speechSlashCommand,
     ]);
     if (mediaCommand) {
       setMediaCommandProblem(null);
@@ -2498,6 +2503,46 @@ function Composer({
         });
         return;
       }
+      if (commandName === SPEECH_COMMAND) {
+        if (!mediaSpeechAvailable(mediaGenSettings, mediaModels)) {
+          setMediaCommandProblem(t.chat.mediaCommands.noSpeechServer);
+          return;
+        }
+        if (mediaCommand.writtenArguments.trim() === "") {
+          setText("");
+          onOpenMediaStudio?.("speech");
+          return;
+        }
+        const parsed = parseSpeechSlashArgs(mediaCommand.writtenArguments);
+        if (!parsed.lyrics) {
+          setMediaCommandProblem(t.chat.mediaCommands.emptySpeechText);
+          return;
+        }
+        setText("");
+        connection.send({
+          type: "media.generate",
+          requestId: randomId(),
+          input: {
+            kind: "audio",
+            mode: "speech",
+            prompt: parsed.prompt,
+            lyrics: parsed.lyrics,
+            voice: parsed.voice,
+            language: parsed.language,
+            splitGranularity: parsed.splitGranularity,
+            model: parsed.model,
+            seconds: typeof parsed.seconds === "number" ? parsed.seconds : undefined,
+            steps: parsed.steps,
+            guidanceScale: parsed.guidanceScale,
+            seed: parsed.seed,
+            conversationId: conversation.id,
+            workspaceId: conversation.workspaceId,
+            caller: "slash",
+            resume: false,
+          },
+        });
+        return;
+      }
       const kind = mediaKindOfCommand(commandName);
       if (kind === "image" && !mediaImageGenerateAvailable(mediaGenSettings, mediaModels)) {
         setMediaCommandProblem(t.chat.mediaCommands.noImageServer);
@@ -2507,7 +2552,7 @@ function Composer({
         setMediaCommandProblem(t.chat.mediaCommands.noVideoServer);
         return;
       }
-      if (kind === "audio" && !mediaAudioAvailable(mediaGenSettings, mediaModels)) {
+      if (kind === "audio" && !mediaMusicAvailable(mediaGenSettings, mediaModels)) {
         setMediaCommandProblem(t.chat.mediaCommands.noSoundServer);
         return;
       }
@@ -2532,7 +2577,7 @@ function Composer({
           requestId: randomId(),
           input: {
             kind,
-            mode: "t2a",
+            mode: "music",
             prompt: parsed.prompt,
             lyrics: parsed.lyrics,
             model: parsed.model,

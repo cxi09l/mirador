@@ -629,7 +629,7 @@ const mediaGen = new MediaGenService({
   onAvailabilityChanged: () => mcp.toolsChangedForAllWorkspaces(),
   onGenerationFinished: (gen) => {
     if (!gen.conversationId) return;
-    const kindWord = gen.kind === "audio" ? "sound" : gen.kind;
+    const kindWord = gen.kind === "audio" ? (gen.mode === "speech" ? "speech" : "sound") : gen.kind;
     const label = gen.mode === "upscale_video" ? "video upscale" : `${kindWord} generation`;
     let summary: string;
     if (gen.state === "failed") {
@@ -641,9 +641,16 @@ const mediaGen = new MediaGenService({
       if (gen.scale !== undefined) details.push(`${gen.scale}×`);
       if (gen.seconds !== null) details.push(gen.seconds === "auto" ? "auto length" : `${gen.seconds}s`);
       const trimmedPrompt = gen.prompt.trim();
-      if (trimmedPrompt) {
+      const trimmedLyrics = gen.lyrics?.trim() ?? "";
+      if (gen.mode === "speech" && trimmedLyrics) {
+        const textPreview = trimmedLyrics.length > 120 ? `${trimmedLyrics.slice(0, 120)}…` : trimmedLyrics;
+        details.push(`text: "${textPreview}"`);
+      } else if (trimmedPrompt) {
         const promptPreview = trimmedPrompt.length > 120 ? `${trimmedPrompt.slice(0, 120)}…` : trimmedPrompt;
         details.push(`prompt: "${promptPreview}"`);
+      } else if (trimmedLyrics) {
+        const textPreview = trimmedLyrics.length > 120 ? `${trimmedLyrics.slice(0, 120)}…` : trimmedLyrics;
+        details.push(`text: "${textPreview}"`);
       }
       const saved = gen.savedPaths.length > 0 ? ` Saved to: ${gen.savedPaths.join(", ")}.` : "";
       summary = `Your ${label} finished (${details.join(", ")}).${saved}`;

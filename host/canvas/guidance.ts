@@ -89,10 +89,26 @@ export interface MediaGuidanceAvailability {
   video: boolean;
   videoUpscale?: boolean;
   audio: boolean;
+  speech?: boolean;
+  music?: boolean;
 }
 
+const audioGuidanceLine = (mediaAvailability?: MediaGuidanceAvailability): string => {
+  if (!mediaAvailability?.audio) return "";
+  if (mediaAvailability.speech && mediaAvailability.music) {
+    return "\n- generate_audio: make speech (with optional voice design, voice library, or zero-shot voice cloning) or songs on the configured media server (async; plays on the canvas and wakes you when finished).";
+  }
+  if (mediaAvailability.speech) {
+    return "\n- generate_audio: synthesize speech (with optional voice design, voice library, or zero-shot voice cloning) on the configured media server (async; plays on the canvas and wakes you when finished).";
+  }
+  if (mediaAvailability.music) {
+    return "\n- generate_audio: make a song from a description and lyrics on the configured media server (async; plays on the canvas and wakes you when finished).";
+  }
+  return "\n- generate_audio: make a song, or speech, from a description and lyrics on the configured media server (async; plays on the canvas and wakes you when finished).";
+};
+
 const mediaGuidanceLine = (mediaAvailability?: MediaGuidanceAvailability): string =>
-  `${pictureGuidanceLine(mediaAvailability)}${mediaAvailability?.imageUpscale ? "\n- upscale_image: upscale an image (by mediaId or workspace-relative path) on the configured media server and preview it on the canvas." : ""}${mediaAvailability?.imageMask ? "\n- mask_image: cut out a subject or create a greyscale subject mask from an image (by mediaId or workspace-relative path) on the configured media server." : ""}${mediaAvailability?.videoUpscale ? "\n- upscale_video: upscale an MP4 or MOV video (by mediaId or workspace-relative path) on the configured media server (async; wakes you when finished)." : ""}${mediaAvailability?.audio ? "\n- generate_audio: make a song, or speech, from a description and lyrics on the configured media server (async; plays on the canvas and wakes you when finished)." : ""}`;
+  `${pictureGuidanceLine(mediaAvailability)}${mediaAvailability?.imageUpscale ? "\n- upscale_image: upscale an image (by mediaId or workspace-relative path) on the configured media server and preview it on the canvas." : ""}${mediaAvailability?.imageMask ? "\n- mask_image: cut out a subject or create a greyscale subject mask from an image (by mediaId or workspace-relative path) on the configured media server." : ""}${mediaAvailability?.videoUpscale ? "\n- upscale_video: upscale an MP4 or MOV video (by mediaId or workspace-relative path) on the configured media server (async; wakes you when finished)." : ""}${audioGuidanceLine(mediaAvailability)}`;
 
 const pictureGuidanceLine = (mediaAvailability?: MediaGuidanceAvailability): string => {
   if (!mediaAvailability || (!mediaAvailability.image && !mediaAvailability.video)) return "";

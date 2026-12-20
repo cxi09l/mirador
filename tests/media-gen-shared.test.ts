@@ -20,7 +20,9 @@ import {
   mediaImageToVideoAvailable,
   mediaImageUpscaleAvailable,
   mediaKindOfMode,
+  mediaMusicAvailable,
   mediaProviderBaseUrl,
+  mediaSpeechAvailable,
   mediaVideoGenerateAvailable,
   mediaVideoUpscaleAvailable,
   mediaVideoUsesKeyframes,
@@ -29,11 +31,15 @@ import {
   modelsForImageMask,
   modelsForImageUpscale,
   modelsForMediaKind,
+  modelsForMusic,
+  modelsForSpeech,
   modelsForVideoGenerate,
   modelsForVideoI2v,
   modelsForVideoUpscale,
   parseMediaSlashArgs,
+  parseSpeechSlashArgs,
   SOUND_COMMAND,
+  SPEECH_COMMAND,
   UPSCALE_COMMAND,
   VIDEO_COMMAND,
   type DiscoveredMediaModel,
@@ -125,6 +131,7 @@ describe("media-gen configuration helpers", () => {
       defaultVideoUpscaleModel: "",
       defaultVideoModel: "veo-2",
       defaultAudioModel: "",
+      defaultSpeechModel: "",
     };
 
     const stripped = mediaGenSettingsWithoutKeys(settings);
@@ -176,6 +183,7 @@ describe("media-gen configuration helpers", () => {
       defaultVideoUpscaleModel: "",
       defaultVideoModel: "",
       defaultAudioModel: "",
+      defaultSpeechModel: "",
     };
     const model = (id: string, source: "shared" | "video", kinds: DiscoveredMediaModel["kinds"]): DiscoveredMediaModel => ({
       id,
@@ -219,6 +227,7 @@ describe("media-gen configuration helpers", () => {
       defaultVideoUpscaleModel: "",
       defaultVideoModel: "",
       defaultAudioModel: "",
+      defaultSpeechModel: "",
     };
     const snapshotWith = (capabilities: DiscoveredMediaModel["capabilities"]): MediaModelsSnapshot => ({
       models: [
@@ -288,6 +297,7 @@ describe("media-gen configuration helpers", () => {
       defaultVideoUpscaleModel: "",
       defaultVideoModel: "ltx-2.5",
       defaultAudioModel: "",
+      defaultSpeechModel: "",
     };
     const soundSnapshot = (source: "shared" | "video"): MediaModelsSnapshot => ({
       models: [{ id: "minimax-music3", provider: "openai", source, kinds: ["audio"], capabilities: { audioGeneration: true } }],
@@ -312,10 +322,62 @@ describe("media-gen configuration helpers", () => {
     expect(defaultMediaModel(settings, "image")).toBe("qwen-image-2.1");
     expect(defaultMediaModel(settings, "video")).toBe("ltx-2.5");
     expect(mediaKindOfMode("t2a")).toBe("audio");
+    expect(mediaKindOfMode("speech")).toBe("audio");
+    expect(mediaKindOfMode("music")).toBe("audio");
     expect(mediaKindOfMode("edit")).toBe("image");
     expect(mediaKindOfMode("upscale_image")).toBe("image");
     expect(mediaKindOfMode("mask")).toBe("image");
     expect(mediaKindOfMode("i2v")).toBe("video");
+  });
+
+  test("speech and music model filters and availability helpers separate audio kinds cleanly", () => {
+    const settings: MediaGenSettings = {
+      ...defaultMediaGenSettings,
+      server: { provider: "openai", url: "http://127.0.0.1:8000", apiKey: "" },
+    };
+    const musicOnly: MediaModelsSnapshot = {
+      models: [{ id: "minimax-music3", provider: "openai", source: "shared", kinds: ["audio"], capabilities: { audioGeneration: true, audioKind: "music" } }],
+      fetchedAt: 1,
+      error: null,
+    };
+    const speechOnly: MediaModelsSnapshot = {
+      models: [{ id: "ming-3.0-tts", provider: "openai", source: "shared", kinds: ["audio"], capabilities: { audioGeneration: true, audioKind: "speech" } }],
+      fetchedAt: 1,
+      error: null,
+    };
+    const both: MediaModelsSnapshot = {
+      models: [...musicOnly.models, ...speechOnly.models],
+      fetchedAt: 1,
+      error: null,
+    };
+    const untyped: MediaModelsSnapshot = {
+      models: [{ id: "custom-audio", provider: "openai", source: "shared", kinds: ["audio"], capabilities: { audioGeneration: true } }],
+      fetchedAt: 1,
+      error: null,
+    };
+
+    expect(modelsForSpeech(settings, musicOnly)).toEqual([]);
+    expect(modelsForMusic(settings, musicOnly).map((m) => m.id)).toEqual(["minimax-music3"]);
+    expect(mediaSpeechAvailable(settings, musicOnly)).toBe(false);
+    expect(mediaMusicAvailable(settings, musicOnly)).toBe(true);
+    expect(mediaAudioAvailable(settings, musicOnly)).toBe(true);
+
+    expect(modelsForSpeech(settings, speechOnly).map((m) => m.id)).toEqual(["ming-3.0-tts"]);
+    expect(modelsForMusic(settings, speechOnly)).toEqual([]);
+    expect(mediaSpeechAvailable(settings, speechOnly)).toBe(true);
+    expect(mediaMusicAvailable(settings, speechOnly)).toBe(false);
+    expect(mediaAudioAvailable(settings, speechOnly)).toBe(true);
+
+    expect(modelsForSpeech(settings, both).map((m) => m.id)).toEqual(["ming-3.0-tts"]);
+    expect(modelsForMusic(settings, both).map((m) => m.id)).toEqual(["minimax-music3"]);
+    expect(mediaSpeechAvailable(settings, both)).toBe(true);
+    expect(mediaMusicAvailable(settings, both)).toBe(true);
+
+    expect(modelsForSpeech(settings, untyped).map((m) => m.id)).toEqual(["custom-audio"]);
+    expect(modelsForMusic(settings, untyped).map((m) => m.id)).toEqual(["custom-audio"]);
+
+    expect(mediaSpeechAvailable({ ...settings, defaultSpeechModel: "voxcpm2" }, musicOnly)).toBe(true);
+    expect(mediaMusicAvailable({ ...settings, defaultAudioModel: "minimax-music3" }, speechOnly)).toBe(true);
   });
 
   test("filter models stay separated from image generation/edit and require OpenAI-compatible primary server", () => {
@@ -559,6 +621,26 @@ describe("media-gen ids, slugs and slash command parsing", () => {
     expect(keepsUnknownAndInvalid.prompt).toBe("diagram key=value steps=0 bg=neon");
     expect(keepsUnknownAndInvalid.steps).toBeUndefined();
     expect(keepsUnknownAndInvalid.background).toBeUndefined();
+
+    const keepsAudioOptionsOnImage = parseMediaSlashArgs(
+      "image",
+      'voice=narrator lang=en split=sentence instructions="warm tone" portrait of a singer',
+    );
+    expect(keepsAudioOptionsOnImage.prompt).toBe('voice=narrator lang=en split=sentence instructions="warm tone" portrait of a singer');
+    expect(keepsAudioOptionsOnImage.voice).toBeUndefined();
+    expect(keepsAudioOptionsOnImage.language).toBeUndefined();
+    expect(keepsAudioOptionsOnImage.splitGranularity).toBeUndefined();
+    expect(keepsAudioOptionsOnImage.instructions).toBeUndefined();
+
+    const keepsAudioOptionsOnVideo = parseMediaSlashArgs(
+      "video",
+      'voice=deep lang=de split=clause instructions="slow pan" ocean waves',
+    );
+    expect(keepsAudioOptionsOnVideo.prompt).toBe('voice=deep lang=de split=clause instructions="slow pan" ocean waves');
+    expect(keepsAudioOptionsOnVideo.voice).toBeUndefined();
+    expect(keepsAudioOptionsOnVideo.language).toBeUndefined();
+    expect(keepsAudioOptionsOnVideo.splitGranularity).toBeUndefined();
+    expect(keepsAudioOptionsOnVideo.instructions).toBeUndefined();
   });
 
   test("parseMediaSlashArgs for sound takes the first line as the description and the rest as lyrics", () => {
@@ -574,6 +656,49 @@ describe("media-gen ids, slugs and slash command parsing", () => {
     expect(parseMediaSlashArgs("audio", "a calm lullaby")).toEqual({ kind: "audio", prompt: "a calm lullaby" });
     expect(parseMediaSlashArgs("audio", "a calm lullaby\n   ")).toEqual({ kind: "audio", prompt: "a calm lullaby" });
     expect(parseMediaSlashArgs("audio", "steps=0 rock\nseconds=5 stays in the lyrics").lyrics).toBe("seconds=5 stays in the lyrics");
+    expect(parseMediaSlashArgs("audio", "voice=narrator lang=en split=sentence dreamy ballad\nHello")).toEqual({
+      kind: "audio",
+      prompt: "dreamy ballad",
+      voice: "narrator",
+      language: "en",
+      splitGranularity: "sentence",
+      lyrics: "Hello",
+    });
+  });
+
+  test("parseSpeechSlashArgs parses single-line /speech options and puts remaining text into lyrics", () => {
+    expect(SPEECH_COMMAND).toBe("speech");
+
+    expect(parseSpeechSlashArgs("Hello from Mirador")).toEqual({
+      kind: "audio",
+      prompt: "",
+      lyrics: "Hello from Mirador",
+    });
+
+    expect(
+      parseSpeechSlashArgs('voice=narrator lang=en instructions="warm calm voice" split=clause seconds=8 steps=16 cfg=2.5 seed=7 model=ming-3.0-tts Welcome aboard!'),
+    ).toEqual({
+      kind: "audio",
+      prompt: "warm calm voice",
+      instructions: "warm calm voice",
+      lyrics: "Welcome aboard!",
+      voice: "narrator",
+      language: "en",
+      splitGranularity: "clause",
+      seconds: 8,
+      steps: 16,
+      guidanceScale: 2.5,
+      seed: 7,
+      model: "ming-3.0-tts",
+    });
+
+    const invalidSplit = parseSpeechSlashArgs("split=paragraph Hi");
+    expect(invalidSplit.splitGranularity).toBeUndefined();
+    expect(invalidSplit.lyrics).toBe("split=paragraph Hi");
+
+    const multiline = parseSpeechSlashArgs("voice=narrator First   line\n\nSecond\t\tline  \nThird line");
+    expect(multiline.voice).toBe("narrator");
+    expect(multiline.lyrics).toBe("First line\n\nSecond line\nThird line");
   });
 
   test("parseMediaSlashArgs parses upscale and mask options", () => {

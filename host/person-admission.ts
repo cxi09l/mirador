@@ -404,6 +404,7 @@ const admissions: { [K in ClientMessage["type"]]: K extends PersonMessageType ? 
   "voice.engine.remove-model": OWNER_ONLY,
   "media.settings.save": OWNER_ONLY,
   "media.models.discover": OWNER_ONLY,
+  "media.audio.voices": OWNER_ONLY,
   "media.list": OWNER_ONLY,
   "media.generate": OWNER_ONLY,
   "media.cancel": OWNER_ONLY,

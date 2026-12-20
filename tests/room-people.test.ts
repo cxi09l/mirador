@@ -270,6 +270,7 @@ const EVERY_CLIENT_MESSAGE: Record<ClientMessage["type"], true> = {
   "voice.engine.remove-model": true,
   "media.settings.save": true,
   "media.models.discover": true,
+  "media.audio.voices": true,
   "media.list": true,
   "media.generate": true,
   "media.cancel": true,

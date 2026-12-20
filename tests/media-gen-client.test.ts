@@ -20,6 +20,7 @@ import {
   getGeminiVideoJob,
   getOpenAIVideoJob,
   inferAspectRatioFromSize,
+  listOpenAIAudioVoices,
   maskOpenAIImage,
   safeFetchDownload,
   upscaleOpenAIImage,
@@ -512,6 +513,78 @@ describe("OpenAI / Radiance provider", () => {
       ["qwen-image-2.1", ["image"]],
     ]);
     expect(models[0]!.capabilities.audioGeneration).toBe(true);
+    expect(models[0]!.capabilities.audioKind).toBe("music");
+  });
+
+  test("discoverOpenAIModels separates speech and music fallback patterns", async () => {
+    const server = serve(() =>
+      Response.json({
+        data: ["breeze-tts-2", "fish-audio-drama-3", "ming-3.0-tts", "voxcpm2", "minimax-music3", "music-tts-hybrid"].map((id) => ({ id })),
+      }),
+    );
+    const models = await discoverOpenAIModels({ provider: "openai", url: `http://127.0.0.1:${server.port}`, apiKey: "" }, "shared");
+    expect(models.map((m) => [m.id, m.kinds, m.capabilities.audioKind])).toEqual([
+      ["breeze-tts-2", ["audio"], "speech"],
+      ["fish-audio-drama-3", ["audio"], "speech"],
+      ["ming-3.0-tts", ["audio"], "speech"],
+      ["voxcpm2", ["audio"], "speech"],
+      ["minimax-music3", ["audio"], "music"],
+      ["music-tts-hybrid", ["audio"], undefined],
+    ]);
+  });
+
+  test("listOpenAIAudioVoices returns library voices and handles 404/501 gracefully", async () => {
+    const seenUrls: string[] = [];
+    const server = serve((req) => {
+      const url = new URL(req.url);
+      seenUrls.push(`${url.pathname}${url.search}`);
+      if (url.searchParams.get("model") === "missing") return new Response("not found", { status: 404 });
+      if (url.searchParams.get("model") === "unimpl") return new Response("not implemented", { status: 501 });
+      return Response.json({ voices: ["narrator", " host ", ""] });
+    });
+    const endpoint: MediaProviderEndpoint = { provider: "openai", url: `http://127.0.0.1:${server.port}`, apiKey: "rad-key" };
+
+    expect(await listOpenAIAudioVoices(endpoint, "ming-3.0-tts")).toEqual(["narrator", "host"]);
+    expect(await listOpenAIAudioVoices(endpoint, "missing")).toEqual([]);
+    expect(await listOpenAIAudioVoices(endpoint, "unimpl")).toEqual([]);
+    expect(seenUrls).toEqual([
+      "/v1/audio/voices?model=ming-3.0-tts",
+      "/v1/audio/voices?model=missing",
+      "/v1/audio/voices?model=unimpl",
+    ]);
+  });
+
+  test("generateOpenAIAudio omits empty instructions and serializes speech fields and voice references", async () => {
+    const bodies: Record<string, unknown>[] = [];
+    const refWav = streamedWav(8000, 16);
+    const server = serve(async (req) => {
+      bodies.push((await req.json()) as Record<string, unknown>);
+      return new Response(streamedWav(8000, 16), { headers: { "Content-Type": "audio/wav" } });
+    });
+    const endpoint: MediaProviderEndpoint = { provider: "openai", url: `http://127.0.0.1:${server.port}`, apiKey: "" };
+
+    await generateOpenAIAudio(endpoint, {
+      model: "fish-drama-3",
+      lyrics: "Hello there",
+      voice: "narrator",
+      language: "en",
+      splitGranularity: "sentence",
+      references: [{ audio: { bytes: refWav, mimeType: "audio/wav", ext: "wav" }, text: "Sample clip transcript" }],
+    });
+
+    expect(bodies).toHaveLength(1);
+    const body = bodies[0]!;
+    expect("instructions" in body).toBe(false);
+    expect(body).toEqual({
+      model: "fish-drama-3",
+      input: "Hello there",
+      response_format: "wav",
+      voice: "narrator",
+      language: "en",
+      split_granularity: "sentence",
+      references: [{ audio: `data:audio/wav;base64,${Buffer.from(refWav).toString("base64")}`, text: "Sample clip transcript" }],
+      stream_format: "audio",
+    });
   });
 
   test("discoverOpenAIModels takes sound from the audio_generation capability, not from audio input", async () => {

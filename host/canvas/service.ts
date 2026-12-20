@@ -183,8 +183,13 @@ export class CanvasService {
             ? generation.background === "auto"
               ? "Subject mask"
               : "Subject cutout"
-            : { image: "Generated image", video: "Generated video", audio: "Generated sound" }[generation.kind];
-    const itemTitle = title?.trim() || (existing?.kind === "media" ? existing.title : generation.prompt.trim().slice(0, 80) || fallbackTitle);
+            : generation.mode === "speech"
+              ? "Generated speech"
+              : { image: "Generated image", video: "Generated video", audio: "Generated sound" }[generation.kind];
+    const promptTitle = generation.prompt.trim().slice(0, 80);
+    const lyricsTitle = generation.kind === "audio" ? (generation.lyrics?.trim().slice(0, 60) ?? "") : "";
+    const preferredTitle = generation.mode === "speech" ? lyricsTitle || promptTitle : promptTitle || lyricsTitle;
+    const itemTitle = title?.trim() || (existing?.kind === "media" ? existing.title : preferredTitle || fallbackTitle);
     const createdAt = existing?.kind === "media" ? existing.createdAt : generation.createdAt;
     return this.save({
       id,

@@ -1198,6 +1198,8 @@ function applyServerMessage(state: AppState, message: ServerMessage): AppState {
       return { ...state, mediaGenSettings: message.settings, mediaModels: message.models };
     case "media.models":
       return { ...state, mediaModels: message.models };
+    case "media.audio.voices":
+      return state;
     case "media.list":
       return { ...state, mediaGenerations: [...message.generations].sort((a, b) => b.createdAt - a.createdAt) };
     case "media.update": {

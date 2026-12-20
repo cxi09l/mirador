@@ -52,11 +52,22 @@ export const isVideoUpscalable = (gen: MediaGeneration): boolean => {
 };
 
 export const mediaDisplayLabel = (gen: MediaGeneration): string => {
+  if (gen.mode === "speech") {
+    const snippet = gen.lyrics?.trim().slice(0, 60) ?? "";
+    if (snippet) return snippet;
+    if (gen.prompt.trim()) return gen.prompt;
+    return t.media.studio.emptySpeechLabel;
+  }
   if (gen.prompt.trim()) return gen.prompt;
   if (gen.mode === "upscale_image") return t.media.studio.emptyUpscaleLabel;
   if (gen.mode === "upscale_video") return t.media.studio.emptyVideoUpscaleLabel;
   if (gen.mode === "mask") {
     return gen.background === "auto" ? t.media.studio.emptyMaskLabel : t.media.studio.emptyMaskCutoutLabel;
+  }
+  if (gen.kind === "audio") {
+    const snippet = gen.lyrics?.trim().slice(0, 60) ?? "";
+    if (snippet) return snippet;
+    return t.media.studio.emptyAudioLabel;
   }
   return gen.model;
 };
@@ -71,8 +82,14 @@ export const mediaDownloadName = (gen: MediaGeneration): string => {
           ? gen.background === "auto"
             ? "mask"
             : "cutout"
-          : { image: "image", video: "video", audio: "sound" }[gen.kind];
-  return `${mediaFilenameSlug(gen.prompt, fallback)}.${mediaExtension(gen)}`;
+          : gen.mode === "speech"
+            ? "speech"
+            : { image: "image", video: "video", audio: "sound" }[gen.kind];
+  const seedText =
+    gen.mode === "speech"
+      ? gen.lyrics?.trim() || gen.prompt.trim()
+      : gen.prompt.trim() || (gen.kind === "audio" ? (gen.lyrics?.trim() ?? "") : "");
+  return `${mediaFilenameSlug(seedText, fallback)}.${mediaExtension(gen)}`;
 };
 
 /** Captures the current video frame onto a DOM canvas as a PNG File, falling back to the server thumbnail if unloaded. */
@@ -292,6 +309,9 @@ export function MediaCanvasView({
   if (gen.kind !== "image" && gen.seconds !== null) {
     chips.push(gen.seconds === "auto" ? words.autoLength : t.media.studio.seconds(gen.seconds));
   }
+  if (gen.voice) chips.push(`${t.media.studio.voice}: ${gen.voice}`);
+  if (gen.language) chips.push(`${t.media.studio.language}: ${gen.language}`);
+  if (gen.splitGranularity) chips.push(t.media.studio.splitChip(gen.splitGranularity));
   if (gen.steps !== null) chips.push(words.stepsCount(gen.steps));
   if (gen.seed !== null) chips.push(words.seedLabel(gen.seed));
 

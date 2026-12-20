@@ -3,7 +3,7 @@ import * as z from "zod/v4";
 import { isMediaId, type MediaGeneration } from "../../shared/media-gen.ts";
 import type { HarnessId } from "../../shared/model.ts";
 import { ANTIGRAVITY_ASK_WAIT_MS, DEEPSEEK_ASK_WAIT_MS } from "../config.ts";
-import type { MediaGenService, MediaWorkspaceReferenceItem } from "../media-gen.ts";
+import type { MediaGenService, MediaWorkspaceReferenceItem, MediaWorkspaceVoiceReference } from "../media-gen.ts";
 import type { Store } from "../store.ts";
 import { withProgressHeartbeat } from "./progress-heartbeat.ts";
 import {
@@ -555,16 +555,27 @@ export function registerMediaTools(
       GENERATE_AUDIO_TOOL,
       {
         description:
-          "Start making a song (or speech) asynchronously on the configured media server; it plays on the canvas when done. Returns immediately; by default Mirador wakes you when the sound finishes or fails. A song takes about as long to make as it plays.",
+          "Start making speech or a song asynchronously on the configured media server; it plays on the canvas when done. Returns immediately; by default Mirador wakes you when the audio finishes or fails. A song takes about as long to make as it plays.",
         inputSchema: z.object({
-          prompt: z.string().min(1).describe("Description of the sound: genre, tempo, key, mood, vocals and instruments for a song; the voice for speech."),
-          lyrics: z.string().min(1).describe("Lyrics to sing, with section tags on their own lines such as [verse] and [chorus]; for a speech model, the words to speak."),
-          model: z.string().optional().describe("Optional model ID; defaults to the configured/discovered sound model."),
-          seconds: z.number().min(1).optional().describe("Length in seconds. Omit to let the model end it, usually at the end of the lyrics."),
+          lyrics: z.string().min(1).describe("For speech, the text to speak; for a song, lyrics to sing with section tags such as [verse] and [chorus]."),
+          prompt: z.string().optional().describe("Optional voice design/direction for speech (omit if the model refuses instructions); required song description (genre, tempo, key, mood, vocals, instruments) for music."),
+          mode: z
+            .enum(["speech", "music"])
+            .optional()
+            .describe(
+              'Optional generation mode: "speech" or "music". When omitted, defaults to "speech" if prompt is omitted or voice, language, split_granularity, or reference_audio is set.',
+            ),
+          voice: z.string().optional().describe("Optional built-in or voice-library voice name for speech models."),
+          language: z.string().optional().describe("Optional language code or name for speech models (such as en, zh, de)."),
+          split_granularity: z.enum(["none", "sentence", "clause"]).optional().describe("Optional sentence/clause splitting mode for long speech."),
+          reference_audio: z.string().min(1).optional().describe("Optional zero-shot voice cloning reference audio (audio mediaId or workspace-relative path). Must be paired with reference_text."),
+          reference_text: z.string().min(1).optional().describe("Exact transcript spoken in reference_audio. Must be paired with reference_audio."),
+          model: z.string().optional().describe("Optional model ID; defaults to the configured/discovered speech or sound model."),
+          seconds: z.number().min(1).optional().describe("Length in seconds. Omit to let the model end it naturally."),
           steps: z.number().int().min(1).optional().describe("Optional inference step count."),
-          guidance_scale: z.number().min(0).optional().describe("Optional guidance scale."),
+          guidance_scale: z.number().min(1).max(30).optional().describe("Optional guidance scale (1 to 30)."),
           seed: z.number().int().optional().describe("Optional integer seed for reproducibility."),
-          save_to: z.string().optional().describe("Relative workspace path to save the sound, such as music/song.wav; will not overwrite existing files."),
+          save_to: z.string().optional().describe("Relative workspace path to save the sound, such as music/song.wav or audio/greeting.wav; will not overwrite existing files."),
           resume: z.boolean().optional().describe("When true (default), Mirador messages you when the sound finishes or fails. Set false to update only the canvas."),
           title: z.string().optional().describe("Optional short title for the canvas player."),
         }),
@@ -574,14 +585,43 @@ export function registerMediaTools(
         const { conversationId, conversation, workspace } = await resolveCaller(ctx);
         const refused = refuseReadOnlySave(input.save_to, conversation);
         if (refused) return refused;
+        const hasRefAudio = Boolean(input.reference_audio?.trim());
+        const hasRefText = Boolean(input.reference_text?.trim());
+        if (hasRefAudio !== hasRefText) {
+          return toolError("reference_audio and reference_text must be provided together.");
+        }
+        let voiceReferences: Array<{ mediaId: string; text: string }> | undefined;
+        let workspaceVoiceReferences: MediaWorkspaceVoiceReference[] | undefined;
+        if (hasRefAudio && hasRefText) {
+          const refAudio = input.reference_audio!.trim();
+          const refText = input.reference_text!.trim();
+          if (isExistingMediaFile(mediaGen, refAudio)) {
+            voiceReferences = [{ mediaId: refAudio, text: refText }];
+          } else {
+            workspaceVoiceReferences = [{ workspacePath: refAudio, text: refText }];
+          }
+        }
+        const inferredMode =
+          input.mode ??
+          (!input.prompt?.trim() ||
+          input.voice?.trim() ||
+          input.language?.trim() ||
+          input.split_granularity !== undefined ||
+          hasRefAudio
+            ? "speech"
+            : undefined);
         const resume = input.resume ?? true;
         try {
           const gen = await mediaGen.startGeneration(
             {
               kind: "audio",
-              mode: "t2a",
+              mode: inferredMode,
               prompt: input.prompt,
               lyrics: input.lyrics,
+              voice: input.voice,
+              language: input.language,
+              splitGranularity: input.split_granularity,
+              voiceReferences,
               model: input.model,
               seconds: input.seconds,
               steps: input.steps,
@@ -594,11 +634,12 @@ export function registerMediaTools(
               workspaceId: workspace?.id,
               resume,
             },
-            { workspace, conversation },
+            { workspace, conversation, workspaceVoiceReferences },
           );
+          const noun = gen.mode === "speech" ? "Speech" : "Sound";
           const text = resume
-            ? `Sound generation started (mediaId ${gen.id}, model ${gen.model}) and is showing progress on the canvas. Mirador will message you when it finishes. End your turn now unless you have independent work.`
-            : `Sound generation started (mediaId ${gen.id}, model ${gen.model}) and is showing progress on the canvas. Mirador will update the canvas when it finishes without messaging you.`;
+            ? `${noun} generation started (mediaId ${gen.id}, model ${gen.model}) and is showing progress on the canvas. Mirador will message you when it finishes. End your turn now unless you have independent work.`
+            : `${noun} generation started (mediaId ${gen.id}, model ${gen.model}) and is showing progress on the canvas. Mirador will update the canvas when it finishes without messaging you.`;
           return { content: [{ type: "text" as const, text }] };
         } catch (error) {
           return toolError(errorText(error));

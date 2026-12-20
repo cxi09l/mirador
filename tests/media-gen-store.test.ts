@@ -96,6 +96,7 @@ describe("Store media generation settings and records", () => {
       defaultVideoModel: "veo-2",
       defaultVideoUpscaleModel: "flashvsr-plus",
       defaultAudioModel: "minimax-music3",
+      defaultSpeechModel: "ming-3.0-tts",
     };
     store.saveMediaGenSettings(saved);
     expect(store.mediaGenSettings()).toEqual(saved);
@@ -147,6 +148,7 @@ describe("Store media generation settings and records", () => {
       defaultVideoModel: "vid-model",
       defaultVideoUpscaleModel: "video-upscale-model",
       defaultAudioModel: "music-model",
+      defaultSpeechModel: "speech-model",
     });
 
     const exported = exportOf(store);
@@ -159,6 +161,7 @@ describe("Store media generation settings and records", () => {
       defaultVideoModel: "vid-model",
       defaultVideoUpscaleModel: "video-upscale-model",
       defaultAudioModel: "music-model",
+      defaultSpeechModel: "speech-model",
     });
 
     const withSecrets = exportOf(store, { includeSecrets: true });
@@ -176,6 +179,7 @@ describe("Store media generation settings and records", () => {
       defaultVideoModel: "",
       defaultVideoUpscaleModel: "",
       defaultAudioModel: "",
+      defaultSpeechModel: "",
     });
     await bringInAll(
       importInto(target),
@@ -190,6 +194,7 @@ describe("Store media generation settings and records", () => {
             defaultVideoModel: "vid-model",
             defaultVideoUpscaleModel: "video-upscale-model",
             defaultAudioModel: "music-model",
+            defaultSpeechModel: "speech-model",
           },
         },
       }),
@@ -203,6 +208,7 @@ describe("Store media generation settings and records", () => {
       defaultVideoModel: "vid-model",
       defaultVideoUpscaleModel: "video-upscale-model",
       defaultAudioModel: "music-model",
+      defaultSpeechModel: "speech-model",
     });
 
     const older = setupStore();
@@ -220,6 +226,7 @@ describe("Store media generation settings and records", () => {
       }),
     );
     expect(older.mediaGenSettings().defaultAudioModel).toBe("");
+    expect(older.mediaGenSettings().defaultSpeechModel).toBe("");
     expect(older.mediaGenSettings().defaultImageUpscaleModel).toBe("");
     expect(older.mediaGenSettings().defaultMaskModel).toBe("");
     expect(older.mediaGenSettings().defaultVideoUpscaleModel).toBe("");

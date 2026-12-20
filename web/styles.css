@@ -20420,6 +20420,46 @@ button.shared-badge.has-waiting {
   width: 110px;
 }
 
+.media-studio-voice-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.media-studio-voice-refs {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.media-studio-voice-ref-card {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--bg-elevated, var(--bg));
+}
+
+.media-studio-voice-ref-transcript {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 12px;
+}
+
+.media-studio-voice-ref-transcript input {
+  width: 100%;
+  box-sizing: border-box;
+}
+
+.media-studio-voice-ref-actions {
+  display: flex;
+  justify-content: flex-end;
+}
+
 .media-studio-picker-tile.text-tile {
   aspect-ratio: auto;
   padding: 6px;

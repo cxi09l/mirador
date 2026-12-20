@@ -13,6 +13,8 @@ import {
   mediaImageGenerateAvailable,
   mediaImageMaskAvailable,
   mediaImageUpscaleAvailable,
+  mediaMusicAvailable,
+  mediaSpeechAvailable,
   mediaVideoGenerateAvailable,
   mediaVideoUpscaleAvailable,
   mediaVideoUsesKeyframes,
@@ -21,6 +23,8 @@ import {
   modelsForImageMask,
   modelsForImageUpscale,
   modelsForMediaKind,
+  modelsForMusic,
+  modelsForSpeech,
   modelsForVideoGenerate,
   modelsForVideoI2v,
   modelsForVideoUpscale,
@@ -33,6 +37,7 @@ import {
   type MediaModelsSnapshot,
   type MediaProviderEndpoint,
   type MediaReferenceItem,
+  type MediaSplitGranularity,
 } from "../shared/media-gen.ts";
 import { HostProblemError } from "../shared/host-problems.ts";
 import type { Conversation, Workspace } from "../shared/model.ts";
@@ -58,6 +63,7 @@ import {
   generateOpenAIImage,
   getGeminiVideoJob,
   getOpenAIVideoJob,
+  listOpenAIAudioVoices,
   maskOpenAIImage,
   MAX_MEDIA_AUDIO_BYTES,
   MAX_MEDIA_IMAGE_BYTES,
@@ -67,6 +73,7 @@ import {
   upscaleOpenAIVideo,
   type DetectedMediaFormat,
   type MediaBinaryAsset,
+  type OpenAIAudioVoiceReference,
 } from "./media-gen-client.ts";
 import { openRegularFile } from "./shown-files.ts";
 import type { Store } from "./store.ts";
@@ -77,6 +84,7 @@ export const MAX_UPLOADED_IMAGE_REF_BYTES = 20 * 1024 * 1024;
 export const MAX_MEDIA_LIBRARY_IMAGE_REF_BYTES = 100 * 1024 * 1024;
 export const MAX_UPLOADED_VIDEO_REF_BYTES = 100 * 1024 * 1024;
 export const MAX_UPLOADED_AUDIO_REF_BYTES = 50 * 1024 * 1024;
+export const MAX_VOICE_REFERENCES = 8;
 const REF_TTL_MS = 2 * 60 * 60 * 1000;
 const MAX_TRANSIENT_POLL_ERRORS = 5;
 const THUMB_EXTENSIONS: readonly { ext: string; mimeType: string }[] = [
@@ -166,6 +174,7 @@ function generationModeOf(kind: MediaKind, requested: MediaGenerationMode | unde
     case "video":
       return requested === "i2v" || startsFromImage ? "i2v" : "t2v";
     case "audio":
+      if (requested === "speech" || requested === "music") return requested;
       return "t2a";
   }
 }
@@ -188,6 +197,8 @@ export interface MediaAvailability {
   video: boolean;
   videoUpscale: boolean;
   audio: boolean;
+  speech: boolean;
+  music: boolean;
   imageModels: DiscoveredMediaModel[];
   imageUpscaleModels: DiscoveredMediaModel[];
   imageMaskModels: DiscoveredMediaModel[];
@@ -198,6 +209,11 @@ export interface MediaAvailability {
 
 export type MediaWorkspaceReferenceItem = MediaReferenceItem | { workspacePath: string };
 
+export interface MediaWorkspaceVoiceReference {
+  workspacePath: string;
+  text: string;
+}
+
 export interface MediaGenerationContext {
   workspace?: Workspace;
   conversation?: Conversation;
@@ -205,6 +221,7 @@ export interface MediaGenerationContext {
   workspaceVideoPath?: string;
   workspaceVideoPaths?: string[];
   workspaceAudioPaths?: string[];
+  workspaceVoiceReferences?: MediaWorkspaceVoiceReference[];
   orderedWorkspaceImageRefs?: MediaWorkspaceReferenceItem[];
   orderedWorkspaceVideoRefs?: MediaWorkspaceReferenceItem[];
   orderedWorkspaceAudioRefs?: MediaWorkspaceReferenceItem[];
@@ -250,6 +267,8 @@ const isTransientPollError = (error: unknown): boolean => {
 
 const escapes = (relativePath: string) => relativePath === ".." || relativePath.startsWith(`..${sep}`) || isAbsolute(relativePath);
 
+const VALID_SPLIT_GRANULARITIES = new Set<MediaSplitGranularity>(["none", "sentence", "clause"]);
+
 function decodeImageDataUrl(dataUrl: string, label: string): MediaBinaryAsset {
   const match = /^data:image\/[a-z0-9.+-]+;base64,([\s\S]+)$/i.exec(dataUrl.trim());
   if (!match) throw new Error(`${label} must be a base64 image data URL.`);
@@ -259,6 +278,22 @@ function decodeImageDataUrl(dataUrl: string, label: string): MediaBinaryAsset {
   }
   const detected = detectImageFormat(bytes);
   if (!detected) throw new Error(`${label} is not a supported image format (PNG, JPEG, WebP, or GIF).`);
+  return { bytes, mimeType: detected.mimeType, ext: detected.ext };
+}
+
+function decodeAudioDataUrl(dataUrl: string, label: string): MediaBinaryAsset {
+  const match = /^data:audio\/[a-z0-9.+-]+;base64,([\s\S]+)$/i.exec(dataUrl.trim());
+  if (!match) throw new Error(`${label} must be a base64 audio data URL.`);
+  const rawBase64 = match[1]!.replace(/\s+/g, "");
+  if (rawBase64.length * 0.75 > MAX_UPLOADED_AUDIO_REF_BYTES) {
+    throw new Error(`${label} exceeds the ${Math.round(MAX_UPLOADED_AUDIO_REF_BYTES / (1024 * 1024))} MB limit.`);
+  }
+  const bytes = new Uint8Array(Buffer.from(rawBase64, "base64"));
+  if (bytes.byteLength > MAX_UPLOADED_AUDIO_REF_BYTES) {
+    throw new Error(`${label} exceeds the ${Math.round(MAX_UPLOADED_AUDIO_REF_BYTES / (1024 * 1024))} MB limit.`);
+  }
+  const detected = detectAudioFormat(bytes);
+  if (!detected) throw new Error(`${label} is not a supported audio format (WAV, MP3, OGG, or FLAC).`);
   return { bytes, mimeType: detected.mimeType, ext: detected.ext };
 }
 
@@ -351,6 +386,8 @@ export class MediaGenService {
         video: false,
         videoUpscale: false,
         audio: false,
+        speech: false,
+        music: false,
         imageModels: [],
         imageUpscaleModels: [],
         imageMaskModels: [],
@@ -373,6 +410,8 @@ export class MediaGenService {
     const video = mediaVideoGenerateAvailable(settings, snapshot);
     const videoUpscale = mediaVideoUpscaleAvailable(settings, snapshot);
 
+    const speech = mediaSpeechAvailable(settings, snapshot);
+    const music = mediaMusicAvailable(settings, snapshot);
     const audio = mediaAudioAvailable(settings, snapshot);
 
     return {
@@ -383,6 +422,8 @@ export class MediaGenService {
       video,
       videoUpscale,
       audio,
+      speech,
+      music,
       imageModels,
       imageUpscaleModels,
       imageMaskModels,
@@ -443,6 +484,20 @@ export class MediaGenService {
     return snapshot;
   }
 
+  async listAudioVoices(model?: string): Promise<{ model: string; voices: string[] }> {
+    const settings = this.settings();
+    const { endpoint } = this.resolveEndpoint(settings, "audio");
+    const speechModels = modelsForSpeech(settings, this.modelsSnapshot);
+    const targetModel =
+      model?.trim() ||
+      settings.defaultSpeechModel.trim() ||
+      speechModels.find((entry) => entry.capabilities.audioVoiceLibrary === true)?.id ||
+      speechModels[0]?.id ||
+      "";
+    const voices = await listOpenAIAudioVoices(endpoint, targetModel, { forbiddenPorts: this.forbiddenPorts });
+    return { model: targetModel, voices };
+  }
+
   async refreshModelsIfConfigured(): Promise<MediaModelsSnapshot | null> {
     if (!isMediaGenConfigured(this.settings())) return null;
     const snapshot = await this.discoverModels();
@@ -497,11 +552,12 @@ export class MediaGenService {
   async startGeneration(input: MediaGenerateInput, context: MediaGenerationContext = {}): Promise<MediaGeneration> {
     const isVideoUpscaleMode = input.kind === "video" && input.mode === "upscale_video";
     const isImageFilterMode = input.kind === "image" && (input.mode === "upscale_image" || input.mode === "mask");
+    const isAudioKind = input.kind === "audio";
     const isFilterMode = isImageFilterMode || isVideoUpscaleMode;
     const prompt = (input.prompt ?? "").trim();
-    if (!isFilterMode && !prompt) throw new Error("Prompt cannot be empty.");
+    if (!isFilterMode && !isAudioKind && !prompt) throw new Error("Prompt cannot be empty.");
     const lyrics = input.lyrics?.trim() ?? "";
-    if (input.kind === "audio" && !lyrics) throw new Error("Lyrics, or the words to speak, cannot be empty.");
+    if (isAudioKind && !lyrics) throw new Error("Lyrics, or the words to speak, cannot be empty.");
 
     const settings = this.settings();
     const { endpoint, source } = this.resolveEndpoint(settings, input.kind, isVideoUpscaleMode ? "upscale_video" : input.mode);
@@ -684,9 +740,48 @@ export class MediaGenService {
         input.lastFrameDataUrl ||
         context.lastFrameWorkspacePath,
     );
-    const mode = generationModeOf(input.kind, input.mode, input.kind === "video" ? hasVideoKeyframe : hasAnyImageRef);
-    const model = this.resolveModel(settings, input.kind, source, mode, input.model);
+    const initialMode = generationModeOf(input.kind, input.mode, input.kind === "video" ? hasVideoKeyframe : hasAnyImageRef);
+    const model = this.resolveModel(settings, input.kind, source, initialMode, input.model);
     const discoveredModel = this.findDiscoveredModel(model, endpoint.provider, source);
+    const mode: MediaGenerationMode =
+      input.kind === "audio" && !input.mode && discoveredModel?.capabilities.audioKind === "speech" ? "speech" : initialMode;
+
+    if (input.kind === "audio") {
+      const hasSpeechOnlyField = Boolean(
+        input.voice?.trim() ||
+          input.language?.trim() ||
+          input.splitGranularity !== undefined ||
+          (input.voiceReferences?.length ?? 0) > 0 ||
+          (context.workspaceVoiceReferences?.length ?? 0) > 0,
+      );
+      if (hasSpeechOnlyField && (mode === "music" || discoveredModel?.capabilities.audioKind === "music")) {
+        throw new Error(`Speech-only options (voice, language, split granularity, reference voices) cannot be used with music generation or model ${model}.`);
+      }
+      if (discoveredModel?.capabilities.audioInstructions === false && prompt) {
+        throw new Error(`Model ${model} does not accept voice instructions.`);
+      }
+      const instructionsRequired =
+        discoveredModel?.capabilities.audioInstructionsRequired === true ||
+        (mode !== "speech" && discoveredModel?.capabilities.audioInstructionsRequired !== false);
+      if (instructionsRequired && !prompt) {
+        throw new Error(mode === "speech" ? `Model ${model} requires voice instructions.` : "Prompt cannot be empty.");
+      }
+      if (input.seconds !== undefined) {
+        if (typeof input.seconds !== "number" || !Number.isFinite(input.seconds) || input.seconds <= 0) {
+          throw new Error("Audio duration must be a positive number of seconds.");
+        }
+        const maxSeconds = discoveredModel?.capabilities.audioMaxSeconds;
+        if (maxSeconds !== undefined && input.seconds > maxSeconds) {
+          throw new Error(`Model ${model} supports audio up to ${maxSeconds} seconds.`);
+        }
+      }
+      if (input.guidanceScale !== undefined && (!Number.isFinite(input.guidanceScale) || input.guidanceScale < 1 || input.guidanceScale > 30)) {
+        throw new Error("Audio guidance scale must be between 1 and 30.");
+      }
+      if (input.splitGranularity !== undefined && !VALID_SPLIT_GRANULARITIES.has(input.splitGranularity)) {
+        throw new Error('Split granularity must be "none", "sentence", or "clause".');
+      }
+    }
 
     const fixedSteps =
       input.kind === "image"
@@ -915,8 +1010,46 @@ export class MediaGenService {
       lastFrame = await this.loadWorkspaceImage(workspace, conversation, context.lastFrameWorkspacePath);
     }
 
+    const voiceReferences: OpenAIAudioVoiceReference[] = [];
+    if (input.kind === "audio") {
+      const requestedVoiceRefs = input.voiceReferences ?? [];
+      const workspaceVoiceRefs = context.workspaceVoiceReferences ?? [];
+      const totalVoiceRefs = requestedVoiceRefs.length + workspaceVoiceRefs.length;
+      const maxAudioRefs = discoveredModel?.capabilities.audioMaxReferences ?? MAX_VOICE_REFERENCES;
+      if (totalVoiceRefs > maxAudioRefs) {
+        if (maxAudioRefs === 0) {
+          throw new Error(`Model ${model} does not support reference voices.`);
+        }
+        throw new Error(`Model ${model} accepts at most ${maxAudioRefs} reference ${maxAudioRefs === 1 ? "voice" : "voices"}.`);
+      }
+      for (const ref of requestedVoiceRefs) {
+        const text = ref.text.trim();
+        if (!text) throw new Error("Each reference voice requires a non-empty transcript.");
+        const sources = [ref.mediaId, ref.uploadId, ref.dataUrl].filter(Boolean).length;
+        if (sources !== 1) {
+          throw new Error("Each reference voice must specify exactly one audio source.");
+        }
+        if (ref.mediaId) {
+          voiceReferences.push({ audio: (await this.loadMediaAsset(ref.mediaId, "audio")).asset, text });
+        } else if (ref.uploadId) {
+          voiceReferences.push({ audio: await this.loadUploadedReference(ref.uploadId, "audio"), text });
+        } else {
+          voiceReferences.push({ audio: decodeAudioDataUrl(ref.dataUrl!, "Reference voice"), text });
+        }
+      }
+      for (const ref of workspaceVoiceRefs) {
+        const text = ref.text.trim();
+        if (!text) throw new Error("Each reference voice requires a non-empty transcript.");
+        if (!workspace) throw new Error("A workspace is required when referencing workspace voice files.");
+        voiceReferences.push({ audio: await this.loadWorkspaceAsset(workspace, conversation, ref.workspacePath, "audio"), text });
+      }
+    }
+
     const id = crypto.randomUUID().replaceAll("-", "");
     const now = Date.now();
+    const audioVoice = input.kind === "audio" ? input.voice?.trim() || undefined : undefined;
+    const audioLanguage = input.kind === "audio" ? input.language?.trim() || undefined : undefined;
+    const audioSplit = input.kind === "audio" ? input.splitGranularity : undefined;
     let gen: MediaGeneration = {
       id,
       kind: input.kind,
@@ -925,6 +1058,9 @@ export class MediaGenService {
       progressText: null,
       prompt,
       ...(input.kind === "audio" && { lyrics }),
+      ...(audioVoice !== undefined && { voice: audioVoice }),
+      ...(audioLanguage !== undefined && { language: audioLanguage }),
+      ...(audioSplit !== undefined && { splitGranularity: audioSplit }),
       negativePrompt: input.negativePrompt?.trim() || null,
       model,
       provider: endpoint.provider,
@@ -978,6 +1114,7 @@ export class MediaGenService {
           referenceVideos,
           referenceAudios,
           guideAudio,
+          voiceReferences,
         },
       ),
     );
@@ -1183,6 +1320,7 @@ export class MediaGenService {
       referenceVideos: MediaBinaryAsset[];
       referenceAudios: MediaBinaryAsset[];
       guideAudio: MediaBinaryAsset | undefined;
+      voiceReferences: OpenAIAudioVoiceReference[];
     },
   ): Promise<MediaGeneration> {
     switch (gen.kind) {
@@ -1198,11 +1336,15 @@ export class MediaGenService {
           guideAudio: videoExtras.guideAudio,
         });
       case "audio":
-        return this.runAudioGeneration(gen, endpoint);
+        return this.runAudioGeneration(gen, endpoint, videoExtras.voiceReferences);
     }
   }
 
-  private async runAudioGeneration(initial: MediaGeneration, endpoint: MediaProviderEndpoint): Promise<MediaGeneration> {
+  private async runAudioGeneration(
+    initial: MediaGeneration,
+    endpoint: MediaProviderEndpoint,
+    voiceReferences: OpenAIAudioVoiceReference[] = [],
+  ): Promise<MediaGeneration> {
     const controller = new AbortController();
     this.activeControllers.set(initial.id, controller);
     const requestedSeconds = typeof initial.seconds === "number" ? initial.seconds : null;
@@ -1220,8 +1362,12 @@ export class MediaGenService {
         endpoint,
         {
           model: initial.model,
-          description: initial.prompt,
+          ...(initial.prompt.trim() && { description: initial.prompt.trim() }),
           lyrics: initial.lyrics ?? "",
+          ...(initial.voice && { voice: initial.voice }),
+          ...(initial.language && { language: initial.language }),
+          ...(initial.splitGranularity && { splitGranularity: initial.splitGranularity }),
+          ...(voiceReferences.length > 0 && { references: voiceReferences }),
           seconds: requestedSeconds ?? undefined,
           steps: initial.steps ?? undefined,
           guidanceScale: initial.guidanceScale ?? undefined,
@@ -1261,6 +1407,7 @@ export class MediaGenService {
       if (!latest || latest.state === "cancelled" || (this.stopped && controller.signal.aborted)) return latest ?? initial;
       return this.failGeneration(latest, errorText(error));
     } finally {
+      voiceReferences.length = 0;
       this.activeControllers.delete(initial.id);
     }
   }
@@ -1823,19 +1970,40 @@ export class MediaGenService {
       if (upscalers.length > 0) return upscalers[0]!.id;
       throw new Error("No video upscaling model is configured or discovered.");
     }
+    if (kind === "audio") {
+      if (mode === "speech") {
+        const speechDefault = settings.defaultSpeechModel.trim();
+        if (speechDefault) return speechDefault;
+        const speechModels = modelsForSpeech(settings, this.modelsSnapshot);
+        if (speechModels.length > 0) return speechModels[0]!.id;
+        throw new Error("No speech generation model is configured or discovered.");
+      }
+      if (mode === "music") {
+        const audioDefault = settings.defaultAudioModel.trim();
+        if (audioDefault) return audioDefault;
+        const musicModels = modelsForMusic(settings, this.modelsSnapshot);
+        if (musicModels.length > 0) return musicModels[0]!.id;
+        throw new Error("No music generation model is configured or discovered.");
+      }
+      const audioDefault = settings.defaultAudioModel.trim();
+      if (audioDefault) return audioDefault;
+      const musicModels = modelsForMusic(settings, this.modelsSnapshot);
+      if (musicModels.length > 0) return musicModels[0]!.id;
+      const speechDefault = settings.defaultSpeechModel.trim();
+      if (speechDefault) return speechDefault;
+      const audioModels = (this.modelsSnapshot?.models ?? []).filter((model) => model.source === source && model.kinds.includes("audio"));
+      if (audioModels.length > 0) return audioModels[0]!.id;
+      throw new Error("No sound generation model is configured or discovered.");
+    }
     const configuredDefault = defaultMediaModel(settings, kind);
     const discovered =
       kind === "image"
         ? modelsForImageGenerate(settings, this.modelsSnapshot)
-        : kind === "video"
-          ? modelsForVideoGenerate(settings, this.modelsSnapshot)
-          : (this.modelsSnapshot?.models ?? []).filter((model) => model.source === source && model.kinds.includes(kind));
+        : modelsForVideoGenerate(settings, this.modelsSnapshot);
     const capable =
       kind === "image"
         ? modelsForImageEdit(settings, this.modelsSnapshot)
-        : kind === "video"
-          ? modelsForVideoI2v(settings, this.modelsSnapshot)
-          : discovered;
+        : modelsForVideoI2v(settings, this.modelsSnapshot);
     const needsReference = mode === "edit" || mode === "i2v";
     if (needsReference) {
       const defaultIsDiscovered = discovered.some((model) => model.id === configuredDefault);
@@ -1848,7 +2016,7 @@ export class MediaGenService {
     }
     const firstMatch = discovered[0];
     if (firstMatch) return firstMatch.id;
-    throw new Error(`No ${kind === "audio" ? "sound" : kind} generation model is configured or discovered.`);
+    throw new Error(`No ${kind} generation model is configured or discovered.`);
   }
 
   private findDiscoveredModel(modelId: string, provider: MediaProviderEndpoint["provider"], source: "shared" | "video"): DiscoveredMediaModel | undefined {
@@ -1978,7 +2146,7 @@ export class MediaGenService {
   }
 
   private availabilityKey(availability: MediaAvailability): string {
-    return `${availability.configured ? 1 : 0}:${availability.image ? 1 : 0}:${availability.imageUpscale ? 1 : 0}:${availability.imageMask ? 1 : 0}:${availability.video ? 1 : 0}:${availability.videoUpscale ? 1 : 0}:${availability.audio ? 1 : 0}`;
+    return `${availability.configured ? 1 : 0}:${availability.image ? 1 : 0}:${availability.imageUpscale ? 1 : 0}:${availability.imageMask ? 1 : 0}:${availability.video ? 1 : 0}:${availability.videoUpscale ? 1 : 0}:${availability.audio ? 1 : 0}:${availability.speech ? 1 : 0}:${availability.music ? 1 : 0}`;
   }
 
   private emitAvailabilityIfChanged(): void {

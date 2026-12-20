@@ -6,13 +6,15 @@ import {
   IMAGE_COMMAND,
   isMediaGenConfigured,
   MASK_COMMAND,
-  mediaAudioAvailable,
   mediaImageGenerateAvailable,
   mediaImageMaskAvailable,
   mediaImageUpscaleAvailable,
+  mediaMusicAvailable,
+  mediaSpeechAvailable,
   mediaVideoGenerateAvailable,
   mediaVideoUpscaleAvailable,
   SOUND_COMMAND,
+  SPEECH_COMMAND,
   UPSCALE_COMMAND,
   VIDEO_COMMAND,
   type MediaGenSettings,
@@ -89,7 +91,13 @@ export const soundSlashCommand: SlashCommand = {
   hint: "description, then lyrics",
 };
 
-const MEDIA_COMMAND_NAMES = new Set([IMAGE_COMMAND, UPSCALE_COMMAND, MASK_COMMAND, VIDEO_COMMAND, SOUND_COMMAND]);
+export const speechSlashCommand: SlashCommand = {
+  name: SPEECH_COMMAND,
+  description: "Synthesize speech on the canvas",
+  hint: "[voice=...] [lang=...] text",
+};
+
+const MEDIA_COMMAND_NAMES = new Set([IMAGE_COMMAND, UPSCALE_COMMAND, MASK_COMMAND, VIDEO_COMMAND, SOUND_COMMAND, SPEECH_COMMAND]);
 
 const inPageLanguage = (command: SlashCommand) => ({ ...command, description: t.chat.slashCommandDescriptions[command.name] ?? command.description });
 
@@ -112,7 +120,8 @@ const mediaSlashCommandsFor = (settings?: MediaGenSettings, models?: MediaModels
   }
   if (mediaImageMaskAvailable(settings, models)) list.push(inPageLanguage(maskSlashCommand));
   if (mediaVideoGenerateAvailable(settings, models)) list.push(inPageLanguage(videoSlashCommand));
-  if (mediaAudioAvailable(settings, models)) list.push(inPageLanguage(soundSlashCommand));
+  if (mediaSpeechAvailable(settings, models)) list.push(inPageLanguage(speechSlashCommand));
+  if (mediaMusicAvailable(settings, models)) list.push(inPageLanguage(soundSlashCommand));
   return list;
 };
 

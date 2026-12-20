@@ -3421,6 +3421,16 @@ export function startServer(services: HostServices) {
           })
           .catch((error) => reply({ type: "error", requestId: message.requestId, ...failure(error) }));
       }
+      case "media.audio.voices": {
+        const requestedModel = message.model?.trim() ?? "";
+        if (!mediaGen) {
+          return reply({ type: "media.audio.voices", requestId: message.requestId, model: requestedModel, voices: [], error: "Media generation is not enabled on this host." });
+        }
+        return void mediaGen
+          .listAudioVoices(message.model)
+          .then(({ model, voices }) => reply({ type: "media.audio.voices", requestId: message.requestId, model, voices }))
+          .catch((error) => reply({ type: "media.audio.voices", requestId: message.requestId, model: requestedModel, voices: [], error: errorMessage(error) }));
+      }
       case "media.list":
         return reply({ type: "media.list", requestId: message.requestId, generations: store.listMediaGenerations({ limit: message.limit, kind: message.kind }) });
       case "media.generate": {

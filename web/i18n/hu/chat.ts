@@ -347,6 +347,7 @@ export const chat: Messages["chat"] = {
     mask: "Alany kivágása vagy maszk készítése csatolt képből: /mask [bg=transparent|auto]",
     video: "Videó generálása a vásznon: /video leírás",
     sound: "Dal készítése a vásznon: /sound leírás, a következő sorokban a dalszöveg",
+    speech: "Beszéd létrehozása a vásznon: /speech [voice=...] [lang=...] szöveg",
     plugin: "Bővítmények telepítése, engedélyezése és letiltása egy terminállapon",
     hooks: "A parancsok, amelyeket a Claude Code az ágens körül futtat: megnézheted és módosíthatod egy terminállapon",
     permissions: "Mit tehet az ágens kérdezés nélkül: megnézheted és módosíthatod egy terminállapon",
@@ -368,7 +369,9 @@ export const chat: Messages["chat"] = {
     needsAttachedImage: "Csatolj egy képet ehhez a parancshoz, vagy futtasd argumentumok nélkül a Média Stúdió megnyitásához.",
     emptyPrompt: "Adj meg egy leírást a parancs után, vagy futtasd argumentumok nélkül a Média Stúdió megnyitásához.",
     noSoundServer: "A hanghoz OpenAI-kompatibilis médiaszerver és hangmodell kell. Állíts be egyet a Beállítások > Média menüpontban.",
+    noSpeechServer: "A beszédhez OpenAI-kompatibilis médiaszerver és beszédmodell kell. Állíts be egyet a Beállítások > Média menüpontban.",
     emptyLyrics: "A leírás utáni sorokba írd a dalszöveget vagy a kimondandó szöveget.",
+    emptySpeechText: "Írd be a kimondandó szöveget a /speech parancs után, vagy futtasd argumentumok nélkül a Média Stúdió megnyitásához.",
   },
   duration: {
     seconds: (seconds) => `${seconds} mp`,

@@ -751,6 +751,7 @@ export function personView(
     "voice.engine": HIDDEN,
     "media.settings": HIDDEN,
     "media.models": HIDDEN,
+    "media.audio.voices": HIDDEN,
     "media.list": HIDDEN,
     "media.update": HIDDEN,
     "media.preview": HIDDEN,
