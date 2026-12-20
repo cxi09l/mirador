@@ -615,6 +615,52 @@ test.describe.serial("Media generation workflows", () => {
     await expectImageLoaded(canvasMedia.locator("img.media-canvas-image"));
     await expect(page.locator(".timeline:visible .message.user")).toHaveCount(0);
 
+    const splitter = canvasMedia.getByRole("separator", { name: "Resize media and details" });
+    await expect(splitter).toBeVisible();
+    const stage = canvasMedia.locator(".media-canvas-stage");
+    const details = canvasMedia.locator(".media-canvas-details");
+    const beforeStage = (await stage.boundingBox())!;
+    const beforeDetails = (await details.boundingBox())!;
+
+    // Pressing ArrowDown from the auto layout must never shrink the stage.
+    await splitter.focus();
+    await page.keyboard.press("ArrowDown");
+    await expect.poll(async () => (await stage.boundingBox())!.height).toBeGreaterThanOrEqual(beforeStage.height - 1);
+    await splitter.dblclick();
+
+    const splitterBox = (await splitter.boundingBox())!;
+    const startX = splitterBox.x + splitterBox.width / 2;
+    const startY = splitterBox.y + splitterBox.height / 2;
+    const targetY = startY - 180;
+    await page.mouse.move(startX, startY);
+    await page.mouse.down();
+    await page.mouse.move(startX, targetY, { steps: 10 });
+    await page.mouse.up();
+
+    await expect
+      .poll(async () => {
+        const box = (await splitter.boundingBox())!;
+        return Math.abs(box.y + box.height / 2 - targetY);
+      })
+      .toBeLessThan(5);
+    await expect.poll(async () => (await stage.boundingBox())!.height).toBeLessThan(beforeStage.height - 150);
+    await expect.poll(async () => (await details.boundingBox())!.height).toBeGreaterThan(beforeDetails.height + 150);
+
+    const draggedStage = (await stage.boundingBox())!;
+    await splitter.focus();
+    await page.keyboard.press("ArrowDown");
+    await expect.poll(async () => (await stage.boundingBox())!.height).toBeGreaterThan(draggedStage.height + 5);
+    const resizedStage = (await stage.boundingBox())!;
+
+    await page.reload();
+    await expect(canvasMedia).toBeVisible({ timeout: 20_000 });
+    await expect(canvasMedia).toHaveAttribute("data-media-state", "ready", { timeout: 20_000 });
+    await expect.poll(async () => Math.abs((await stage.boundingBox())!.height - resizedStage.height)).toBeLessThan(5);
+
+    await splitter.dblclick();
+    await expect.poll(async () => (await stage.boundingBox())!.height).toBeGreaterThan(resizedStage.height + 60);
+    expect(await page.evaluate(() => localStorage.getItem("mirador-media-stage-share"))).toBeNull();
+
     // Submit bare /video -> opens Canvas Media Studio tab in Video mode.
     await composer.fill("/video");
     await composer.press("Enter");
@@ -684,6 +730,12 @@ test.describe.serial("Media generation workflows", () => {
     await expect(player).toBeVisible();
     await expect.poll(() => player.evaluate((el) => (el as HTMLAudioElement).duration)).toBeCloseTo(0.5, 1);
     await expect(song.getByRole("button", { name: "Attach to chat" })).toHaveCount(0);
+    await expect(song.getByRole("separator")).toHaveCount(0);
+    const songBox = (await song.boundingBox())!;
+    const songStageBox = (await song.locator(".media-canvas-stage").boundingBox())!;
+    expect(songStageBox.height).toBeLessThan(140);
+    expect(songStageBox.height / songBox.height).toBeLessThan(0.25);
+    expect(await song.locator(".media-canvas-lyrics").evaluate((el) => getComputedStyle(el).maxHeight)).toBe("none");
 
     await composer.fill("/sound");
     await composer.press("Enter");
@@ -699,6 +751,8 @@ test.describe.serial("Media generation workflows", () => {
     await expect(studio.locator(".media-studio-gallery .media-studio-tile[title='A calm lullaby']")).toHaveCount(1);
     await expect(stage).toHaveAttribute("data-media-state", "ready", { timeout: 20_000 });
     await expect(stage.locator(".media-canvas-lyrics")).toHaveText("Hush now");
+    const studioStageBox = (await stage.locator(".media-canvas-stage").boundingBox())!;
+    expect(studioStageBox.height).toBeLessThan(140);
 
     await stage.getByRole("button", { name: "Save to workspace" }).click();
     await stage.locator(".media-canvas-save-form input").fill("music/lullaby.wav");

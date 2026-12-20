@@ -6,6 +6,7 @@ import {
   inView,
   isPaneLayout,
   layoutFrom,
+  mediaStageShareIn,
   placement,
   sideChatHeightIn,
   sideChatWidthIn,
@@ -145,4 +146,25 @@ test("a brought agent's work drawer starts at 440 pixels, keeps a dragged width 
   expect(broughtWorkWidthIn(1200, 120)).toBe(300);
   expect(broughtWorkWidthIn(1200, 1180)).toBe(1120);
   expect(broughtWorkWidthIn(400, null)).toBe(320);
+});
+
+test("media stage share keeps stage and details minimums in normal containers", () => {
+  expect(mediaStageShareIn(600, 0.5)).toBe(0.5);
+  expect(mediaStageShareIn(600, 0.05)).toBeCloseTo(120 / 600);
+  expect(mediaStageShareIn(600, 0.95)).toBeCloseTo(1 - 96 / 600);
+});
+
+test("media stage share caps each minimum at half in tiny containers", () => {
+  expect(mediaStageShareIn(200, 0.1)).toBe(0.5);
+  expect(mediaStageShareIn(200, 0.9)).toBeCloseTo(1 - 96 / 200);
+  expect(mediaStageShareIn(160, 0.1)).toBe(0.5);
+  expect(mediaStageShareIn(160, 0.9)).toBe(0.5);
+});
+
+test("media stage share falls back to [0.1, 0.9] for zero, negative, or non-finite height", () => {
+  expect(mediaStageShareIn(0, 0.5)).toBe(0.5);
+  expect(mediaStageShareIn(0, 0.02)).toBe(0.1);
+  expect(mediaStageShareIn(-100, 0.98)).toBe(0.9);
+  expect(mediaStageShareIn(Number.NaN, 0.01)).toBe(0.1);
+  expect(mediaStageShareIn(Number.POSITIVE_INFINITY, 0.99)).toBe(0.9);
 });

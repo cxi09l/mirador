@@ -369,6 +369,7 @@ export const canvas: Messages["canvas"] = {
     fileExistsReplace: "Itt már létezik fájl. Felülírod?",
     download: "Letöltés",
     openInStudio: "Megnyitás a Stúdióban",
+    resizeStage: "A média és a részletek átméretezése",
     livePreviewAlt: "Élő generálási előnézet",
     pathPlaceholder: "generated/image.png",
     autoLength: "auto hossz",

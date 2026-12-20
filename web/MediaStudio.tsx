@@ -863,7 +863,7 @@ function StageViewer({
   if (generation.seed !== null) chips.push(`${words.seed} ${generation.seed}`);
 
   return (
-    <div className="media-studio-stage-card" data-media-generation-id={generation.id} data-media-state={generation.state}>
+    <div className="media-studio-stage-card" data-media-generation-id={generation.id} data-media-kind={generation.kind} data-media-state={generation.state}>
       <div className="media-canvas-stage">
         {isActive && (
           <div className="media-canvas-pending">

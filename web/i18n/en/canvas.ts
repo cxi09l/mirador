@@ -373,6 +373,7 @@ export const canvas = {
     fileExistsReplace: "A file already exists there. Replace it?",
     download: "Download",
     openInStudio: "Open in Studio",
+    resizeStage: "Resize media and details",
     livePreviewAlt: "Live generation preview",
     pathPlaceholder: "generated/image.png",
     autoLength: "auto length",

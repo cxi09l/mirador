@@ -365,6 +365,7 @@ export const canvas: Messages["canvas"] = {
     fileExistsReplace: "该路径已存在文件，要替换吗？",
     download: "下载",
     openInStudio: "在工作室中打开",
+    resizeStage: "调整媒体与详情大小",
     livePreviewAlt: "实时生成预览",
     pathPlaceholder: "generated/image.png",
     autoLength: "自动时长",

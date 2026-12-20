@@ -177,3 +177,16 @@ export const MIN_BROUGHT_WORK_MARGIN = 80;
 /** The brought agent's work drawer over an invited room: as last dragged, else 440 px while leaving room on the left. */
 export const broughtWorkWidthIn = (boxWidth: number, dragged: number | null) =>
   sharedAlong(boxWidth, dragged ?? DEFAULT_BROUGHT_WORK_WIDTH, MIN_BROUGHT_WORK_WIDTH, MIN_BROUGHT_WORK_MARGIN);
+
+export const MIN_MEDIA_STAGE_HEIGHT = 120;
+export const MIN_MEDIA_DETAILS_HEIGHT = 96;
+
+/** Clamps the media stage's share so both stage and details keep their minimums (or half when the box is small). */
+export function mediaStageShareIn(availableHeight: number, share: number): number {
+  if (!Number.isFinite(availableHeight) || !(availableHeight > 0)) {
+    return Math.min(Math.max(share, 0.1), 0.9);
+  }
+  const minStage = Math.min(MIN_MEDIA_STAGE_HEIGHT / availableHeight, 0.5);
+  const minDetails = Math.min(MIN_MEDIA_DETAILS_HEIGHT / availableHeight, 0.5);
+  return Math.min(Math.max(share, minStage), 1 - minDetails);
+}

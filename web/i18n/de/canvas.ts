@@ -378,6 +378,7 @@ export const canvas: Messages["canvas"] = {
     fileExistsReplace: "Dort gibt es bereits eine Datei. Ersetzen?",
     download: "Herunterladen",
     openInStudio: "In Studio öffnen",
+    resizeStage: "Größe von Medien und Details ändern",
     livePreviewAlt: "Live-Vorschau der Erzeugung",
     pathPlaceholder: "generated/image.png",
     autoLength: "automatische Länge",

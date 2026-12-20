@@ -21,6 +21,7 @@ const PLUGINS_SIZE_KEY = "mirador-plugins-size";
 const SIDEBAR_HIDDEN_KEY = "mirador-sidebar-hidden";
 const SIDE_CHAT_SIZE_KEY = "mirador-side-chat-size";
 const BROUGHT_WORK_WIDTH_KEY = "mirador-brought-work-width";
+const MEDIA_STAGE_SHARE_KEY = "mirador-media-stage-share";
 
 function readJson(key: string): unknown {
   try {
@@ -149,6 +150,27 @@ export function setBroughtWorkWidth(width: number | null) {
 
 /** The brought agent's work drawer width in pixels, as last dragged; null uses the default width. */
 export const useBroughtWorkWidth = () => useSyncExternalStore(subscribeToBroughtWorkWidth, () => broughtWorkWidth);
+
+const mediaStageShareValue = (value: unknown) =>
+  typeof value === "number" && Number.isFinite(value) && value > 0 && value < 1 ? value : null;
+
+let mediaStageShare = mediaStageShareValue(readJson(MEDIA_STAGE_SHARE_KEY));
+const mediaStageShareListeners = new Set<() => void>();
+
+const subscribeToMediaStageShare = (listener: () => void) => {
+  mediaStageShareListeners.add(listener);
+  return () => void mediaStageShareListeners.delete(listener);
+};
+
+export function setMediaStageShare(share: number | null) {
+  mediaStageShare = share === null ? null : mediaStageShareValue(share);
+  if (mediaStageShare === null) forget(MEDIA_STAGE_SHARE_KEY);
+  else writeJson(MEDIA_STAGE_SHARE_KEY, mediaStageShare);
+  mediaStageShareListeners.forEach((listener) => listener());
+}
+
+/** The media canvas stage's share of height, as last dragged; null uses automatic sizing. */
+export const useMediaStageShare = () => useSyncExternalStore(subscribeToMediaStageShare, () => mediaStageShare);
 
 interface DialogSize {
   width: number;

@@ -1,11 +1,16 @@
-import { useEffect, useRef, useState, type FormEvent } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type FormEvent } from "react";
 import { mediaFilenameSlug, type MediaGeneration, type MediaGenerationMode } from "../shared/media-gen.ts";
 import type { MediaCanvasItem } from "../shared/model.ts";
 import { randomId } from "../shared/random-id.ts";
 import { besideThePage, connection } from "./connection.ts";
 import { hostErrorText } from "./host-error.ts";
 import { t } from "./i18n/index.ts";
+import { MIN_MEDIA_DETAILS_HEIGHT, MIN_MEDIA_STAGE_HEIGHT, mediaStageShareIn } from "./layout.ts";
+import { setMediaStageShare, useMediaStageShare } from "./paneLayouts.ts";
+import { Splitter } from "./Splitter.tsx";
 import { attachImagesToComposer } from "./tab-handoffs.ts";
+
+const DEFAULT_MEDIA_STAGE_SHARE = 0.65;
 
 export const mediaExtension = (gen: MediaGeneration): string => {
   if (gen.fileName) {
@@ -110,6 +115,12 @@ export function MediaCanvasView({
   const thumbUrl = besideThePage(`media-library/${gen.id}/thumbnail`).toString();
 
   const videoRef = useRef<HTMLVideoElement>(null);
+  const stageRef = useRef<HTMLDivElement>(null);
+  const detailsRef = useRef<HTMLDivElement>(null);
+  const storedShare = useMediaStageShare();
+  const [dragShare, setDragShare] = useState<number | null>(null);
+  const [measured, setMeasured] = useState<{ share: number; available: number } | null>(null);
+  const resizable = gen.kind !== "audio";
   const [attachState, setAttachState] = useState<"idle" | "busy" | "done">("idle");
   const [actionError, setActionError] = useState<string | null>(null);
   const [saveOpen, setSaveOpen] = useState(false);
@@ -126,7 +137,33 @@ export function MediaCanvasView({
     setActionError(null);
     setAttachState("idle");
     setCancelling(false);
+    setDragShare(null);
   }, [gen.id, downloadName]);
+
+  useLayoutEffect(() => {
+    if (!resizable) return;
+    const stage = stageRef.current;
+    const details = detailsRef.current;
+    if (!stage || !details) return;
+    const measure = () => {
+      const stageHeight = stage.getBoundingClientRect().height;
+      const detailsHeight = details.getBoundingClientRect().height;
+      const available = stageHeight + detailsHeight;
+      if (available <= 0) return;
+      const share = stageHeight / available;
+      setMeasured((prev) =>
+        prev && Math.abs(prev.share - share) < 0.001 && Math.abs(prev.available - available) < 0.5
+          ? prev
+          : { share, available },
+      );
+    };
+    measure();
+    if (typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(measure);
+    observer.observe(stage);
+    observer.observe(details);
+    return () => observer.disconnect();
+  }, [resizable, gen.id, gen.state]);
 
   useEffect(() => {
     if (attachState !== "done") return;
@@ -243,9 +280,21 @@ export function MediaCanvasView({
   if (gen.steps !== null) chips.push(words.stepsCount(gen.steps));
   if (gen.seed !== null) chips.push(words.seedLabel(gen.seed));
 
+  const activeShare = resizable ? (dragShare ?? storedShare) : null;
+  const clampedShare = activeShare === null ? null : mediaStageShareIn(measured?.available ?? 0, activeShare);
+  const shownShare = clampedShare ?? measured?.share ?? DEFAULT_MEDIA_STAGE_SHARE;
+  const viewClassName = `media-canvas-view${resizable ? " resizable" : ""}${clampedShare !== null ? " custom-split" : ""}`;
+  const viewStyle = clampedShare !== null ? ({ "--media-stage-share": String(clampedShare) } as CSSProperties) : undefined;
+
   return (
-    <div className="media-canvas-view" data-media-generation-id={gen.id} data-media-state={gen.state}>
-      <div className="media-canvas-stage">
+    <div
+      className={viewClassName}
+      style={viewStyle}
+      data-media-generation-id={gen.id}
+      data-media-kind={gen.kind}
+      data-media-state={gen.state}
+    >
+      <div className="media-canvas-stage" ref={stageRef}>
         {isActive && (
           <div className="media-canvas-pending">
             {livePreview && <img className="media-canvas-live-preview" src={livePreview} alt={words.livePreviewAlt} />}
@@ -291,9 +340,31 @@ export function MediaCanvasView({
         )}
       </div>
 
-      <div className="media-canvas-details">
-        <p className="media-canvas-prompt">{displayLabel}</p>
-        {gen.lyrics && <p className="media-canvas-lyrics">{gen.lyrics}</p>}
+      {resizable && (
+        <Splitter
+          axis="rows"
+          label={words.resizeStage}
+          share={shownShare}
+          resetShare={DEFAULT_MEDIA_STAGE_SHARE}
+          minimumSize={MIN_MEDIA_STAGE_HEIGHT}
+          secondMinimumSize={MIN_MEDIA_DETAILS_HEIGHT}
+          onDrag={(next) => setDragShare(next)}
+          onChange={(next) => {
+            setDragShare(null);
+            setMediaStageShare(next);
+          }}
+          onReset={() => {
+            setDragShare(null);
+            setMediaStageShare(null);
+          }}
+        />
+      )}
+
+      <div className="media-canvas-details" ref={detailsRef}>
+        <div className="media-canvas-copy">
+          <p className="media-canvas-prompt">{displayLabel}</p>
+          {gen.lyrics && <p className="media-canvas-lyrics">{gen.lyrics}</p>}
+        </div>
 
         <div className="media-canvas-chips">
           {chips.map((chip) => (

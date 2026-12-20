@@ -25,6 +25,7 @@ export function Splitter({
   share,
   onChange,
   onDrag,
+  onReset,
   label,
   resetShare,
   axis = "columns",
@@ -36,6 +37,7 @@ export function Splitter({
   share: number;
   onChange: (share: number) => void;
   onDrag?: (share: number) => void;
+  onReset?: () => void;
   label: string;
   resetShare: number;
   axis?: SplitAxis;
@@ -124,7 +126,7 @@ export function Splitter({
       onPointerMove={drag}
       onPointerUp={stopDrag}
       onPointerCancel={stopDrag}
-      onDoubleClick={() => onChange(resetShare)}
+      onDoubleClick={() => (onReset ? onReset() : onChange(resetShare))}
       onKeyDown={nudge}
     />
   );
