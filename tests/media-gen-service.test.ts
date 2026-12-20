@@ -368,6 +368,33 @@ describe("MediaGenService generation & lifecycle", () => {
     ).rejects.toThrow(/outside/i);
   });
 
+  test("a successful manual save clears a stale auto-save error", async () => {
+    const server = serve(() => Response.json({ data: [{ b64_json: b64(PNG_BYTES) }] }));
+    const { service, workspace, workspaceDir, store } = setupEnv();
+    writeFileSync(join(workspaceDir, "existing.png"), PNG_BYTES);
+    service.saveSettings({
+      server: { provider: "openai", url: `http://127.0.0.1:${server.port}`, apiKey: "" },
+      videoServer: null,
+      defaultImageModel: "qwen-image-2.1",
+      defaultVideoModel: "",
+    });
+
+    const started = await service.startGeneration({
+      kind: "image",
+      prompt: "auto save",
+      workspaceId: workspace.id,
+      saveTo: "existing.png",
+    });
+    const { generation } = await service.awaitGeneration(started.id, 5000);
+    expect(generation.state).toBe("ready");
+    expect(generation.error).toContain("saving to existing.png failed");
+
+    const saved = await service.saveToWorkspace(started.id, workspace, undefined, "saved.png");
+    expect(saved.savedPaths).toEqual(["saved.png"]);
+    expect(store.findMediaGeneration(started.id)?.error).toBeNull();
+    expect(store.findMediaGeneration(started.id)?.savedPaths).toEqual(["saved.png"]);
+  });
+
   test("media library routes are owner-only and serve HTTP Range 206 with strict headers", async () => {
     expect(DEVICE_ROUTES["/media-library/reference"]).toEqual(["POST"]);
     expect(DEVICE_ROUTES["/media-library/:mediaId"]).toEqual(["GET"]);

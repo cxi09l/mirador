@@ -614,7 +614,7 @@ export class MediaGenService {
     const latest = this.store.findMediaGeneration(id);
     if (!latest) return { path: savedPath, savedPaths: [savedPath] };
     const savedPaths = latest.savedPaths.includes(savedPath) ? latest.savedPaths : [...latest.savedPaths, savedPath];
-    this.persistAndBroadcast({ ...latest, savedPaths });
+    this.persistAndBroadcast({ ...latest, savedPaths, error: null });
     return { path: savedPath, savedPaths };
   }
 
