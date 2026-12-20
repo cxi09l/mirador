@@ -5,13 +5,13 @@ import { clearSlashCommand, latestSlashCommands, matchingCommands, reloadSlashCo
 import {
   IMAGE_COMMAND,
   isMediaGenConfigured,
-  isMediaProviderConfigured,
   MASK_COMMAND,
   mediaAudioAvailable,
   mediaImageGenerateAvailable,
   mediaImageMaskAvailable,
   mediaImageUpscaleAvailable,
-  modelsForMediaKind,
+  mediaVideoGenerateAvailable,
+  mediaVideoUpscaleAvailable,
   SOUND_COMMAND,
   UPSCALE_COMMAND,
   VIDEO_COMMAND,
@@ -67,7 +67,7 @@ export const imageSlashCommand: SlashCommand = {
 
 export const upscaleSlashCommand: SlashCommand = {
   name: UPSCALE_COMMAND,
-  description: "Upscale an attached image on the canvas",
+  description: "Upscale an attached image, or run with no arguments to upscale in Media Studio",
   hint: "[scale=2] [creativity=0]",
 };
 
@@ -98,16 +98,22 @@ const miradorCommands = [clearSlashCommand, reloadSlashCommand, loginSlashComman
 const mediaSlashCommandsFor = (settings?: MediaGenSettings, models?: MediaModelsSnapshot | null): SlashCommand[] => {
   if (!settings || !isMediaGenConfigured(settings)) return [];
   const list: SlashCommand[] = [];
-  if (mediaImageGenerateAvailable(settings, models)) list.push(imageSlashCommand);
-  if (mediaImageUpscaleAvailable(settings, models)) list.push(upscaleSlashCommand);
-  if (mediaImageMaskAvailable(settings, models)) list.push(maskSlashCommand);
-  const supportsVideo =
-    isMediaProviderConfigured(settings.videoServer) ||
-    settings.defaultVideoModel.trim() !== "" ||
-    modelsForMediaKind(settings, models, "video").length > 0;
-  if (supportsVideo) list.push(videoSlashCommand);
-  if (mediaAudioAvailable(settings, models)) list.push(soundSlashCommand);
-  return list.map(inPageLanguage);
+  if (mediaImageGenerateAvailable(settings, models)) list.push(inPageLanguage(imageSlashCommand));
+  const canUpscaleImage = mediaImageUpscaleAvailable(settings, models);
+  const canUpscaleVideo = mediaVideoUpscaleAvailable(settings, models);
+  if (canUpscaleImage) {
+    list.push(inPageLanguage(upscaleSlashCommand));
+  } else if (canUpscaleVideo) {
+    list.push({
+      ...upscaleSlashCommand,
+      description: t.chat.slashCommandDescriptions.upscaleVideoOnly ?? t.chat.slashCommandDescriptions.upscale ?? upscaleSlashCommand.description,
+      hint: "",
+    });
+  }
+  if (mediaImageMaskAvailable(settings, models)) list.push(inPageLanguage(maskSlashCommand));
+  if (mediaVideoGenerateAvailable(settings, models)) list.push(inPageLanguage(videoSlashCommand));
+  if (mediaAudioAvailable(settings, models)) list.push(inPageLanguage(soundSlashCommand));
+  return list;
 };
 
 /** The commands Mirador runs itself, so they stand even where the agent does not list them; the plugins' but those the profile turned off. */

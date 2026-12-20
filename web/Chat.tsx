@@ -111,6 +111,8 @@ import {
   mediaImageGenerateAvailable,
   mediaImageMaskAvailable,
   mediaImageUpscaleAvailable,
+  mediaVideoGenerateAvailable,
+  mediaVideoUpscaleAvailable,
   parseMediaSlashArgs,
   UPSCALE_COMMAND,
   VIDEO_COMMAND,
@@ -2420,7 +2422,9 @@ function Composer({
       const commandName = mediaCommand.command.name;
       if (commandName === UPSCALE_COMMAND || commandName === MASK_COMMAND) {
         const isUpscale = commandName === UPSCALE_COMMAND;
-        if (isUpscale && !mediaImageUpscaleAvailable(mediaGenSettings, mediaModels)) {
+        const canUpscaleImage = mediaImageUpscaleAvailable(mediaGenSettings, mediaModels);
+        const canUpscaleVideo = mediaVideoUpscaleAvailable(mediaGenSettings, mediaModels);
+        if (isUpscale && !canUpscaleImage && !canUpscaleVideo) {
           setMediaCommandProblem(t.chat.mediaCommands.noUpscaleServer);
           return;
         }
@@ -2433,10 +2437,22 @@ function Composer({
         if (referenceImageIds.length === 0) {
           if (!hasArgs) {
             setText("");
-            onOpenMediaStudio?.(isUpscale ? "upscale_image" : "mask");
+            onOpenMediaStudio?.(isUpscale ? (canUpscaleImage ? "upscale_image" : "upscale_video") : "mask");
           } else {
-            setMediaCommandProblem(t.chat.mediaCommands.needsAttachedImage);
+            setMediaCommandProblem(
+              canUpscaleImage || !isUpscale
+                ? t.chat.mediaCommands.needsAttachedImage
+                : t.chat.mediaCommands.imageUpscaleUnavailableVideoOnly,
+            );
           }
+          return;
+        }
+        if (isUpscale && !canUpscaleImage) {
+          setMediaCommandProblem(
+            canUpscaleVideo
+              ? t.chat.mediaCommands.imageUpscaleUnavailableVideoOnly
+              : t.chat.mediaCommands.noUpscaleServer,
+          );
           return;
         }
         const parsed = parseMediaSlashArgs("image", mediaCommand.writtenArguments);
@@ -2485,6 +2501,10 @@ function Composer({
       const kind = mediaKindOfCommand(commandName);
       if (kind === "image" && !mediaImageGenerateAvailable(mediaGenSettings, mediaModels)) {
         setMediaCommandProblem(t.chat.mediaCommands.noImageServer);
+        return;
+      }
+      if (kind === "video" && !mediaVideoGenerateAvailable(mediaGenSettings, mediaModels)) {
+        setMediaCommandProblem(t.chat.mediaCommands.noVideoServer);
         return;
       }
       if (kind === "audio" && !mediaAudioAvailable(mediaGenSettings, mediaModels)) {

@@ -116,6 +116,7 @@ const isMediaGenSettings: Check = (value) =>
   (value.defaultImageUpscaleModel === undefined || isText(value.defaultImageUpscaleModel)) &&
   (value.defaultMaskModel === undefined || isText(value.defaultMaskModel)) &&
   (value.defaultVideoModel === undefined || isText(value.defaultVideoModel)) &&
+  (value.defaultVideoUpscaleModel === undefined || isText(value.defaultVideoUpscaleModel)) &&
   (value.defaultAudioModel === undefined || isText(value.defaultAudioModel));
 
 const preferenceFields: Fields<FilePreferences> = {

@@ -26,6 +26,8 @@ export const mediaExtension = (gen: MediaGeneration): string => {
       return "gif";
     case "video/webm":
       return "webm";
+    case "video/quicktime":
+      return "mov";
     case "video/mp4":
       return "mp4";
     case "audio/mpeg":
@@ -41,9 +43,18 @@ export const mediaExtension = (gen: MediaGeneration): string => {
   }
 };
 
+export const isVideoUpscalable = (gen: MediaGeneration): boolean => {
+  if (gen.kind !== "video" || gen.state !== "ready") return false;
+  if (gen.mimeType === "video/mp4" || gen.mimeType === "video/quicktime") return true;
+  if (gen.mimeType === "video/webm") return false;
+  const ext = mediaExtension(gen).toLowerCase();
+  return ext === "mp4" || ext === "mov";
+};
+
 export const mediaDisplayLabel = (gen: MediaGeneration): string => {
   if (gen.prompt.trim()) return gen.prompt;
   if (gen.mode === "upscale_image") return t.media.studio.emptyUpscaleLabel;
+  if (gen.mode === "upscale_video") return t.media.studio.emptyVideoUpscaleLabel;
   if (gen.mode === "mask") {
     return gen.background === "auto" ? t.media.studio.emptyMaskLabel : t.media.studio.emptyMaskCutoutLabel;
   }
@@ -54,11 +65,13 @@ export const mediaDownloadName = (gen: MediaGeneration): string => {
   const fallback =
     gen.mode === "upscale_image"
       ? "upscale"
-      : gen.mode === "mask"
-        ? gen.background === "auto"
-          ? "mask"
-          : "cutout"
-        : { image: "image", video: "video", audio: "sound" }[gen.kind];
+      : gen.mode === "upscale_video"
+        ? "upscaled-video"
+        : gen.mode === "mask"
+          ? gen.background === "auto"
+            ? "mask"
+            : "cutout"
+          : { image: "image", video: "video", audio: "sound" }[gen.kind];
   return `${mediaFilenameSlug(gen.prompt, fallback)}.${mediaExtension(gen)}`;
 };
 
@@ -94,6 +107,7 @@ export function MediaCanvasView({
   canEditImage = true,
   canAnimateImage = true,
   canUpscaleImage = false,
+  canUpscaleVideo = false,
   canMaskImage = false,
   onOpenInStudio,
 }: {
@@ -105,6 +119,7 @@ export function MediaCanvasView({
   canEditImage?: boolean;
   canAnimateImage?: boolean;
   canUpscaleImage?: boolean;
+  canUpscaleVideo?: boolean;
   canMaskImage?: boolean;
   onOpenInStudio?: (generation: MediaGeneration, mode?: MediaGenerationMode) => void;
 }) {
@@ -432,6 +447,11 @@ export function MediaCanvasView({
                   </button>
                 )}
               </>
+            )}
+            {onOpenInStudio && canUpscaleVideo && isVideoUpscalable(gen) && (
+              <button type="button" className="media-canvas-btn" onClick={() => onOpenInStudio(gen, "upscale_video")}>
+                {words.upscaleVideo}
+              </button>
             )}
             {workspaceId && !readOnly && (
               <button

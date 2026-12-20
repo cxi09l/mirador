@@ -6,6 +6,8 @@ import {
   modelsForImageMask,
   modelsForImageUpscale,
   modelsForMediaKind,
+  modelsForVideoGenerate,
+  modelsForVideoUpscale,
   type DiscoveredMediaModel,
   type MediaGenSettings as Settings,
   type MediaModelsSnapshot,
@@ -32,12 +34,13 @@ const capabilityLabels = (model: DiscoveredMediaModel): string[] => {
   const caps = model.capabilities;
   const pills: string[] = [];
   const isFilterOnlyImageModel = model.kinds.includes("image") && (Boolean(caps.imageUpscale) || Boolean(caps.imageMask)) && caps.imageGeneration !== true;
+  const isUpscaleOnlyVideoModel = model.kinds.includes("video") && Boolean(caps.videoUpscale) && caps.videoGeneration !== true;
   if ((model.kinds.includes("image") && !isFilterOnlyImageModel) || caps.imageGeneration) pills.push(words.capabilities.image);
   if (caps.imageEdit) pills.push(words.capabilities.edit);
   if (caps.imageMask || caps.imageEditMask) pills.push(words.capabilities.mask);
   if (caps.imageTransparent) pills.push(words.capabilities.transparent);
   if (caps.imageRebalance && caps.imageRebalance.length > 0) pills.push(words.capabilities.rebalance);
-  if (model.kinds.includes("video") || caps.videoGeneration) pills.push(words.capabilities.video);
+  if ((model.kinds.includes("video") && !isUpscaleOnlyVideoModel) || caps.videoGeneration) pills.push(words.capabilities.video);
   if (caps.videoImageCond) pills.push(words.capabilities.i2v);
   if (caps.videoKeyframes) pills.push(words.capabilities.keyframes);
   if (caps.videoGuideAudio) pills.push(words.capabilities.audio);
@@ -324,7 +327,8 @@ export function MediaGenSettings({
   const imageModels = modelsForImageGenerate(draft, discovered);
   const imageUpscaleModels = modelsForImageUpscale(draft, discovered);
   const imageMaskModels = modelsForImageMask(draft, discovered);
-  const videoModels = modelsForMediaKind(draft, discovered, "video");
+  const videoModels = modelsForVideoGenerate(draft, discovered);
+  const videoUpscaleModels = modelsForVideoUpscale(draft, discovered);
   const audioModels = modelsForMediaKind(draft, discovered, "audio");
   const hasServerDraft = draft.server !== null || draft.videoServer !== null;
 
@@ -467,6 +471,7 @@ export function MediaGenSettings({
           words.defaultImageUpscaleModel,
           words.defaultMaskModel,
           words.defaultVideoModel,
+          words.defaultVideoUpscaleModel,
           words.defaultAudioModel,
         )}
       >
@@ -513,6 +518,17 @@ export function MediaGenSettings({
               setDraft((current) => ({ ...current, defaultVideoModel }));
             }}
           />
+          {(videoUpscaleModels.length > 0 || draft.defaultVideoUpscaleModel !== "") && (
+            <DefaultModelField
+              label={words.defaultVideoUpscaleModel}
+              value={draft.defaultVideoUpscaleModel}
+              discovered={videoUpscaleModels}
+              onChange={(defaultVideoUpscaleModel) => {
+                setSaveOutcome(null);
+                setDraft((current) => ({ ...current, defaultVideoUpscaleModel }));
+              }}
+            />
+          )}
           {draft.server?.provider === "openai" ? (
             <DefaultModelField
               label={words.defaultAudioModel}

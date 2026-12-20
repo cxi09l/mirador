@@ -153,6 +153,7 @@ function mediaGenSettingsFrom(inFile: FileMediaGenSettings, here: MediaGenSettin
     defaultImageUpscaleModel: inFile.defaultImageUpscaleModel ?? "",
     defaultMaskModel: inFile.defaultMaskModel ?? "",
     defaultVideoModel: inFile.defaultVideoModel ?? "",
+    defaultVideoUpscaleModel: inFile.defaultVideoUpscaleModel ?? "",
     defaultAudioModel: inFile.defaultAudioModel ?? "",
   };
   return { settings, needs };

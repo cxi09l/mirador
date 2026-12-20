@@ -630,16 +630,23 @@ const mediaGen = new MediaGenService({
   onGenerationFinished: (gen) => {
     if (!gen.conversationId) return;
     const kindWord = gen.kind === "audio" ? "sound" : gen.kind;
+    const label = gen.mode === "upscale_video" ? "video upscale" : `${kindWord} generation`;
     let summary: string;
     if (gen.state === "failed") {
-      summary = `Your ${kindWord} generation failed (${gen.model}, mediaId ${gen.id}): ${gen.error ?? "unknown error"}.`;
+      summary = `Your ${label} failed (${gen.model}, mediaId ${gen.id}): ${gen.error ?? "unknown error"}.`;
     } else {
       const details = [`${gen.model}`, `mediaId ${gen.id}`];
-      if (gen.size) details.push(gen.size);
+      const displaySize = gen.resultSize ?? gen.size;
+      if (displaySize) details.push(displaySize);
+      if (gen.scale !== undefined) details.push(`${gen.scale}×`);
       if (gen.seconds !== null) details.push(gen.seconds === "auto" ? "auto length" : `${gen.seconds}s`);
-      const promptPreview = gen.prompt.length > 120 ? `${gen.prompt.slice(0, 120)}…` : gen.prompt;
+      const trimmedPrompt = gen.prompt.trim();
+      if (trimmedPrompt) {
+        const promptPreview = trimmedPrompt.length > 120 ? `${trimmedPrompt.slice(0, 120)}…` : trimmedPrompt;
+        details.push(`prompt: "${promptPreview}"`);
+      }
       const saved = gen.savedPaths.length > 0 ? ` Saved to: ${gen.savedPaths.join(", ")}.` : "";
-      summary = `Your ${kindWord} generation finished (${details.join(", ")}, prompt: "${promptPreview}").${saved}`;
+      summary = `Your ${label} finished (${details.join(", ")}).${saved}`;
     }
     conversations.send(gen.conversationId, summary, [], { fromScript: true, fromMirador: true, afterTurn: true }).catch(() => {});
   },

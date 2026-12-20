@@ -14,6 +14,7 @@ export const EDIT_IMAGE_TOOL = "edit_image";
 export const UPSCALE_IMAGE_TOOL = "upscale_image";
 export const MASK_IMAGE_TOOL = "mask_image";
 export const GENERATE_VIDEO_TOOL = "generate_video";
+export const UPSCALE_VIDEO_TOOL = "upscale_video";
 export const GENERATE_AUDIO_TOOL = "generate_audio";
 /** Brings a plugin that loads on request into the conversation: its instructions, and the names of its tools, which run through use_tool. */
 export const PLUGIN_LOAD_TOOL = "plugin_load";
@@ -27,6 +28,7 @@ export const MEDIA_CANVAS_TOOLS = [
   UPSCALE_IMAGE_TOOL,
   MASK_IMAGE_TOOL,
   GENERATE_VIDEO_TOOL,
+  UPSCALE_VIDEO_TOOL,
   GENERATE_AUDIO_TOOL,
 ];
 

@@ -359,6 +359,7 @@ export const canvas: Messages["canvas"] = {
     animateToVideo: "Animálás videóvá",
     editImage: "Kép szerkesztése",
     upscaleImage: "Felskálázás",
+    upscaleVideo: "Felskálázás",
     cutOutSubject: "Kivágás",
     saveToWorkspace: "Mentés a munkaterületre",
     save: "Mentés",

@@ -17,6 +17,7 @@ import {
   ROOM_CANVAS_TOOLS,
   ROOMS_WORKSPACE_CANVAS_TOOLS,
   UPSCALE_IMAGE_TOOL,
+  UPSCALE_VIDEO_TOOL,
 } from "../host/canvas/tool-names.ts";
 import type { ConversationService } from "../host/conversations.ts";
 import { Hub } from "../host/hub.ts";
@@ -43,6 +44,7 @@ const MEDIA_TOOLS = [
   UPSCALE_IMAGE_TOOL,
   MASK_IMAGE_TOOL,
   GENERATE_VIDEO_TOOL,
+  UPSCALE_VIDEO_TOOL,
   GENERATE_AUDIO_TOOL,
 ] as const;
 
@@ -907,5 +909,112 @@ describe("media generation MCP tools", () => {
     expect(maskRes.isError).toBeUndefined();
     expect(maskRes.content[0]!.text).toContain("Subject mask created");
     expect(seenMaskForm).toMatchObject({ model: "u2netp", background: "auto", output_format: "png", response_format: "b64_json" });
+  });
+
+  test("registers upscale_video only when discovered, with Gemini-safe schema, async wake, and read-only refusal", async () => {
+    let seenVideoUpscaleForm: Record<string, string> | null = null;
+    const radiance = serve(async (req) => {
+      const url = new URL(req.url);
+      if (url.pathname === "/v1/models") {
+        return Response.json({
+          data: [
+            {
+              id: "flashvsr-plus",
+              capabilities: { image_upscale: true, video_upscale: true, video_generation: false },
+            },
+          ],
+        });
+      }
+      if (req.method === "POST" && url.pathname === "/v1/videos") {
+        const form = await req.formData();
+        seenVideoUpscaleForm = {};
+        for (const [k, v] of form.entries()) seenVideoUpscaleForm[k] = typeof v === "string" ? v : `[file:${(v as File).name}]`;
+        return Response.json({ id: "mcp-vup-1", status: "completed", progress: 100, size: "2560x1408" });
+      }
+      if (req.method === "GET" && url.pathname === "/v1/videos/mcp-vup-1") {
+        return Response.json({ id: "mcp-vup-1", status: "completed", progress: 100, size: "2560x1408" });
+      }
+      if (req.method === "GET" && url.pathname === "/v1/videos/mcp-vup-1/content") {
+        return new Response(MP4_BYTES, { headers: { "Content-Type": "video/mp4" } });
+      }
+      return new Response("not found", { status: 404 });
+    });
+
+    const env = setupMcpEnv();
+    const baseInstructions = canvasInstructions("http://127.0.0.1:4601");
+    expect(
+      canvasInstructions("http://127.0.0.1:4601", undefined, {
+        image: false,
+        imageUpscale: false,
+        imageMask: false,
+        video: false,
+        videoUpscale: false,
+        audio: false,
+      }),
+    ).toBe(baseInstructions);
+
+    // Before discovery: upscale_video is not registered.
+    const unconfiguredTools = await env.listTools("this-computer", env.ownerConvId);
+    expect(unconfiguredTools.map((t) => t.name)).not.toContain(UPSCALE_VIDEO_TOOL);
+
+    env.mediaGen.saveSettings({
+      ...defaultMediaGenSettings,
+      server: { provider: "openai", url: `http://127.0.0.1:${radiance.port}`, apiKey: "" },
+    });
+    await env.mediaGen.discoverModels();
+
+    const tools = await env.listTools("this-computer", env.ownerConvId);
+    const names = tools.map((t) => t.name);
+    expect(names).toContain(UPSCALE_VIDEO_TOOL);
+    expect(names).not.toContain(GENERATE_VIDEO_TOOL);
+
+    const videoUpscaleTool = tools.find((t) => t.name === UPSCALE_VIDEO_TOOL) as { name: string; inputSchema: unknown };
+    const serialized = JSON.stringify(videoUpscaleTool.inputSchema);
+    expect(serialized).not.toContain('"exclusiveMinimum"');
+    expect(serialized).not.toContain('"exclusiveMaximum"');
+    expect(serialized).not.toContain('"anyOf"');
+    expect(serialized).not.toContain('"oneOf"');
+    expect(serialized).not.toContain('"const"');
+
+    const init = await env.initialize("this-computer", env.ownerConvId);
+    expect(init.instructions).toContain("upscale_video");
+    expect(init.instructions).not.toContain("generate_video");
+
+    // Read-only side chat refuses save_to.
+    writeFileSync(join(env.workspaceDir, "clip.mp4"), MP4_BYTES);
+    const roRes = await env.callTool(env.sideConvId, UPSCALE_VIDEO_TOOL, {
+      video: "clip.mp4",
+      save_to: "out/upscaled.mp4",
+    });
+    expect(roRes.isError).toBe(true);
+    expect(roRes.content[0]!.text).toMatch(/read-only/i);
+
+    // Workspace MP4 path runs asynchronously and wakes conversation.
+    const upRes = await env.callTool(env.ownerConvId, UPSCALE_VIDEO_TOOL, {
+      video: "clip.mp4",
+      scale: 2,
+      save_to: "out/upscaled.mp4",
+    });
+    expect(upRes.isError).toBeUndefined();
+    expect(upRes.content[0]!.text).toContain("Video upscale started");
+    const mediaId = parseMediaId(upRes.content[0]!.text);
+    const done = await env.mediaGen.awaitGeneration(mediaId, 10_000);
+    expect(done.generation.state).toBe("ready");
+    expect(done.generation.savedPaths).toEqual(["out/upscaled.mp4"]);
+    expect(seenVideoUpscaleForm).toMatchObject({ model: "flashvsr-plus", scale: "2" });
+    expect(seenVideoUpscaleForm!.prompt).toBeUndefined();
+    expect(env.finishedGenerations.map((g) => `${g.id}:${g.state}:${g.mode}`)).toContain(`${mediaId}:ready:upscale_video`);
+
+    // Also works with an existing video mediaId.
+    const chainedRes = await env.callTool(env.ownerConvId, UPSCALE_VIDEO_TOOL, {
+      video: mediaId,
+      scale: 4,
+      resume: false,
+    });
+    expect(chainedRes.isError).toBeUndefined();
+    expect(chainedRes.content[0]!.text).toContain("without messaging you");
+    const chainedId = parseMediaId(chainedRes.content[0]!.text);
+    const chainedDone = await env.mediaGen.awaitGeneration(chainedId, 10_000);
+    expect(chainedDone.generation.state).toBe("ready");
   });
 });

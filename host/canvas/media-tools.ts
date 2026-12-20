@@ -13,6 +13,7 @@ import {
   GENERATE_VIDEO_TOOL,
   MASK_IMAGE_TOOL,
   UPSCALE_IMAGE_TOOL,
+  UPSCALE_VIDEO_TOOL,
 } from "./tool-names.ts";
 
 const toolError = (text: string) => ({ isError: true, content: [{ type: "text" as const, text }] });
@@ -82,7 +83,10 @@ export function registerMediaTools(
 ): void {
   const registeredToolConfig = { _meta: toolConfig._meta, annotations: MEDIA_TOOL_ANNOTATIONS };
   const availability = mediaGen.availability();
-  if (!availability.configured || (!availability.image && !availability.imageUpscale && !availability.imageMask && !availability.video && !availability.audio)) return;
+  if (
+    !availability.configured ||
+    (!availability.image && !availability.imageUpscale && !availability.imageMask && !availability.video && !availability.videoUpscale && !availability.audio)
+  ) return;
 
   const resolveCaller = async (ctx: ServerContext) => {
     const conversationId = await callingConversation(ctx);
@@ -479,6 +483,65 @@ export function registerMediaTools(
           const text = resume
             ? `Video generation started (mediaId ${gen.id}, model ${gen.model}) and is showing live progress on the canvas. Mirador is polling the server and will message you when it finishes. End your turn now unless you have independent work.`
             : `Video generation started (mediaId ${gen.id}, model ${gen.model}) and is showing live progress on the canvas. Mirador will update the canvas when it finishes without messaging you.`;
+          return { content: [{ type: "text" as const, text }] };
+        } catch (error) {
+          return toolError(errorText(error));
+        }
+      },
+    );
+  }
+
+  if (availability.videoUpscale) {
+    server.registerTool(
+      UPSCALE_VIDEO_TOOL,
+      {
+        description:
+          "Start upscaling an MP4 or MOV video (referenced by mediaId or workspace-relative path) asynchronously on the configured media server and display live progress on the canvas. Returns immediately; by default Mirador wakes you when the video finishes or fails.",
+        inputSchema: z.object({
+          video: z.string().min(1).describe("Input MP4 or MOV video: an existing video mediaId or a workspace-relative path."),
+          model: z.string().optional().describe("Optional video upscaler model ID; defaults to the configured/discovered video upscaler."),
+          scale: z.number().int().min(1).max(4).optional().describe("Upscale factor: 1, 2, or 4 (defaults to 4)."),
+          size: z.string().optional().describe("Optional target pixel size (WIDTHxHEIGHT), input size × 1, 2, or 4."),
+          seed: z.number().int().optional().describe("Optional integer seed for reproducibility."),
+          save_to: z.string().optional().describe("Relative workspace path to save the upscaled video; will not overwrite existing files."),
+          resume: z.boolean().optional().describe("When true (default), Mirador messages you when upscaling finishes or fails. Set false to update only the canvas."),
+          title: z.string().optional().describe("Optional short title for the canvas preview."),
+        }),
+        ...registeredToolConfig,
+      },
+      async (input, ctx) => {
+        const { conversationId, conversation, workspace } = await resolveCaller(ctx);
+        const refused = refuseReadOnlySave(input.save_to, conversation);
+        if (refused) return refused;
+        const isMedia = isExistingMediaFile(mediaGen, input.video);
+        const resume = input.resume ?? true;
+        try {
+          const gen = await mediaGen.startGeneration(
+            {
+              kind: "video",
+              mode: "upscale_video",
+              prompt: "",
+              model: input.model,
+              scale: input.scale,
+              size: input.size,
+              seed: input.seed,
+              referenceVideoMediaId: isMedia ? input.video : undefined,
+              saveTo: input.save_to,
+              title: input.title,
+              caller: "agent",
+              conversationId,
+              workspaceId: workspace?.id,
+              resume,
+            },
+            {
+              workspace,
+              conversation,
+              workspaceVideoPath: isMedia ? undefined : input.video,
+            },
+          );
+          const text = resume
+            ? `Video upscale started (mediaId ${gen.id}, model ${gen.model}) and is showing live progress on the canvas. Mirador is polling the server and will message you when it finishes. End your turn now unless you have independent work.`
+            : `Video upscale started (mediaId ${gen.id}, model ${gen.model}) and is showing live progress on the canvas. Mirador will update the canvas when it finishes without messaging you.`;
           return { content: [{ type: "text" as const, text }] };
         } catch (error) {
           return toolError(errorText(error));

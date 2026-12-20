@@ -89,6 +89,14 @@ export interface OpenAIImageMaskParams {
   outputFormat?: "png" | "webp" | "jpeg";
 }
 
+export interface OpenAIVideoUpscaleParams {
+  model: string;
+  video: MediaBinaryAsset;
+  scale?: number;
+  size?: string;
+  seed?: number;
+}
+
 export interface MediaImageResult extends MediaBinaryAsset {
   revisedPrompt?: string;
   seed?: number;
@@ -590,7 +598,8 @@ function parseRadianceCapabilities(raw: Record<string, unknown>): DiscoveredMedi
 }
 
 const IMAGE_MODEL_PATTERN = /dall-e|gpt-image|qwen-image-edit|qwen-image|flux|sdxl|z-image|imagen|stable-diffusion|moss-image|krea|minimax-h3-image|(?<![a-z])anima(?![a-z])|ideogram/i;
-const IMAGE_UPSCALE_PATTERN = /esrgan|realplksr|kandinsky.*(?:image)?sr|seedvr2|\bdat\b/i;
+const IMAGE_UPSCALE_PATTERN = /esrgan|realplksr|kandinsky.*(?:image)?sr|\bdat\b/i;
+const VIDEO_UPSCALE_PATTERN = /flashvsr|kandinsky[-_. ]*6(?!.*image).*sr|seedvr2/i;
 const IMAGE_MASK_PATTERN = /u2net|isnet|is-net/i;
 const VIDEO_MODEL_PATTERN = /sora|ltx|wan|minimax-h3(?!-image)|fasth3|veo|kling|cogvideo/i;
 const AUDIO_MODEL_PATTERN = /music|song|tts|lyria|stable-audio|ace-step|audioldm|breeze-tts|fish|drama-3|drama3|ming-.*tts|voxcpm/i;
@@ -633,7 +642,7 @@ export async function discoverOpenAIModels(
       if (capabilities.imageGeneration === true || capabilities.imageUpscale === true || capabilities.imageMask === true) {
         kinds.push("image");
       }
-      if (capabilities.videoGeneration === true) kinds.push("video");
+      if (capabilities.videoGeneration === true || capabilities.videoUpscale === true) kinds.push("video");
       if (capabilities.audioGeneration === true) kinds.push("audio");
       if (kinds.length === 0) continue;
       models.push({
@@ -654,11 +663,14 @@ export async function discoverOpenAIModels(
     const id = (entry.id as string).trim();
     const kinds: MediaKind[] = [];
     const isImageGen = IMAGE_MODEL_PATTERN.test(id);
-    const isImageUpscale = IMAGE_UPSCALE_PATTERN.test(id);
+    const isVideoUpscale = VIDEO_UPSCALE_PATTERN.test(id);
+    const isImageUpscale = IMAGE_UPSCALE_PATTERN.test(id) || isVideoUpscale;
     const isImageMask = IMAGE_MASK_PATTERN.test(id);
+    const isVideoGen = VIDEO_MODEL_PATTERN.test(id);
+    const isAudioGen = AUDIO_MODEL_PATTERN.test(id);
     if (isImageGen || isImageUpscale || isImageMask) kinds.push("image");
-    if (VIDEO_MODEL_PATTERN.test(id)) kinds.push("video");
-    if (AUDIO_MODEL_PATTERN.test(id)) kinds.push("audio");
+    if (isVideoGen || isVideoUpscale) kinds.push("video");
+    if (isAudioGen) kinds.push("audio");
     if (kinds.length === 0) continue;
     classified.push({
       id,
@@ -671,8 +683,9 @@ export async function discoverOpenAIModels(
         ...(isImageGen && { imageGeneration: true }),
         ...(isImageUpscale && { imageUpscale: true }),
         ...(isImageMask && { imageMask: true }),
-        ...(kinds.includes("video") && { videoGeneration: true }),
-        ...(kinds.includes("audio") && { audioGeneration: true }),
+        ...(isVideoGen && { videoGeneration: true }),
+        ...(isVideoUpscale && { videoUpscale: true }),
+        ...(isAudioGen && { audioGeneration: true }),
       },
     });
   }
@@ -1225,6 +1238,40 @@ export async function createOpenAIVideo(
   }
   if (!response.ok) throw await readHttpError("Video generation failed", response);
   return parseOpenAIVideoJob(await parseJsonStrict(response, "Video generation"));
+}
+
+/** Upscales a single MP4 or MOV video clip via Radiance `POST /v1/videos` restoration mode (no prompt, no outscale). */
+export async function upscaleOpenAIVideo(
+  endpoint: MediaProviderEndpoint,
+  params: OpenAIVideoUpscaleParams,
+  options: MediaRequestOptions = {},
+): Promise<OpenAIVideoJob> {
+  if (params.scale !== undefined && (!Number.isInteger(params.scale) || ![1, 2, 4].includes(params.scale))) {
+    throw new Error("Video upscale factor must be 1, 2, or 4.");
+  }
+  if (params.video.mimeType !== "video/mp4" && params.video.mimeType !== "video/quicktime") {
+    throw new Error("Video upscaling requires an MP4 or MOV video (WebM is not supported).");
+  }
+  const baseUrl = requireBaseUrl(endpoint);
+  const url = `${baseUrl}/videos`;
+  assertNotMiradorPort(url, options.forbiddenPorts);
+
+  const form = new FormData();
+  form.append("model", params.model);
+  form.append("input_reference", toBlob(params.video), `input.${params.video.ext}`);
+  if (params.scale !== undefined) form.append("scale", String(params.scale));
+  if (params.size) form.append("size", params.size);
+  if (params.seed !== undefined) form.append("seed", String(params.seed));
+
+  const response = await fetch(url, {
+    method: "POST",
+    redirect: "error",
+    headers: { ...openAIAuthHeaders(endpoint) },
+    body: form,
+    signal: combineSignals(REQUEST_TIMEOUT_MS, options.signal),
+  });
+  if (!response.ok) throw await readHttpError("Video upscale failed", response);
+  return parseOpenAIVideoJob(await parseJsonStrict(response, "Video upscale"));
 }
 
 /** Checks status/progress of an OpenAI / Radiance video generation job. */

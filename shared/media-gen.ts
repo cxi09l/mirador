@@ -17,6 +17,7 @@ export interface MediaGenSettings {
   defaultImageUpscaleModel: string;
   defaultMaskModel: string;
   defaultVideoModel: string;
+  defaultVideoUpscaleModel: string;
   defaultAudioModel: string;
 }
 
@@ -27,6 +28,7 @@ export const defaultMediaGenSettings: MediaGenSettings = {
   defaultImageUpscaleModel: "",
   defaultMaskModel: "",
   defaultVideoModel: "",
+  defaultVideoUpscaleModel: "",
   defaultAudioModel: "",
 };
 
@@ -101,7 +103,7 @@ export function mediaGenSettingsProblem(settings: MediaGenSettings): HostProblem
 }
 
 export type MediaKind = "image" | "video" | "audio";
-export type MediaGenerationMode = "generate" | "edit" | "upscale_image" | "mask" | "t2v" | "i2v" | "t2a";
+export type MediaGenerationMode = "generate" | "edit" | "upscale_image" | "mask" | "t2v" | "i2v" | "upscale_video" | "t2a";
 export type MediaGenerationState = "queued" | "generating" | "ready" | "failed" | "cancelled";
 export type GeminiModelMethod = "generateContent" | "predict" | "predictLongRunning" | "interactions";
 
@@ -203,6 +205,7 @@ export function mediaKindOfMode(mode: MediaGenerationMode): MediaKind {
       return "image";
     case "t2v":
     case "i2v":
+    case "upscale_video":
       return "video";
     case "t2a":
       return "audio";
@@ -230,6 +233,12 @@ export function activeMediaEndpointSource(settings: MediaGenSettings, kind: Medi
     case "audio":
       return settings.server?.provider === "openai" && isMediaProviderConfigured(settings.server) ? "shared" : null;
   }
+}
+
+export function activeVideoUpscaleEndpointSource(settings: MediaGenSettings): "shared" | "video" | null {
+  if (settings.videoServer?.provider === "openai" && isMediaProviderConfigured(settings.videoServer)) return "video";
+  if (settings.server?.provider === "openai" && isMediaProviderConfigured(settings.server)) return "shared";
+  return null;
 }
 
 export function modelsForMediaKind(
@@ -316,13 +325,71 @@ export function mediaImageMaskAvailable(
   return settings.defaultMaskModel.trim() !== "" || modelsForImageMask(settings, snapshot).length > 0;
 }
 
+/** Video-endpoint models that can generate (or are not pure video upscalers). */
+export function modelsForVideoGenerate(
+  settings: MediaGenSettings,
+  snapshot: MediaModelsSnapshot | null | undefined,
+): DiscoveredMediaModel[] {
+  return modelsForMediaKind(settings, snapshot, "video").filter(
+    (model) => model.capabilities.videoGeneration === true || !model.capabilities.videoUpscale,
+  );
+}
+
+/** Video-endpoint models that accept image conditioning or keyframes (excluding pure video upscalers). */
+export function modelsForVideoI2v(
+  settings: MediaGenSettings,
+  snapshot: MediaModelsSnapshot | null | undefined,
+): DiscoveredMediaModel[] {
+  return modelsForVideoGenerate(settings, snapshot).filter(
+    (model) => model.capabilities.videoImageCond !== false || model.capabilities.videoKeyframes === true,
+  );
+}
+
+/** Models on the active OpenAI-compatible video upscale endpoint that advertise video upscaling (`video_upscale: true`). */
+export function modelsForVideoUpscale(
+  settings: MediaGenSettings,
+  snapshot: MediaModelsSnapshot | null | undefined,
+): DiscoveredMediaModel[] {
+  const source = activeVideoUpscaleEndpointSource(settings);
+  if (!source || !snapshot) return [];
+  return snapshot.models.filter(
+    (model) => model.source === source && model.kinds.includes("video") && model.capabilities.videoUpscale === true,
+  );
+}
+
+export function mediaVideoGenerateAvailable(
+  settings: MediaGenSettings,
+  snapshot: MediaModelsSnapshot | null | undefined,
+): boolean {
+  const source = activeMediaEndpointSource(settings, "video");
+  if (!source) return false;
+  if (settings.defaultVideoModel.trim() !== "") return true;
+  const models = modelsForVideoGenerate(settings, snapshot);
+  if (models.length > 0) return true;
+  if (source === "video") {
+    const allVideoModels = modelsForMediaKind(settings, snapshot, "video");
+    return !(allVideoModels.length > 0 && models.length === 0);
+  }
+  return false;
+}
+
 export function mediaImageToVideoAvailable(
   settings: MediaGenSettings,
   snapshot: MediaModelsSnapshot | null | undefined,
 ): boolean {
   if (!activeMediaEndpointSource(settings, "video")) return false;
-  const models = modelsForMediaKind(settings, snapshot, "video");
+  const allVideoModels = modelsForMediaKind(settings, snapshot, "video");
+  const models = modelsForVideoGenerate(settings, snapshot);
+  if (allVideoModels.length > 0 && models.length === 0) return false;
   return models.length === 0 || models.some((model) => model.capabilities.videoImageCond !== false || model.capabilities.videoKeyframes === true);
+}
+
+export function mediaVideoUpscaleAvailable(
+  settings: MediaGenSettings,
+  snapshot: MediaModelsSnapshot | null | undefined,
+): boolean {
+  if (!activeVideoUpscaleEndpointSource(settings)) return false;
+  return settings.defaultVideoUpscaleModel.trim() !== "" || modelsForVideoUpscale(settings, snapshot).length > 0;
 }
 
 /** True for models like MiniMax-H3 that accept a starting image through `first_frame` instead of `input_reference`. */
@@ -422,6 +489,8 @@ export interface MediaGenerateInput {
   referenceImageIds?: string[];
   referenceUploadId?: string;
   referenceUploadIds?: string[];
+  referenceVideoMediaId?: string;
+  referenceVideoUploadId?: string;
   referenceVideoIds?: string[];
   referenceVideoUploadIds?: string[];
   referenceAudioIds?: string[];

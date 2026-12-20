@@ -77,6 +77,7 @@ These terms stay the same everywhere:
 | Voice on this Mac (the local engine) | Hang ezen a Macen | Voz en este Mac | 这台 Mac 上的语音 | Sprachfunktionen auf diesem Mac |
 | sound (what Media Studio makes from a description and lyrics: a song, or speech) | hang | sonido | 声音 | Ton (der) |
 | lyrics (of a sound, or the words a speech model speaks) | dalszöveg | letra | 歌词 | Songtext (der) |
+| upscale (make an image or video larger and sharper) | felskálázás | escalar / imagen escalada / video escalado | 放大 | skalieren / Skaliertes Bild / Skaliertes Video |
 | push relay | push-továbbító | relé push | 推送中继 | Push-Relay (das) |
 | grant (a push relay's, which a phone holds) | engedély | permiso | 授权 | Freigabe |
 | value (one of a profile's environment variables, by name) | érték | valor | 值 | Wert |

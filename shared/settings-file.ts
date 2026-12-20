@@ -104,7 +104,7 @@ export type FileMediaProviderEndpoint = Omit<MediaProviderEndpoint, "apiKey"> & 
 
 export type FileMediaGenSettings = Omit<
   MediaGenSettings,
-  "server" | "videoServer" | "defaultAudioModel" | "defaultImageUpscaleModel" | "defaultMaskModel"
+  "server" | "videoServer" | "defaultAudioModel" | "defaultImageUpscaleModel" | "defaultMaskModel" | "defaultVideoUpscaleModel"
 > & {
   server: FileMediaProviderEndpoint | null;
   videoServer: FileMediaProviderEndpoint | null;
@@ -114,6 +114,8 @@ export type FileMediaGenSettings = Omit<
   defaultImageUpscaleModel?: string;
   /** Absent in files written before subject masking was added. */
   defaultMaskModel?: string;
+  /** Absent in files written before video upscaling was added. */
+  defaultVideoUpscaleModel?: string;
 };
 
 export interface FilePreferences {

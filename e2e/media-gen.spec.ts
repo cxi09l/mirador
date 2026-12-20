@@ -17,6 +17,7 @@ const MP4_BYTES = Buffer.from(
   "AAAAIGZ0eXBpc29tAAACAGlzb21pc28yYXZjMW1wNDEAAAMVbW9vdgAAAGxtdmhkAAAAAAAAAAAAAAAAAAAD6AAAAGQAAQAAAQAAAAAAAAAAAAAAAAEAAAAAAAAAAAAAAAAAAAABAAAAAAAAAAAAAAAAAABAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAgAAAj90cmFrAAAAXHRraGQAAAADAAAAAAAAAAAAAAABAAAAAAAAAGQAAAAAAAAAAAAAAAAAAAAAAAEAAAAAAAAAAAAAAAAAAAABAAAAAAAAAAAAAAAAAABAAAAAABAAAAAQAAAAAAAkZWR0cwAAABxlbHN0AAAAAAAAAAEAAABkAAAAAAABAAAAAAG3bWRpYQAAACBtZGhkAAAAAAAAAAAAAAAAAAAoAAAABABVxAAAAAAALWhkbHIAAAAAAAAAAHZpZGUAAAAAAAAAAAAAAABWaWRlb0hhbmRsZXIAAAABYm1pbmYAAAAUdm1oZAAAAAEAAAAAAAAAAAAAACRkaW5mAAAAHGRyZWYAAAAAAAAAAQAAAAx1cmwgAAAAAQAAASJzdGJsAAAAvnN0c2QAAAAAAAAAAQAAAK5hdmMxAAAAAAAAAAEAAAAAAAAAAAAAAAAAAAAAABAAEABIAAAASAAAAAAAAAABFUxhdmM2Mi4yOC4xMDAgbGlieDI2NAAAAAAAAAAAAAAAGP//AAAANGF2Y0MBZAAK/+EAF2dkAAqs2V7ARAAAAwAEAAADAFA8SJZYAQAGaOvjyyLA/fj4AAAAABBwYXNwAAAAAQAAAAEAAAAUYnRydAAAAAAAAN9wAAAAAAAAABhzdHRzAAAAAAAAAAEAAAABAAAEAAAAABxzdHNjAAAAAAAAAAEAAAABAAAAAQAAAAEAAAAUc3RzegAAAAAAAALLAAAAAQAAABRzdGNvAAAAAAAAAAEAAANFAAAAYnVkdGEAAABabWV0YQAAAAAAAAAhaGRscgAAAAAAAAAAbWRpcmFwcGwAAAAAAAAAAAAAAAAtaWxzdAAAACWpdG9vAAAAHWRhdGEAAAABAAAAAExhdmY2Mi4xMi4xMDAAAAAIZnJlZQAAAtNtZGF0AAACrgYF//+q3EXpvebZSLeWLNgg2SPu73gyNjQgLSBjb3JlIDE2NSByMzIyMiBiMzU2MDVhIC0gSC4yNjQvTVBFRy00IEFWQyBjb2RlYyAtIENvcHlsZWZ0IDIwMDMtMjAyNSAtIGh0dHA6Ly93d3cudmlkZW9sYW4ub3JnL3gyNjQuaHRtbCAtIG9wdGlvbnM6IGNhYmFjPTEgcmVmPTMgZGVibG9jaz0xOjA6MCBhbmFseXNlPTB4MzoweDExMyBtZT1oZXggc3VibWU9NyBwc3k9MSBwc3lfcmQ9MS4wMDowLjAwIG1peGVkX3JlZj0xIG1lX3JhbmdlPTE2IGNocm9tYV9tZT0xIHRyZWxsaXM9MSA4eDhkY3Q9MSBjcW09MCBkZWFkem9uZT0yMSwxMSBmYXN0X3Bza2lwPTEgY2hyb21hX3FwX29mZnNldD0tMiB0aHJlYWRzPTEgbG9va2FoZWFkX3RocmVhZHM9MSBzbGljZWRfdGhyZWFkcz0wIG5yPTAgZGVjaW1hdGU9MSBpbnRlcmxhY2VkPTAgYmZyYW1lcz0zIGJfcHlyYW1pZD0yIGJfYWRhcHQ9MSBiX2JpYXM9MCBkaXJlY3Q9MSB3ZWlnaHRiPTEgb3Blbl9nb3A9MCB3ZWlnaHRwPTIga2V5aW50PTI1MCBrZXlpbnRfbWluPTEwIHNjZW5lY3V0PTQwIGludHJhX3JlZnJlc2g9MCByY19sb29rYWhlYWQ9NDAgcmM9Y3JmIG1idHJlZT0xIGNyZj0yMy4wIHFjb21wPTAuNjAgcXBtaW49MCBxcG1heD02OSBxcHN0ZXA9NCBpcF9yYXRpbz0xLjQwIGFxPTE6MS4wMACAAAAAFWWIhAA3//7hA/gU103+Y49D2QFowQ==",
   "base64",
 );
+const WEBM_BYTES = Buffer.from([0x1a, 0x45, 0xdf, 0xa3, 0x9f, 0x42, 0x86, 0x81, 0x01, 0x42, 0xf7, 0x81, 0x01]);
 const PNG_B64 = PNG_BYTES.toString("base64");
 
 /** Half a second of a 440 Hz tone, with the unknown-length header Radiance streams (both sizes 0xFFFFFFFF). */
@@ -86,6 +87,8 @@ let radianceHasVideo = false;
 let radianceHasMusic = false;
 let radianceHasMiniMaxH3 = false;
 let radianceHasUpscale = false;
+let radianceHasVideoUpscale = false;
+let radianceServeWebm = false;
 let radianceHasMask = false;
 let radianceVideoImageCond = true;
 let radianceVideoKeyframes = true;
@@ -99,6 +102,7 @@ const radianceVideoPolls = new Map<string, number>();
 const radianceRequests: { method: string; path: string; body?: unknown }[] = [];
 const radianceEditForms: Record<string, string>[] = [];
 const radianceMaskForms: Record<string, string>[] = [];
+const radianceVideoForms: Record<string, string>[] = [];
 
 const radianceServer = createServer(async (request, response) => {
   const url = new URL(request.url ?? "/", "http://127.0.0.1");
@@ -171,6 +175,19 @@ const radianceServer = createServer(async (request, response) => {
           image_upscale: true,
           upscale_scales: [4],
           upscale_levels: 0,
+        },
+      });
+    }
+    if (radianceHasVideoUpscale) {
+      data.push({
+        id: "flashvsr-plus",
+        capabilities: {
+          image_upscale: true,
+          video_upscale: true,
+          video_generation: false,
+          upscale_max_frames: 64,
+          upscale_max_clip_side: 1024,
+          upscale_clip_size_multiple: 128,
         },
       });
     }
@@ -260,14 +277,21 @@ const radianceServer = createServer(async (request, response) => {
   if (method === "POST" && url.pathname === "/v1/videos") {
     const raw = await readBody(request);
     const contentType = request.headers["content-type"] ?? "";
-    const body = contentType.includes("multipart/form-data")
-      ? [...(await new Response(new Uint8Array(raw), { headers: { "content-type": contentType } }).formData()).keys()]
-      : raw.length;
+    let body: unknown = raw.length;
+    let isUpscale = false;
+    if (contentType.includes("multipart/form-data")) {
+      const form = await new Response(new Uint8Array(raw), { headers: { "content-type": contentType } }).formData();
+      const record: Record<string, string> = {};
+      for (const [k, v] of form.entries()) record[k] = typeof v === "string" ? v : `[file:${(v as File).name}]`;
+      radianceVideoForms.push(record);
+      body = [...form.keys()];
+      isUpscale = record.model === "flashvsr-plus";
+    }
     radianceRequests.push({ method, path: url.pathname, body });
     radianceVideoCounter += 1;
     const id = `vid-${radianceVideoCounter}`;
     radianceVideoPolls.set(id, 0);
-    return sendJson(response, { id, status: "queued", progress: 0 });
+    return sendJson(response, { id, status: "queued", progress: 0, ...(isUpscale ? { size: "2560x1408" } : {}) });
   }
 
   const videoPollMatch = url.pathname.match(/^\/v1\/videos\/([^/]+)$/);
@@ -286,6 +310,11 @@ const radianceServer = createServer(async (request, response) => {
     if (url.searchParams.get("variant") === "thumbnail") {
       response.writeHead(200, { "Content-Type": "image/webp" });
       response.end(WEBP_BYTES);
+      return;
+    }
+    if (radianceServeWebm) {
+      response.writeHead(200, { "Content-Type": "video/webm" });
+      response.end(WEBM_BYTES);
       return;
     }
     response.writeHead(200, { "Content-Type": "video/mp4" });
@@ -1550,6 +1579,154 @@ test.describe.serial("Media generation workflows", () => {
 
     radianceHasUpscale = false;
     radianceHasMask = false;
+    errors.assertNone();
+  });
+
+  test("video upscalers: discovery, Settings separation, Video -> Upscale tab, and one-click chaining from Studio and Canvas", async ({ page }) => {
+    test.setTimeout(120_000);
+    const errors = watchErrors(page);
+    await signIn(page, host);
+    await page.goto(conversationUrl);
+
+    radianceRequests.length = 0;
+    radianceVideoForms.length = 0;
+    radianceHasVideo = true;
+    radianceHasMiniMaxH3 = false;
+    radianceHasMusic = false;
+    radianceHasUpscale = false;
+    radianceHasMask = false;
+    radianceHasVideoUpscale = true;
+
+    const settings = await openSettings(page, "Media");
+    await settings.getByRole("radiogroup", { name: "Provider", exact: true }).getByRole("radio", { name: /OpenAI-compatible/ }).click();
+    await settings.locator("#media-primary-url").fill(serverOrigin(radianceServer));
+    const separateVideo = settings.getByRole("checkbox", { name: /Use a separate server for video/ });
+    if (await separateVideo.isChecked()) await separateVideo.uncheck();
+    await settings.getByRole("button", { name: "Test & discover models" }).click();
+    await expect(settings.locator(".media-settings-models").getByText("flashvsr-plus")).toBeVisible();
+    await expect(settings.getByText("Default video upscaler")).toBeVisible();
+    const defaultVideoSelect = settings.locator(".media-settings-field", { hasText: "Default video model" }).locator("select");
+    await expect(defaultVideoSelect.locator("option[value='flashvsr-plus']")).toHaveCount(0);
+    await expect(defaultVideoSelect.locator("option[value='ltx-2.5']")).toHaveCount(1);
+    const defaultVideoUpscalerSelect = settings.locator(".media-settings-field", { hasText: "Default video upscaler" }).locator("select");
+    await expect(defaultVideoUpscalerSelect.locator("option[value='flashvsr-plus']")).toHaveCount(1);
+    const saveButton = settings.getByRole("button", { name: "Save", exact: true });
+    if (await saveButton.isEnabled()) {
+      await saveButton.click();
+      await expect(settings.getByRole("status")).toHaveText("Saved.");
+    }
+    await settings.getByRole("button", { name: "Close" }).click();
+
+    const canvas = page.locator(".canvas-panel:visible");
+    const mediaTab = canvas.getByRole("button", { name: "Media", exact: true });
+    const studio = canvas.locator(".media-studio");
+    if (!(await studio.isVisible().catch(() => false))) await mediaTab.click();
+    await expect(studio).toBeVisible();
+    await studio.getByRole("button", { name: "Refresh", exact: true }).click();
+    await expect(studio.getByRole("button", { name: "Refresh", exact: true })).toBeEnabled();
+
+    // Dual-capability flashvsr-plus appears in Image -> Upscale and stays out of Image -> Generate and Image -> Edit.
+    const submodes = studio.getByRole("tablist", { name: "Generation mode" });
+    await studio.getByRole("tablist", { name: "Media type" }).getByRole("tab", { name: "Image", exact: true }).click();
+    await submodes.getByRole("tab", { name: "Generate", exact: true }).click();
+    const imageModelSelect = studio.locator(".media-studio-model-row select").first();
+    await expect(imageModelSelect.locator("option[value='flashvsr-plus']")).toHaveCount(0);
+    await submodes.getByRole("tab", { name: "Edit", exact: true }).click();
+    await expect(imageModelSelect.locator("option[value='flashvsr-plus']")).toHaveCount(0);
+    await submodes.getByRole("tab", { name: "Upscale", exact: true }).click();
+    await expect(imageModelSelect.locator("option[value='flashvsr-plus']")).toHaveCount(1);
+
+    // Switch to Video modality and verify Upscale sub-mode tab appears.
+    await studio.getByRole("tablist", { name: "Media type" }).getByRole("tab", { name: "Video", exact: true }).click();
+    await expect(submodes.getByRole("tab", { name: "Text to video", exact: true })).toBeVisible();
+    await expect(submodes.getByRole("tab", { name: "Image to video", exact: true })).toBeVisible();
+    await expect(submodes.getByRole("tab", { name: "Upscale", exact: true })).toBeVisible();
+
+    // Ensure flashvsr-plus does NOT leak into Text to video model dropdown.
+    const modelSelect = studio.locator(".media-studio-model-row select").first();
+    await expect(modelSelect.locator("option[value='flashvsr-plus']")).toHaveCount(0);
+
+    // Generate a video first via Text to video.
+    await studio.locator(".media-studio-prompt").fill("mountain ridge timelapse");
+    await studio.getByRole("button", { name: "Generate", exact: true }).click();
+    await expect(studio.locator(".media-studio-stage-card")).toHaveAttribute("data-media-state", "ready", { timeout: 20_000 });
+
+    // One-click Upscale button in Studio switches to Video -> Upscale, promptless, preloaded, with capability pills.
+    await studio.locator(".media-studio-stage-card").getByRole("button", { name: "Upscale", exact: true }).click();
+    await expect(submodes.getByRole("tab", { name: "Upscale", exact: true })).toHaveAttribute("aria-selected", "true");
+    await expect(studio.locator(".media-studio-prompt")).toHaveCount(0);
+    await expect(studio.locator(".media-studio-dropzone.has-image")).toBeVisible();
+    await expect(studio.locator(".media-studio-model-row")).toContainText("Max 64 frames");
+    await expect(studio.locator(".media-studio-model-row")).toContainText("Max 1024px");
+    await expect(studio.locator(".media-studio-model-row")).toContainText("Multiple of 128");
+
+    // Verify one-click Upscale button also appears on the ready video in Canvas view.
+    await mediaTab.click();
+    const canvasMedia = canvas.locator(".media-canvas-view");
+    await expect(canvasMedia).toHaveAttribute("data-media-state", "ready", { timeout: 20_000 });
+    await canvasMedia.getByRole("button", { name: "Upscale", exact: true }).click();
+    await expect(studio).toBeVisible();
+    await expect(submodes.getByRole("tab", { name: "Upscale", exact: true })).toHaveAttribute("aria-selected", "true");
+    await expect(studio.locator(".media-studio-dropzone.has-image")).toBeVisible();
+
+    // Select scale=2 and submit; verify multipart POST /v1/videos with input_reference + scale=2 and NO prompt.
+    await studio.locator(".media-studio-param", { hasText: "Scale" }).locator("select").selectOption("2");
+    await studio.locator(".media-studio-submit-row").getByRole("button", { name: "Upscale", exact: true }).click();
+    await expect.poll(() => radianceVideoForms.length).toBe(1);
+    expect(radianceVideoForms[0]).toMatchObject({
+      model: "flashvsr-plus",
+      scale: "2",
+    });
+    expect(radianceVideoForms[0]?.input_reference).toMatch(/^\[file:/);
+    expect(radianceVideoForms[0]?.prompt).toBeUndefined();
+    expect(radianceVideoForms[0]?.outscale).toBeUndefined();
+
+    await expect(studio.locator(".media-studio-stage-card")).toHaveAttribute("data-media-state", "ready", { timeout: 20_000 });
+    await expect(studio.locator(".media-studio-stage-card")).toContainText("Upscaled video");
+    await expect(studio.locator(".media-studio-stage-card")).toContainText("2×");
+    await expect(studio.locator(".media-studio-stage-card")).toContainText("2560x1408");
+    await expect(studio.locator(".media-studio-stage-card video")).toBeVisible();
+
+    // VideoDropzone rejects WebM files.
+    await studio.locator(".media-studio-dropzone input[type='file']").setInputFiles({
+      name: "clip.webm",
+      mimeType: "video/webm",
+      buffer: WEBM_BYTES,
+    });
+    await expect(studio.locator(".media-canvas-notice.error")).toContainText("MP4 or MOV");
+
+    // Switching t2v -> upscale_video -> t2v clears stale size / scale / seed.
+    await submodes.getByRole("tab", { name: "Text to video", exact: true }).click();
+    const paramsToggle = studio.getByRole("button", { name: /Parameters/ });
+    if ((await paramsToggle.getAttribute("aria-expanded")) !== "true") await paramsToggle.click();
+    await studio.locator(".media-studio-param", { hasText: "Size" }).locator("select").selectOption("1280x704");
+    await studio.locator(".media-studio-param", { hasText: "Seed" }).locator("input").fill("77");
+    await submodes.getByRole("tab", { name: "Upscale", exact: true }).click();
+    await expect(studio.locator(".media-studio-param", { hasText: "Target size" }).locator("input")).toHaveValue("");
+    await expect(studio.locator(".media-studio-param", { hasText: "Scale" }).locator("select")).toHaveValue("");
+    await expect(studio.locator(".media-studio-param", { hasText: "Seed" }).locator("input")).toHaveValue("");
+    await studio.locator(".media-studio-param", { hasText: "Target size" }).locator("input").fill("1920x1080");
+    await studio.locator(".media-studio-param", { hasText: "Scale" }).locator("select").selectOption("4");
+    await studio.locator(".media-studio-param", { hasText: "Seed" }).locator("input").fill("99");
+    await submodes.getByRole("tab", { name: "Text to video", exact: true }).click();
+    if ((await paramsToggle.getAttribute("aria-expanded")) !== "true") await paramsToggle.click();
+    await expect(studio.locator(".media-studio-param", { hasText: "Size" }).locator("select")).toHaveValue("");
+    await expect(studio.locator(".media-studio-param", { hasText: "Seed" }).locator("input")).toHaveValue("");
+
+    // A WebM generation shows no Upscale button in Studio or Canvas.
+    radianceServeWebm = true;
+    await studio.locator(".media-studio-prompt").fill("webm test clip");
+    await studio.getByRole("button", { name: "Generate", exact: true }).click();
+    await expect(studio.locator(".media-studio-stage-card")).toHaveAttribute("data-media-state", "ready", { timeout: 20_000 });
+    await expect(studio.locator(".media-studio-stage-card")).toContainText("webm test clip");
+    await expect(studio.locator(".media-studio-stage-card").getByRole("button", { name: "Upscale", exact: true })).toHaveCount(0);
+    await mediaTab.click();
+    await expect(canvasMedia).toHaveAttribute("data-media-state", "ready", { timeout: 20_000 });
+    await expect(canvasMedia.getByRole("button", { name: "Upscale", exact: true })).toHaveCount(0);
+
+    radianceServeWebm = false;
+    radianceHasVideoUpscale = false;
+    radianceHasVideo = false;
     errors.assertNone();
   });
 });

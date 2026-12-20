@@ -3,6 +3,7 @@ import { readFile, realpath } from "node:fs/promises";
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
 import {
   activeMediaEndpointSource,
+  activeVideoUpscaleEndpointSource,
   defaultMediaModel,
   isMediaGenConfigured,
   isMediaId,
@@ -12,12 +13,17 @@ import {
   mediaImageGenerateAvailable,
   mediaImageMaskAvailable,
   mediaImageUpscaleAvailable,
+  mediaVideoGenerateAvailable,
+  mediaVideoUpscaleAvailable,
   mediaVideoUsesKeyframes,
   modelsForImageEdit,
   modelsForImageGenerate,
   modelsForImageMask,
   modelsForImageUpscale,
   modelsForMediaKind,
+  modelsForVideoGenerate,
+  modelsForVideoI2v,
+  modelsForVideoUpscale,
   type DiscoveredMediaModel,
   type MediaGenerateInput,
   type MediaGeneration,
@@ -58,6 +64,7 @@ import {
   MAX_MEDIA_VIDEO_BYTES,
   MediaHttpError,
   upscaleOpenAIImage,
+  upscaleOpenAIVideo,
   type DetectedMediaFormat,
   type MediaBinaryAsset,
 } from "./media-gen-client.ts";
@@ -179,11 +186,13 @@ export interface MediaAvailability {
   imageUpscale: boolean;
   imageMask: boolean;
   video: boolean;
+  videoUpscale: boolean;
   audio: boolean;
   imageModels: DiscoveredMediaModel[];
   imageUpscaleModels: DiscoveredMediaModel[];
   imageMaskModels: DiscoveredMediaModel[];
   videoModels: DiscoveredMediaModel[];
+  videoUpscaleModels: DiscoveredMediaModel[];
   audioModels: DiscoveredMediaModel[];
 }
 
@@ -193,6 +202,7 @@ export interface MediaGenerationContext {
   workspace?: Workspace;
   conversation?: Conversation;
   workspaceImagePaths?: string[];
+  workspaceVideoPath?: string;
   workspaceVideoPaths?: string[];
   workspaceAudioPaths?: string[];
   orderedWorkspaceImageRefs?: MediaWorkspaceReferenceItem[];
@@ -206,6 +216,7 @@ export interface MediaGenerationContext {
 interface VideoGenerationBuffers {
   inputImage?: MediaBinaryAsset;
   lastFrame?: MediaBinaryAsset;
+  upscaleVideo?: MediaBinaryAsset;
   referenceImages?: MediaBinaryAsset[];
   referenceVideos: MediaBinaryAsset[];
   referenceAudios: MediaBinaryAsset[];
@@ -338,11 +349,13 @@ export class MediaGenService {
         imageUpscale: false,
         imageMask: false,
         video: false,
+        videoUpscale: false,
         audio: false,
         imageModels: [],
         imageUpscaleModels: [],
         imageMaskModels: [],
         videoModels: [],
+        videoUpscaleModels: [],
         audioModels: [],
       };
     }
@@ -350,16 +363,15 @@ export class MediaGenService {
     const imageModels = modelsForImageGenerate(settings, snapshot);
     const imageUpscaleModels = modelsForImageUpscale(settings, snapshot);
     const imageMaskModels = modelsForImageMask(settings, snapshot);
-    const videoModels = modelsForMediaKind(settings, snapshot, "video");
+    const videoModels = modelsForVideoGenerate(settings, snapshot);
+    const videoUpscaleModels = modelsForVideoUpscale(settings, snapshot);
     const audioModels = modelsForMediaKind(settings, snapshot, "audio");
 
     const image = mediaImageGenerateAvailable(settings, snapshot);
     const imageUpscale = mediaImageUpscaleAvailable(settings, snapshot);
     const imageMask = mediaImageMaskAvailable(settings, snapshot);
-    const video =
-      isMediaProviderConfigured(settings.videoServer) ||
-      settings.defaultVideoModel.trim() !== "" ||
-      videoModels.length > 0;
+    const video = mediaVideoGenerateAvailable(settings, snapshot);
+    const videoUpscale = mediaVideoUpscaleAvailable(settings, snapshot);
 
     const audio = mediaAudioAvailable(settings, snapshot);
 
@@ -369,11 +381,13 @@ export class MediaGenService {
       imageUpscale,
       imageMask,
       video,
+      videoUpscale,
       audio,
       imageModels,
       imageUpscaleModels,
       imageMaskModels,
       videoModels,
+      videoUpscaleModels,
       audioModels,
     };
   }
@@ -481,14 +495,16 @@ export class MediaGenService {
   }
 
   async startGeneration(input: MediaGenerateInput, context: MediaGenerationContext = {}): Promise<MediaGeneration> {
-    const isFilterMode = input.kind === "image" && (input.mode === "upscale_image" || input.mode === "mask");
+    const isVideoUpscaleMode = input.kind === "video" && input.mode === "upscale_video";
+    const isImageFilterMode = input.kind === "image" && (input.mode === "upscale_image" || input.mode === "mask");
+    const isFilterMode = isImageFilterMode || isVideoUpscaleMode;
     const prompt = (input.prompt ?? "").trim();
     if (!isFilterMode && !prompt) throw new Error("Prompt cannot be empty.");
     const lyrics = input.lyrics?.trim() ?? "";
     if (input.kind === "audio" && !lyrics) throw new Error("Lyrics, or the words to speak, cannot be empty.");
 
     const settings = this.settings();
-    const { endpoint, source } = this.resolveEndpoint(settings, input.kind);
+    const { endpoint, source } = this.resolveEndpoint(settings, input.kind, isVideoUpscaleMode ? "upscale_video" : input.mode);
 
     if (input.kind === "image" && input.mode === "upscale_image" && endpoint.provider !== "openai") {
       throw new Error("Image upscaling requires an OpenAI-compatible media server such as Radiance.");
@@ -496,9 +512,101 @@ export class MediaGenService {
     if (input.kind === "image" && input.mode === "mask" && endpoint.provider !== "openai") {
       throw new Error("Subject masks require an OpenAI-compatible media server such as Radiance.");
     }
+    if (isVideoUpscaleMode && endpoint.provider !== "openai") {
+      throw new Error("Video upscaling requires an OpenAI-compatible media server such as Radiance.");
+    }
 
     const workspace = context.workspace ?? (input.workspaceId ? this.store.findWorkspace(input.workspaceId) : undefined);
     const conversation = context.conversation ?? (input.conversationId ? this.store.findConversation(input.conversationId) : undefined);
+
+    if (isVideoUpscaleMode) {
+      if (input.outscale !== undefined) {
+        throw new Error("Video upscaling uses scale (1, 2, or 4), not outscale.");
+      }
+      if (input.scale !== undefined && (!Number.isInteger(input.scale) || ![1, 2, 4].includes(input.scale))) {
+        throw new Error("Video upscale factor must be 1, 2, or 4.");
+      }
+      const model = this.resolveModel(settings, "video", source, "upscale_video", input.model);
+      const discoveredModel = this.findDiscoveredModel(model, endpoint.provider, source);
+      if (input.scale !== undefined) {
+        const supportedScales = discoveredModel?.capabilities.upscaleScales;
+        if (supportedScales && supportedScales.length > 0 && !supportedScales.includes(input.scale)) {
+          throw new Error(`Model ${model} supports upscale scales ${supportedScales.join(", ")}.`);
+        }
+      }
+
+      const videoInputs: { asset: MediaBinaryAsset; sourceMediaId: string | null; label: string }[] = [];
+      if (input.referenceVideoMediaId) {
+        const loaded = await this.loadMediaAsset(input.referenceVideoMediaId, "video");
+        videoInputs.push({ asset: loaded.asset, sourceMediaId: input.referenceVideoMediaId, label: loaded.label });
+      }
+      if (input.referenceVideoUploadId) {
+        const asset = await this.loadUploadedReference(input.referenceVideoUploadId, "video");
+        videoInputs.push({ asset, sourceMediaId: null, label: "Uploaded video" });
+      }
+      if (context.workspaceVideoPath) {
+        if (!workspace) throw new Error("A workspace is required when referencing workspace video files.");
+        const asset = await this.loadWorkspaceAsset(workspace, conversation, context.workspaceVideoPath, "video");
+        videoInputs.push({ asset, sourceMediaId: null, label: context.workspaceVideoPath });
+      }
+      if (videoInputs.length !== 1) {
+        throw new Error("Video upscaling requires exactly one video.");
+      }
+      const chosen = videoInputs[0]!;
+      if (chosen.asset.mimeType !== "video/mp4" && chosen.asset.mimeType !== "video/quicktime") {
+        throw new Error("Video upscaling requires an MP4 or MOV video (WebM is not supported).");
+      }
+
+      const id = crypto.randomUUID().replaceAll("-", "");
+      const now = Date.now();
+      let gen: MediaGeneration = {
+        id,
+        kind: "video",
+        mode: "upscale_video",
+        ...startedStateOf("video"),
+        progressText: null,
+        prompt: "",
+        negativePrompt: null,
+        model,
+        provider: endpoint.provider,
+        size: input.size?.trim() || null,
+        aspectRatio: null,
+        seconds: null,
+        steps: null,
+        guidanceScale: null,
+        seed: input.seed ?? null,
+        background: null,
+        decoder: null,
+        latentUpscale: null,
+        ...(input.scale !== undefined && { scale: input.scale }),
+        sourceMediaId: chosen.sourceMediaId,
+        sourceLabel: chosen.label,
+        remoteJobId: null,
+        remoteEndpointSource: source,
+        fileName: null,
+        mimeType: null,
+        byteSize: null,
+        hasThumbnail: false,
+        savedPaths: [],
+        workspaceId: workspace?.id ?? input.workspaceId ?? null,
+        conversationId: conversation?.id ?? null,
+        canvasItemId: null,
+        caller: input.caller ?? "studio",
+        resumeConversation: Boolean(input.resume && conversation?.id),
+        saveToOnComplete: input.saveTo?.trim() || null,
+        error: null,
+        createdAt: now,
+        completedAt: null,
+      };
+
+      return this.launchGenerationRecord(gen, input.title, (started) =>
+        this.runVideoGeneration(started, endpoint, discoveredModel, {
+          upscaleVideo: chosen.asset,
+          referenceVideos: [],
+          referenceAudios: [],
+        }),
+      );
+    }
 
     const hasVideoKeyframe =
       input.kind === "video" &&
@@ -856,43 +964,23 @@ export class MediaGenService {
       completedAt: null,
     };
 
-    this.store.upsertMediaGeneration(gen);
-    if (gen.conversationId && this.store.findConversation(gen.conversationId)) {
-      try {
-        const item = this.canvas.upsertMedia(gen.conversationId, gen, input.title);
-        gen = { ...gen, canvasItemId: item.id };
-        this.store.upsertMediaGeneration(gen);
-      } catch (error) {
-        console.warn("media canvas upsert skipped:", error);
-      }
-    }
-    this.hub.broadcast({ type: "media.update", generation: gen });
-
-    const task = this.runGeneration(
-      gen,
-      endpoint,
-      discoveredModel,
-      input,
-      referenceImages,
-      mask,
-      lastFrame,
-      {
-        useRef2va: hasVideoRef2va && !hasVideoKeyframe,
-        referenceVideos,
-        referenceAudios,
-        guideAudio,
-      },
-    ).catch((error) => {
-      console.error("media generation task failed:", error);
-      return this.store.findMediaGeneration(id) ?? gen;
-    });
-
-    this.completionPromises.set(id, task);
-    void task.finally(() => {
-      this.completionPromises.delete(id);
-    });
-
-    return gen;
+    return this.launchGenerationRecord(gen, input.title, (started) =>
+      this.runGeneration(
+        started,
+        endpoint,
+        discoveredModel,
+        input,
+        referenceImages,
+        mask,
+        lastFrame,
+        {
+          useRef2va: hasVideoRef2va && !hasVideoKeyframe,
+          referenceVideos,
+          referenceAudios,
+          guideAudio,
+        },
+      ),
+    );
   }
 
   async awaitGeneration(id: string, timeoutMs?: number): Promise<{ generation: MediaGeneration; timedOut: boolean }> {
@@ -1373,9 +1461,21 @@ export class MediaGenService {
     };
 
     const job =
-      endpoint.provider === "gemini"
-        ? await createGeminiVideo(endpoint, params, reqOpts)
-        : await createOpenAIVideo(endpoint, params, reqOpts);
+      initial.mode === "upscale_video"
+        ? await upscaleOpenAIVideo(
+            endpoint,
+            {
+              model: initial.model,
+              video: buffers.upscaleVideo!,
+              scale: initial.scale,
+              size: initial.size ?? undefined,
+              seed: initial.seed ?? undefined,
+            },
+            reqOpts,
+          )
+        : endpoint.provider === "gemini"
+          ? await createGeminiVideo(endpoint, params, reqOpts)
+          : await createOpenAIVideo(endpoint, params, reqOpts);
 
     const latest = this.store.findMediaGeneration(initial.id);
     if (controller.signal.aborted || !latest || latest.state === "cancelled") {
@@ -1387,10 +1487,12 @@ export class MediaGenService {
       return null;
     }
 
+    const reportedSize = "size" in job && typeof job.size === "string" && job.size.trim() ? job.size.trim() : undefined;
     return this.persistAndBroadcast({
       ...latest,
       state: "generating",
       remoteJobId: job.id,
+      ...(reportedSize !== undefined && { resultSize: reportedSize }),
       progress: "progress" in job && typeof job.progress === "number" ? job.progress : 0,
     });
   }
@@ -1417,6 +1519,7 @@ export class MediaGenService {
       // Release large binary reference buffers before polling begins.
       buffers.inputImage = undefined;
       buffers.lastFrame = undefined;
+      buffers.upscaleVideo = undefined;
       buffers.referenceImages = undefined;
       buffers.referenceVideos = [];
       buffers.referenceAudios = [];
@@ -1485,12 +1588,23 @@ export class MediaGenService {
                 completedAt: Date.now(),
               });
             }
+            const reportedSize = job.size?.trim() || undefined;
             if (normalized === "completed" || normalized === "succeeded") {
+              if (reportedSize && reportedSize !== latest.resultSize) {
+                this.persistAndBroadcast({ ...latest, resultSize: reportedSize });
+              }
               const downloaded = await downloadOpenAIVideo(endpoint, current.remoteJobId, reqOpts);
-              return await this.finishVideo(latest, downloaded.video, downloaded.thumbnail);
+              return await this.finishVideo(this.store.findMediaGeneration(id) ?? latest, downloaded.video, downloaded.thumbnail);
             }
-            if (job.progress !== null && job.progress !== latest.progress) {
-              this.persistAndBroadcast({ ...latest, state: "generating", progress: job.progress });
+            const progressChanged = job.progress !== null && job.progress !== latest.progress;
+            const sizeChanged = reportedSize !== undefined && reportedSize !== latest.resultSize;
+            if (progressChanged || sizeChanged) {
+              this.persistAndBroadcast({
+                ...latest,
+                state: "generating",
+                ...(job.progress !== null && { progress: job.progress }),
+                ...(reportedSize !== undefined && { resultSize: reportedSize }),
+              });
             }
           }
         } catch (error) {
@@ -1616,6 +1730,37 @@ export class MediaGenService {
     });
   }
 
+  private launchGenerationRecord(
+    initial: MediaGeneration,
+    title: string | undefined,
+    runner: (gen: MediaGeneration) => Promise<MediaGeneration>,
+  ): MediaGeneration {
+    let gen = initial;
+    this.store.upsertMediaGeneration(gen);
+    if (gen.conversationId && this.store.findConversation(gen.conversationId)) {
+      try {
+        const item = this.canvas.upsertMedia(gen.conversationId, gen, title);
+        gen = { ...gen, canvasItemId: item.id };
+        this.store.upsertMediaGeneration(gen);
+      } catch (error) {
+        console.warn("media canvas upsert skipped:", error);
+      }
+    }
+    this.hub.broadcast({ type: "media.update", generation: gen });
+
+    const task = runner(gen).catch((error) => {
+      console.error("media generation task failed:", error);
+      return this.store.findMediaGeneration(gen.id) ?? gen;
+    });
+
+    this.completionPromises.set(gen.id, task);
+    void task.finally(() => {
+      this.completionPromises.delete(gen.id);
+    });
+
+    return gen;
+  }
+
   private persistAndBroadcast(gen: MediaGeneration): MediaGeneration {
     this.store.upsertMediaGeneration(gen);
     if (gen.conversationId && this.store.findConversation(gen.conversationId)) {
@@ -1633,10 +1778,13 @@ export class MediaGenService {
     return gen;
   }
 
-  private resolveEndpoint(settings: MediaGenSettings, kind: MediaKind): { endpoint: MediaProviderEndpoint; source: "shared" | "video" } {
-    const source = activeMediaEndpointSource(settings, kind);
+  private resolveEndpoint(settings: MediaGenSettings, kind: MediaKind, mode?: MediaGenerationMode): { endpoint: MediaProviderEndpoint; source: "shared" | "video" } {
+    const source = mode === "upscale_video" ? activeVideoUpscaleEndpointSource(settings) : activeMediaEndpointSource(settings, kind);
     const endpoint = source ? this.endpointBySource(settings, source) : null;
     if (source && endpoint) return { endpoint, source };
+    if (mode === "upscale_video") {
+      throw new Error("Video upscaling requires an OpenAI-compatible media server such as Radiance.");
+    }
     throw new Error(`No ${kind === "audio" ? "sound" : kind} generation server is configured.`);
   }
 
@@ -1668,16 +1816,25 @@ export class MediaGenService {
       if (maskers.length > 0) return maskers[0]!.id;
       throw new Error("No subject mask model is configured or discovered.");
     }
+    if (mode === "upscale_video") {
+      const configuredDefault = settings.defaultVideoUpscaleModel.trim();
+      if (configuredDefault) return configuredDefault;
+      const upscalers = modelsForVideoUpscale(settings, this.modelsSnapshot);
+      if (upscalers.length > 0) return upscalers[0]!.id;
+      throw new Error("No video upscaling model is configured or discovered.");
+    }
     const configuredDefault = defaultMediaModel(settings, kind);
     const discovered =
       kind === "image"
         ? modelsForImageGenerate(settings, this.modelsSnapshot)
-        : (this.modelsSnapshot?.models ?? []).filter((model) => model.source === source && model.kinds.includes(kind));
+        : kind === "video"
+          ? modelsForVideoGenerate(settings, this.modelsSnapshot)
+          : (this.modelsSnapshot?.models ?? []).filter((model) => model.source === source && model.kinds.includes(kind));
     const capable =
       kind === "image"
         ? modelsForImageEdit(settings, this.modelsSnapshot)
         : kind === "video"
-          ? discovered.filter((model) => model.capabilities.videoImageCond !== false || model.capabilities.videoKeyframes === true)
+          ? modelsForVideoI2v(settings, this.modelsSnapshot)
           : discovered;
     const needsReference = mode === "edit" || mode === "i2v";
     if (needsReference) {
@@ -1821,7 +1978,7 @@ export class MediaGenService {
   }
 
   private availabilityKey(availability: MediaAvailability): string {
-    return `${availability.configured ? 1 : 0}:${availability.image ? 1 : 0}:${availability.imageUpscale ? 1 : 0}:${availability.imageMask ? 1 : 0}:${availability.video ? 1 : 0}:${availability.audio ? 1 : 0}`;
+    return `${availability.configured ? 1 : 0}:${availability.image ? 1 : 0}:${availability.imageUpscale ? 1 : 0}:${availability.imageMask ? 1 : 0}:${availability.video ? 1 : 0}:${availability.videoUpscale ? 1 : 0}:${availability.audio ? 1 : 0}`;
   }
 
   private emitAvailabilityIfChanged(): void {

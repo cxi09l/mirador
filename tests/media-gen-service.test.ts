@@ -31,6 +31,7 @@ const MOV_BYTES = new Uint8Array([
   0x00, 0x00, 0x00, 0x14, 0x66, 0x74, 0x79, 0x70, 0x71, 0x74, 0x20, 0x20, 0x00, 0x00, 0x00, 0x00,
   0x71, 0x74, 0x20, 0x20,
 ]);
+const WEBM_BYTES = new Uint8Array([0x1a, 0x45, 0xdf, 0xa3, 0x9f, 0x42, 0x86, 0x81, 0x01, 0x42, 0xf7, 0x81, 0x01]);
 const b64 = (bytes: Uint8Array) => Buffer.from(bytes).toString("base64");
 
 function silentWav(sampleRate: number, sampleCount: number): Uint8Array<ArrayBuffer> {
@@ -185,11 +186,13 @@ describe("MediaGenService availability", () => {
       imageUpscale: false,
       imageMask: false,
       video: false,
+      videoUpscale: false,
       audio: false,
       imageModels: [],
       imageUpscaleModels: [],
       imageMaskModels: [],
       videoModels: [],
+      videoUpscaleModels: [],
       audioModels: [],
     });
 
@@ -198,6 +201,7 @@ describe("MediaGenService availability", () => {
       videoServer: null,
       defaultImageModel: "",
       defaultVideoModel: "",
+      defaultVideoUpscaleModel: "",
       defaultImageUpscaleModel: "",
       defaultMaskModel: "",
       defaultAudioModel: "",
@@ -229,6 +233,7 @@ describe("MediaGenService availability", () => {
       videoServer: null,
       defaultImageModel: "",
       defaultVideoModel: "",
+      defaultVideoUpscaleModel: "",
       defaultImageUpscaleModel: "",
       defaultMaskModel: "",
       defaultAudioModel: "",
@@ -248,6 +253,7 @@ describe("MediaGenService availability", () => {
       videoServer: null,
       defaultImageModel: "",
       defaultVideoModel: "",
+      defaultVideoUpscaleModel: "",
       defaultImageUpscaleModel: "",
       defaultMaskModel: "",
       defaultAudioModel: "minimax-music3",
@@ -277,6 +283,7 @@ describe("MediaGenService generation & lifecycle", () => {
       videoServer: null,
       defaultImageModel: "qwen-image-2.1",
       defaultVideoModel: "",
+      defaultVideoUpscaleModel: "",
       defaultImageUpscaleModel: "",
       defaultMaskModel: "",
       defaultAudioModel: "",
@@ -364,6 +371,7 @@ describe("MediaGenService generation & lifecycle", () => {
       videoServer: videoEndpoint,
       defaultImageModel: "",
       defaultVideoModel: "",
+      defaultVideoUpscaleModel: "",
       defaultImageUpscaleModel: "",
       defaultMaskModel: "",
       defaultAudioModel: "",
@@ -385,7 +393,7 @@ describe("MediaGenService generation & lifecycle", () => {
     expect(primaryVideoPosts).toBe(0);
     expect(videoServerVideoPosts).toBe(1);
 
-    service.saveSettings({ server: null, videoServer: videoEndpoint, defaultImageModel: "", defaultImageUpscaleModel: "", defaultMaskModel: "", defaultVideoModel: "", defaultAudioModel: "" });
+    service.saveSettings({ server: null, videoServer: videoEndpoint, defaultImageModel: "", defaultImageUpscaleModel: "", defaultMaskModel: "", defaultVideoUpscaleModel: "", defaultVideoModel: "", defaultAudioModel: "" });
     await service.discoverModels();
     expect(service.availability().image).toBe(false);
     expect(service.availability().video).toBe(true);
@@ -425,6 +433,7 @@ describe("MediaGenService generation & lifecycle", () => {
       videoServer: null,
       defaultImageModel: "",
       defaultVideoModel: "ltx-2.5",
+      defaultVideoUpscaleModel: "",
       defaultImageUpscaleModel: "",
       defaultMaskModel: "",
       defaultAudioModel: "",
@@ -514,6 +523,7 @@ describe("MediaGenService generation & lifecycle", () => {
       videoServer: null,
       defaultImageModel: "qwen-image-2.1",
       defaultVideoModel: "",
+      defaultVideoUpscaleModel: "",
       defaultImageUpscaleModel: "",
       defaultMaskModel: "",
       defaultAudioModel: "minimax-music3",
@@ -566,6 +576,7 @@ describe("MediaGenService generation & lifecycle", () => {
       videoServer: null,
       defaultImageModel: "",
       defaultVideoModel: "",
+      defaultVideoUpscaleModel: "",
       defaultImageUpscaleModel: "",
       defaultMaskModel: "",
       defaultAudioModel: "minimax-music3",
@@ -585,6 +596,7 @@ describe("MediaGenService generation & lifecycle", () => {
       videoServer: null,
       defaultImageModel: "qwen-image-2.1",
       defaultVideoModel: "",
+      defaultVideoUpscaleModel: "",
       defaultImageUpscaleModel: "",
       defaultMaskModel: "",
       defaultAudioModel: "",
@@ -641,6 +653,7 @@ describe("MediaGenService generation & lifecycle", () => {
       videoServer: null,
       defaultImageModel: "qwen-image-2.1",
       defaultVideoModel: "",
+      defaultVideoUpscaleModel: "",
       defaultImageUpscaleModel: "",
       defaultMaskModel: "",
       defaultAudioModel: "",
@@ -677,6 +690,7 @@ describe("MediaGenService generation & lifecycle", () => {
       videoServer: null,
       defaultImageModel: "qwen-image-2.1",
       defaultVideoModel: "",
+      defaultVideoUpscaleModel: "",
       defaultImageUpscaleModel: "",
       defaultMaskModel: "",
       defaultAudioModel: "",
@@ -751,6 +765,7 @@ describe("MediaGenService generation & lifecycle", () => {
       videoServer: null,
       defaultImageModel: "qwen-image-2.1",
       defaultVideoModel: "ltx-2.5",
+      defaultVideoUpscaleModel: "",
       defaultImageUpscaleModel: "",
       defaultMaskModel: "",
       defaultAudioModel: "",
@@ -800,6 +815,7 @@ describe("MediaGenService generation & lifecycle", () => {
       videoServer: null,
       defaultImageModel: "",
       defaultVideoModel: "ltx-2.5",
+      defaultVideoUpscaleModel: "",
       defaultImageUpscaleModel: "",
       defaultMaskModel: "",
       defaultAudioModel: "",
@@ -847,6 +863,7 @@ describe("MediaGenService generation & lifecycle", () => {
       videoServer: null,
       defaultImageModel: "",
       defaultVideoModel: "ltx-2.5",
+      defaultVideoUpscaleModel: "",
       defaultImageUpscaleModel: "",
       defaultMaskModel: "",
       defaultAudioModel: "",
@@ -873,6 +890,7 @@ describe("MediaGenService generation & lifecycle", () => {
       videoServer: null,
       defaultImageModel: "qwen-image-2.1",
       defaultVideoModel: "",
+      defaultVideoUpscaleModel: "",
       defaultImageUpscaleModel: "",
       defaultMaskModel: "",
       defaultAudioModel: "",
@@ -928,6 +946,7 @@ describe("MediaGenService generation & lifecycle", () => {
       videoServer: null,
       defaultImageModel: "",
       defaultVideoModel: "ltx-2.5",
+      defaultVideoUpscaleModel: "",
       defaultImageUpscaleModel: "",
       defaultMaskModel: "",
       defaultAudioModel: "",
@@ -984,6 +1003,7 @@ describe("MediaGenService generation & lifecycle", () => {
       videoServer: null,
       defaultImageModel: "",
       defaultVideoModel: "ltx-2.5",
+      defaultVideoUpscaleModel: "",
       defaultImageUpscaleModel: "",
       defaultMaskModel: "",
       defaultAudioModel: "",
@@ -1029,6 +1049,7 @@ describe("MediaGenService generation & lifecycle", () => {
       videoServer: null,
       defaultImageModel: "",
       defaultVideoModel: "ltx-2.5",
+      defaultVideoUpscaleModel: "",
       defaultImageUpscaleModel: "",
       defaultMaskModel: "",
       defaultAudioModel: "",
@@ -1096,6 +1117,7 @@ describe("MediaGenService generation & lifecycle", () => {
       videoServer: null,
       defaultImageModel: "",
       defaultVideoModel: "veo-cancel",
+      defaultVideoUpscaleModel: "",
       defaultImageUpscaleModel: "",
       defaultMaskModel: "",
       defaultAudioModel: "",
@@ -1147,6 +1169,7 @@ describe("MediaGenService generation & lifecycle", () => {
       videoServer: null,
       defaultImageModel: "imagen-3.0-generate-002",
       defaultVideoModel: "",
+      defaultVideoUpscaleModel: "",
       defaultImageUpscaleModel: "",
       defaultMaskModel: "",
       defaultAudioModel: "",
@@ -1203,6 +1226,7 @@ describe("MediaGenService generation & lifecycle", () => {
       videoServer: null,
       defaultImageModel: "",
       defaultVideoModel: "",
+      defaultVideoUpscaleModel: "",
       defaultImageUpscaleModel: "",
       defaultMaskModel: "",
       defaultAudioModel: "",
@@ -1214,6 +1238,7 @@ describe("MediaGenService generation & lifecycle", () => {
       videoServer: null,
       defaultImageModel: "",
       defaultVideoModel: "",
+      defaultVideoUpscaleModel: "",
       defaultImageUpscaleModel: "",
       defaultMaskModel: "",
       defaultAudioModel: "",
@@ -1303,6 +1328,7 @@ describe("MediaGenService generation & lifecycle", () => {
       videoServer: null,
       defaultImageModel: "",
       defaultVideoModel: "",
+      defaultVideoUpscaleModel: "",
       defaultImageUpscaleModel: "",
       defaultMaskModel: "",
       defaultAudioModel: "",
@@ -1514,6 +1540,7 @@ describe("MediaGenService generation & lifecycle", () => {
       videoServer: null,
       defaultImageModel: "",
       defaultVideoModel: "",
+      defaultVideoUpscaleModel: "",
       defaultImageUpscaleModel: "",
       defaultMaskModel: "",
       defaultAudioModel: "",
@@ -1602,6 +1629,7 @@ describe("MediaGenService generation & lifecycle", () => {
       videoServer: null,
       defaultImageModel: "",
       defaultVideoModel: "",
+      defaultVideoUpscaleModel: "",
       defaultImageUpscaleModel: "",
       defaultMaskModel: "",
       defaultAudioModel: "",
@@ -1649,6 +1677,7 @@ describe("MediaGenService generation & lifecycle", () => {
       videoServer: null,
       defaultImageModel: "",
       defaultVideoModel: "veo-3.1-generate-preview",
+      defaultVideoUpscaleModel: "",
       defaultImageUpscaleModel: "",
       defaultMaskModel: "",
       defaultAudioModel: "",
@@ -1710,6 +1739,7 @@ describe("MediaGenService generation & lifecycle", () => {
       defaultImageUpscaleModel: "",
       defaultMaskModel: "",
       defaultVideoModel: "",
+      defaultVideoUpscaleModel: "",
       defaultAudioModel: "",
     });
     await service.discoverModels();
@@ -1812,6 +1842,7 @@ describe("MediaGenService generation & lifecycle", () => {
       defaultImageUpscaleModel: "kandinsky-imagesr",
       defaultMaskModel: "u2netp",
       defaultVideoModel: "",
+      defaultVideoUpscaleModel: "",
       defaultAudioModel: "",
     });
     await expect(
@@ -1855,6 +1886,7 @@ describe("MediaGenService generation & lifecycle", () => {
       defaultImageUpscaleModel: "kandinsky-imagesr",
       defaultMaskModel: "",
       defaultVideoModel: "",
+      defaultVideoUpscaleModel: "",
       defaultAudioModel: "",
     });
     await service.discoverModels();
@@ -1904,6 +1936,7 @@ describe("MediaGenService generation & lifecycle", () => {
       defaultImageUpscaleModel: "",
       defaultMaskModel: "u2netp",
       defaultVideoModel: "",
+      defaultVideoUpscaleModel: "",
       defaultAudioModel: "",
     });
     await service.discoverModels();
@@ -1967,5 +2000,280 @@ describe("MediaGenService generation & lifecycle", () => {
     const done = await service.awaitGeneration(chained.id, 10_000);
     expect(done.generation.state).toBe("ready");
     expect(receivedBytes).toBeGreaterThan(26 * 1024 * 1024);
+  });
+
+  test("video upscale lifecycle: availability, async create/poll/download, resultSize, restart recovery, and rejections", async () => {
+    let serveVideoGen = false;
+    let pollCount = 0;
+    let seenUpscaleForm: Record<string, string> | null = null;
+    const finished: string[] = [];
+
+    const server = serve(async (req) => {
+      const url = new URL(req.url);
+      if (url.pathname === "/v1/models") {
+        const data: Record<string, unknown>[] = [
+          {
+            id: "flashvsr-plus",
+            capabilities: {
+              image_upscale: true,
+              video_upscale: true,
+              video_generation: false,
+              upscale_max_frames: 64,
+              upscale_max_clip_side: 1024,
+              upscale_clip_size_multiple: 128,
+            },
+          },
+        ];
+        if (serveVideoGen) {
+          data.push({ id: "ltx-2.5", capabilities: { video_generation: true, video_image_cond: true } });
+        }
+        return Response.json({ data });
+      }
+      if (req.method === "POST" && url.pathname === "/v1/videos") {
+        const form = await req.formData();
+        seenUpscaleForm = {};
+        for (const [k, v] of form.entries()) seenUpscaleForm[k] = typeof v === "string" ? v : `[file:${(v as File).name}]`;
+        return Response.json({ id: "vup-1", status: "queued", progress: 0, size: "2560x1408" });
+      }
+      if (req.method === "GET" && url.pathname === "/v1/videos/vup-1") {
+        pollCount += 1;
+        if (pollCount === 1) return Response.json({ id: "vup-1", status: "in_progress", progress: 50, size: "2560x1408" });
+        return Response.json({ id: "vup-1", status: "completed", progress: 100, size: "2560x1408" });
+      }
+      if (req.method === "GET" && url.pathname === "/v1/videos/vup-1/content") {
+        if (url.searchParams.get("variant") === "thumbnail") {
+          return new Response(WEBP_BYTES, { headers: { "Content-Type": "image/webp" } });
+        }
+        return new Response(MP4_BYTES, { headers: { "Content-Type": "video/mp4" } });
+      }
+      if (req.method === "GET" && url.pathname === "/v1/videos/resume-vup") {
+        return Response.json({ id: "resume-vup", status: "completed", progress: 100, size: "1920x1080" });
+      }
+      if (req.method === "GET" && url.pathname === "/v1/videos/resume-vup/content") {
+        return new Response(MP4_BYTES, { headers: { "Content-Type": "video/mp4" } });
+      }
+      return new Response("not found", { status: 404 });
+    });
+
+    const { service, store, conversation, workspace } = setupEnv({
+      onGenerationFinished: (gen) => finished.push(gen),
+    });
+    service.saveSettings({
+      server: { provider: "openai", url: `http://127.0.0.1:${server.port}`, apiKey: "" },
+      videoServer: null,
+      defaultImageModel: "",
+      defaultImageUpscaleModel: "",
+      defaultMaskModel: "",
+      defaultVideoModel: "",
+      defaultVideoUpscaleModel: "",
+      defaultAudioModel: "",
+    });
+    await service.discoverModels();
+
+    // Video-upscaler-only server: video is false, videoUpscale is true!
+    const availOnly = service.availability();
+    expect(availOnly.video).toBe(false);
+    expect(availOnly.videoUpscale).toBe(true);
+    expect(availOnly.videoModels).toEqual([]);
+    expect(availOnly.videoUpscaleModels.map((m) => m.id)).toEqual(["flashvsr-plus"]);
+
+    // Rejects WebM, invalid scale, outscale, missing video.
+    const webmRef = await service.storeUploadedReference(WEBM_BYTES, "video");
+    const mp4Ref = await service.storeUploadedReference(MP4_BYTES, "video");
+    await expect(
+      service.startGeneration({ kind: "video", mode: "upscale_video", prompt: "", referenceVideoUploadId: webmRef.refId }),
+    ).rejects.toThrow(/MP4 or MOV/i);
+    await expect(
+      service.startGeneration({ kind: "video", mode: "upscale_video", prompt: "", referenceVideoUploadId: mp4Ref.refId, scale: 8 }),
+    ).rejects.toThrow(/1, 2, or 4/);
+    await expect(
+      service.startGeneration({ kind: "video", mode: "upscale_video", prompt: "", referenceVideoUploadId: mp4Ref.refId, outscale: 2.5 }),
+    ).rejects.toThrow(/outscale/i);
+    await expect(
+      service.startGeneration({ kind: "video", mode: "upscale_video", prompt: "" }),
+    ).rejects.toThrow(/exactly one video/i);
+
+    // Full async lifecycle with promptless upscale_video, requested size kept separate from resultSize.
+    const started = await service.startGeneration({
+      kind: "video",
+      mode: "upscale_video",
+      prompt: "",
+      referenceVideoUploadId: mp4Ref.refId,
+      scale: 2,
+      size: "1280x704",
+      seed: 9,
+      conversationId: conversation.id,
+      workspaceId: workspace.id,
+      resume: true,
+    });
+    expect(started.model).toBe("flashvsr-plus");
+    expect(started.mode).toBe("upscale_video");
+    expect(started.scale).toBe(2);
+    expect(started.size).toBe("1280x704");
+    const done = await service.awaitGeneration(started.id, 10_000);
+    expect(done.generation.state).toBe("ready");
+    expect(done.generation.size).toBe("1280x704");
+    expect(done.generation.resultSize).toBe("2560x1408");
+    expect(done.generation.hasThumbnail).toBe(true);
+    expect(seenUpscaleForm).toMatchObject({ model: "flashvsr-plus", scale: "2", size: "1280x704", seed: "9" });
+    expect(seenUpscaleForm!.prompt).toBeUndefined();
+    expect(finished).toHaveLength(1);
+    expect(finished[0]).toBe(started.id);
+
+    // Adding a video generator turns availability().video true and keeps videoUpscaleModels separate.
+    serveVideoGen = true;
+    await service.discoverModels();
+    expect(service.availability().video).toBe(true);
+    expect(service.availability().videoModels.map((m) => m.id)).toEqual(["ltx-2.5"]);
+    expect(service.availability().videoUpscaleModels.map((m) => m.id)).toEqual(["flashvsr-plus"]);
+
+    // Restart recovery resumes pending upscale_video job.
+    const resumedId = "resumevup0000001";
+    store.upsertMediaGeneration({
+      ...done.generation,
+      id: resumedId,
+      state: "generating",
+      remoteJobId: "resume-vup",
+      fileName: null,
+      mimeType: null,
+      byteSize: null,
+      hasThumbnail: false,
+      resultSize: undefined,
+      completedAt: null,
+    });
+    service.resumePendingJobs();
+    const resumedDone = await service.awaitGeneration(resumedId, 10_000);
+    expect(resumedDone.generation.state).toBe("ready");
+    expect(resumedDone.generation.resultSize).toBe("1920x1080");
+
+    // Gemini rejects upscale_video cleanly when no OpenAI primary server is configured.
+    service.saveSettings({
+      server: null,
+      videoServer: { provider: "gemini", url: "", apiKey: "gem-key" },
+      defaultImageModel: "",
+      defaultImageUpscaleModel: "",
+      defaultMaskModel: "",
+      defaultVideoModel: "",
+      defaultVideoUpscaleModel: "flashvsr-plus",
+      defaultAudioModel: "",
+    });
+    await expect(
+      service.startGeneration({ kind: "video", mode: "upscale_video", prompt: "", referenceVideoUploadId: mp4Ref.refId }),
+    ).rejects.toThrow(/OpenAI-compatible/i);
+  });
+
+  test("upscale_video validates scale against upscaleScales and routes to OpenAI primary when videoServer is Gemini", async () => {
+    let radianceUpscaleCalls = 0;
+    let geminiT2vCalls = 0;
+
+    const radiance = serve(async (req) => {
+      const url = new URL(req.url);
+      if (url.pathname === "/v1/models") {
+        return Response.json({
+          data: [
+            {
+              id: "seedvr2-3b",
+              capabilities: {
+                image_upscale: true,
+                video_upscale: true,
+                video_generation: false,
+                upscale_scales: [2],
+                upscale_scale: 2,
+              },
+            },
+          ],
+        });
+      }
+      if (req.method === "POST" && url.pathname === "/v1/videos") {
+        radianceUpscaleCalls += 1;
+        await req.formData();
+        return Response.json({ id: "rad-up-1", status: "queued", progress: 0, size: "1280x720" });
+      }
+      if (req.method === "GET" && url.pathname === "/v1/videos/rad-up-1") {
+        return Response.json({ id: "rad-up-1", status: "completed", progress: 100, size: "1280x720" });
+      }
+      if (req.method === "GET" && url.pathname === "/v1/videos/rad-up-1/content") {
+        if (url.searchParams.get("variant") === "thumbnail") return new Response(null, { status: 404 });
+        return new Response(MP4_BYTES, { headers: { "Content-Type": "video/mp4" } });
+      }
+      return new Response("not found", { status: 404 });
+    });
+
+    const gemini = serve(async (req) => {
+      const url = new URL(req.url);
+      if (url.pathname.endsWith("/models")) {
+        return Response.json({
+          models: [{ name: "models/veo-2.0-generate-001", supportedGenerationMethods: ["predictLongRunning"] }],
+        });
+      }
+      if (req.method === "POST" && url.pathname.endsWith(":predictLongRunning")) {
+        geminiT2vCalls += 1;
+        return Response.json({ name: "models/veo-2.0-generate-001/operations/op-1" });
+      }
+      if (req.method === "GET" && url.pathname.endsWith("/operations/op-1")) {
+        return Response.json({
+          done: true,
+          response: {
+            generateVideoResponse: {
+              generatedSamples: [{ video: { uri: `http://127.0.0.1:${gemini.port}/v1beta/files/v1:download` } }],
+            },
+          },
+        });
+      }
+      if (req.method === "GET" && url.pathname === "/v1beta/files/v1:download") {
+        return new Response(MP4_BYTES, { headers: { "Content-Type": "video/mp4" } });
+      }
+      return new Response("not found", { status: 404 });
+    });
+
+    const { service } = setupEnv();
+    service.saveSettings({
+      server: { provider: "openai", url: `http://127.0.0.1:${radiance.port}`, apiKey: "" },
+      videoServer: { provider: "gemini", url: `http://127.0.0.1:${gemini.port}/v1beta`, apiKey: "gem-key" },
+      defaultImageModel: "",
+      defaultImageUpscaleModel: "",
+      defaultMaskModel: "",
+      defaultVideoModel: "",
+      defaultVideoUpscaleModel: "",
+      defaultAudioModel: "",
+    });
+    await service.discoverModels();
+
+    const avail = service.availability();
+    expect(avail.video).toBe(true);
+    expect(avail.videoModels.map((m) => m.id)).toEqual(["veo-2.0-generate-001"]);
+    expect(avail.videoUpscale).toBe(true);
+    expect(avail.videoUpscaleModels.map((m) => m.id)).toEqual(["seedvr2-3b"]);
+
+    const mp4Ref = await service.storeUploadedReference(MP4_BYTES, "video");
+    await expect(
+      service.startGeneration({ kind: "video", mode: "upscale_video", prompt: "", referenceVideoUploadId: mp4Ref.refId, scale: 4 }),
+    ).rejects.toThrow(/supports upscale scales 2/);
+
+    const upscaled = await service.startGeneration({
+      kind: "video",
+      mode: "upscale_video",
+      prompt: "",
+      referenceVideoUploadId: mp4Ref.refId,
+      scale: 2,
+    });
+    expect(upscaled.remoteEndpointSource).toBe("shared");
+    expect(upscaled.provider).toBe("openai");
+    expect(upscaled.model).toBe("seedvr2-3b");
+    const upscaledDone = await service.awaitGeneration(upscaled.id, 10_000);
+    expect(upscaledDone.generation.state).toBe("ready");
+    expect(radianceUpscaleCalls).toBe(1);
+
+    const t2v = await service.startGeneration({
+      kind: "video",
+      mode: "t2v",
+      prompt: "alpine sunrise",
+    });
+    expect(t2v.remoteEndpointSource).toBe("video");
+    expect(t2v.provider).toBe("gemini");
+    expect(t2v.model).toBe("veo-2.0-generate-001");
+    const t2vDone = await service.awaitGeneration(t2v.id, 10_000);
+    expect(t2vDone.generation.state).toBe("ready");
+    expect(geminiT2vCalls).toBe(1);
   });
 });

@@ -94,6 +94,7 @@ describe("Store media generation settings and records", () => {
       defaultImageUpscaleModel: "kandinsky-imagesr",
       defaultMaskModel: "u2netp",
       defaultVideoModel: "veo-2",
+      defaultVideoUpscaleModel: "flashvsr-plus",
       defaultAudioModel: "minimax-music3",
     };
     store.saveMediaGenSettings(saved);
@@ -144,6 +145,7 @@ describe("Store media generation settings and records", () => {
       defaultImageUpscaleModel: "upscale-model",
       defaultMaskModel: "mask-model",
       defaultVideoModel: "vid-model",
+      defaultVideoUpscaleModel: "video-upscale-model",
       defaultAudioModel: "music-model",
     });
 
@@ -155,6 +157,7 @@ describe("Store media generation settings and records", () => {
       defaultImageUpscaleModel: "upscale-model",
       defaultMaskModel: "mask-model",
       defaultVideoModel: "vid-model",
+      defaultVideoUpscaleModel: "video-upscale-model",
       defaultAudioModel: "music-model",
     });
 
@@ -171,6 +174,7 @@ describe("Store media generation settings and records", () => {
       defaultImageUpscaleModel: "",
       defaultMaskModel: "",
       defaultVideoModel: "",
+      defaultVideoUpscaleModel: "",
       defaultAudioModel: "",
     });
     await bringInAll(
@@ -184,6 +188,7 @@ describe("Store media generation settings and records", () => {
             defaultImageUpscaleModel: "upscale-model",
             defaultMaskModel: "mask-model",
             defaultVideoModel: "vid-model",
+            defaultVideoUpscaleModel: "video-upscale-model",
             defaultAudioModel: "music-model",
           },
         },
@@ -196,6 +201,7 @@ describe("Store media generation settings and records", () => {
       defaultImageUpscaleModel: "upscale-model",
       defaultMaskModel: "mask-model",
       defaultVideoModel: "vid-model",
+      defaultVideoUpscaleModel: "video-upscale-model",
       defaultAudioModel: "music-model",
     });
 
@@ -216,6 +222,7 @@ describe("Store media generation settings and records", () => {
     expect(older.mediaGenSettings().defaultAudioModel).toBe("");
     expect(older.mediaGenSettings().defaultImageUpscaleModel).toBe("");
     expect(older.mediaGenSettings().defaultMaskModel).toBe("");
+    expect(older.mediaGenSettings().defaultVideoUpscaleModel).toBe("");
   });
 });
 

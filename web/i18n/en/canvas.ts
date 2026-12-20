@@ -363,6 +363,7 @@ export const canvas = {
     animateToVideo: "Animate to video",
     editImage: "Edit image",
     upscaleImage: "Upscale",
+    upscaleVideo: "Upscale",
     cutOutSubject: "Cut out",
     saveToWorkspace: "Save to workspace",
     save: "Save",

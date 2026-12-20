@@ -23,6 +23,7 @@ import {
   maskOpenAIImage,
   safeFetchDownload,
   upscaleOpenAIImage,
+  upscaleOpenAIVideo,
   wavLayout,
   withWavLengths,
 } from "../host/media-gen-client.ts";
@@ -986,11 +987,16 @@ describe("OpenAI / Radiance provider", () => {
     );
     const fallbackModels = await discoverOpenAIModels({ provider: "openai", url: `http://127.0.0.1:${fallbackServer.port}`, apiKey: "" }, "shared");
     const byId = Object.fromEntries(fallbackModels.map((m) => [m.id, m]));
-    for (const id of ["RealESRGAN_x4plus", "realplksr-2x", "kandinsky-sr-2.0", "seedvr2-3b", "DAT-2x"]) {
+    for (const id of ["RealESRGAN_x4plus", "realplksr-2x", "kandinsky-sr-2.0", "DAT-2x"]) {
       expect(byId[id]?.kinds).toEqual(["image"]);
       expect(byId[id]?.capabilities.imageUpscale).toBe(true);
       expect(byId[id]?.capabilities.imageGeneration).toBeUndefined();
     }
+    expect(byId["seedvr2-3b"]?.kinds).toEqual(["image", "video"]);
+    expect(byId["seedvr2-3b"]?.capabilities.imageUpscale).toBe(true);
+    expect(byId["seedvr2-3b"]?.capabilities.videoUpscale).toBe(true);
+    expect(byId["seedvr2-3b"]?.capabilities.imageGeneration).toBeUndefined();
+    expect(byId["seedvr2-3b"]?.capabilities.videoGeneration).toBeUndefined();
     for (const id of ["u2net-human", "ISNet-general", "is-net-anime"]) {
       expect(byId[id]?.kinds).toEqual(["image"]);
       expect(byId[id]?.capabilities.imageMask).toBe(true);
@@ -1354,5 +1360,159 @@ describe("Google Gemini API provider", () => {
         timeoutMs: 80,
       }),
     ).rejects.toThrow();
+  });
+
+  test("discoverOpenAIModels discovers video_upscale models via capabilities and fallback patterns", async () => {
+    let payload: unknown = {
+      data: [
+        {
+          id: "flashvsr-plus",
+          capabilities: {
+            image_upscale: true,
+            video_upscale: true,
+            video_generation: false,
+            upscale_max_frames: 64,
+            upscale_max_clip_side: 1024,
+            upscale_clip_size_multiple: 128,
+          },
+        },
+        {
+          id: "seedvr2-3b",
+          capabilities: {
+            image_generation: false,
+            image_upscale: true,
+            video_generation: false,
+            video_upscale: true,
+          },
+        },
+        {
+          id: "kandinsky-6.0-vsr",
+          capabilities: {
+            video_generation: false,
+            video_upscale: true,
+          },
+        },
+      ],
+    };
+    const server = serve(() => Response.json(payload));
+    const endpoint: MediaProviderEndpoint = { provider: "openai", url: `http://127.0.0.1:${server.port}`, apiKey: "" };
+
+    const viaCaps = await discoverOpenAIModels(endpoint, "shared");
+    expect(viaCaps.map((m) => ({ id: m.id, kinds: m.kinds, videoGen: m.capabilities.videoGeneration, videoUpscale: m.capabilities.videoUpscale, imageUpscale: m.capabilities.imageUpscale }))).toEqual([
+      { id: "flashvsr-plus", kinds: ["image", "video"], videoGen: false, videoUpscale: true, imageUpscale: true },
+      { id: "seedvr2-3b", kinds: ["image", "video"], videoGen: false, videoUpscale: true, imageUpscale: true },
+      { id: "kandinsky-6.0-vsr", kinds: ["video"], videoGen: false, videoUpscale: true, imageUpscale: undefined },
+    ]);
+    expect(viaCaps[0]!.capabilities.upscaleMaxFrames).toBe(64);
+    expect(viaCaps[0]!.capabilities.upscaleMaxClipSide).toBe(1024);
+    expect(viaCaps[0]!.capabilities.upscaleClipSizeMultiple).toBe(128);
+
+    // Fallback name-pattern path (no capabilities field)
+    payload = {
+      data: [
+        { id: "flashvsr-plus" },
+        { id: "seedvr2-3b" },
+        { id: "kandinsky-6.0-vsr" },
+        { id: "kandinsky-6.0-imagesr" },
+        { id: "kandinsky6-imagesr" },
+        { id: "kandinsky-imagesr" },
+      ],
+    };
+    const viaNames = await discoverOpenAIModels(endpoint, "shared");
+    expect(viaNames.find((m) => m.id === "flashvsr-plus")).toMatchObject({
+      kinds: ["image", "video"],
+      capabilities: { imageUpscale: true, videoUpscale: true },
+    });
+    expect(viaNames.find((m) => m.id === "flashvsr-plus")!.capabilities.videoGeneration).toBeUndefined();
+    expect(viaNames.find((m) => m.id === "flashvsr-plus")!.capabilities.imageGeneration).toBeUndefined();
+    expect(viaNames.find((m) => m.id === "seedvr2-3b")).toMatchObject({
+      kinds: ["image", "video"],
+      capabilities: { imageUpscale: true, videoUpscale: true },
+    });
+    expect(viaNames.find((m) => m.id === "kandinsky-6.0-vsr")).toMatchObject({
+      kinds: ["image", "video"],
+      capabilities: { imageUpscale: true, videoUpscale: true },
+    });
+    for (const imageOnlyId of ["kandinsky-6.0-imagesr", "kandinsky6-imagesr", "kandinsky-imagesr"]) {
+      expect(viaNames.find((m) => m.id === imageOnlyId)).toMatchObject({
+        kinds: ["image"],
+        capabilities: { imageUpscale: true },
+      });
+      expect(viaNames.find((m) => m.id === imageOnlyId)!.capabilities.videoUpscale).toBeUndefined();
+    }
+  });
+
+  test("upscaleOpenAIVideo sends multipart restoration request and validates format and scale", async () => {
+    const seenForms: FormData[] = [];
+    const server = serve(async (req) => {
+      expect(req.method).toBe("POST");
+      expect(new URL(req.url).pathname).toBe("/v1/videos");
+      expect(req.headers.get("content-type")).toContain("multipart/form-data");
+      seenForms.push(await req.formData());
+      return Response.json({ id: "upscale-job-1", status: "queued", progress: 0, seconds: 4, size: "2048x1152" });
+    });
+    const endpoint: MediaProviderEndpoint = { provider: "openai", url: `http://127.0.0.1:${server.port}`, apiKey: "sk-test" };
+
+    // Rejects WebM and invalid scale values before calling the server.
+    await expect(
+      upscaleOpenAIVideo(endpoint, {
+        model: "flashvsr-plus",
+        video: { bytes: WEBM_BYTES, mimeType: "video/webm", ext: "webm" },
+      }),
+    ).rejects.toThrow(/MP4 or MOV/i);
+    await expect(
+      upscaleOpenAIVideo(endpoint, {
+        model: "flashvsr-plus",
+        video: { bytes: MP4_BYTES, mimeType: "video/mp4", ext: "mp4" },
+        scale: 8,
+      }),
+    ).rejects.toThrow(/1, 2, or 4/);
+    await expect(
+      upscaleOpenAIVideo(endpoint, {
+        model: "flashvsr-plus",
+        video: { bytes: MP4_BYTES, mimeType: "video/mp4", ext: "mp4" },
+        scale: 3,
+      }),
+    ).rejects.toThrow(/1, 2, or 4/);
+    expect(seenForms).toHaveLength(0);
+
+    // Accepts MP4 with optional scale, size, seed and omits forbidden fields.
+    const mp4Job = await upscaleOpenAIVideo(endpoint, {
+      model: "flashvsr-plus",
+      video: { bytes: MP4_BYTES, mimeType: "video/mp4", ext: "mp4" },
+      scale: 2,
+      size: "1280x720",
+      seed: 42,
+    });
+    expect(mp4Job).toEqual({ id: "upscale-job-1", status: "queued", progress: 0, seconds: 4, size: "2048x1152", error: null });
+    const f1 = seenForms[0]!;
+    expect(f1.get("model")).toBe("flashvsr-plus");
+    expect(f1.get("input_reference")).toBeInstanceOf(File);
+    expect(f1.get("scale")).toBe("2");
+    expect(f1.get("size")).toBe("1280x720");
+    expect(f1.get("seed")).toBe("42");
+    for (const forbidden of [
+      "prompt",
+      "seconds",
+      "target",
+      "num_inference_steps",
+      "guidance_scale",
+      "negative_prompt",
+      "decoder",
+      "latent_upscale",
+      "sampler",
+      "outscale",
+    ]) {
+      expect(f1.has(forbidden)).toBe(false);
+    }
+
+    // Accepts MOV cleanly.
+    await upscaleOpenAIVideo(endpoint, {
+      model: "seedvr2-3b",
+      video: { bytes: MOV_BYTES, mimeType: "video/quicktime", ext: "mov" },
+    });
+    expect(seenForms[1]!.get("model")).toBe("seedvr2-3b");
+    expect((seenForms[1]!.get("input_reference") as File).name).toBe("input.mov");
+    expect(seenForms[1]!.has("scale")).toBe(false);
   });
 });

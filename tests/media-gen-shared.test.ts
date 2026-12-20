@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import {
   activeMediaEndpointSource,
+  activeVideoUpscaleEndpointSource,
   defaultMediaGenSettings,
   defaultMediaModel,
   GEMINI_DEFAULT_BASE_URL,
@@ -20,12 +21,17 @@ import {
   mediaImageUpscaleAvailable,
   mediaKindOfMode,
   mediaProviderBaseUrl,
+  mediaVideoGenerateAvailable,
+  mediaVideoUpscaleAvailable,
   mediaVideoUsesKeyframes,
   modelsForImageEdit,
   modelsForImageGenerate,
   modelsForImageMask,
   modelsForImageUpscale,
   modelsForMediaKind,
+  modelsForVideoGenerate,
+  modelsForVideoI2v,
+  modelsForVideoUpscale,
   parseMediaSlashArgs,
   SOUND_COMMAND,
   UPSCALE_COMMAND,
@@ -116,6 +122,7 @@ describe("media-gen configuration helpers", () => {
       defaultImageModel: "gpt-image-1",
       defaultImageUpscaleModel: "",
       defaultMaskModel: "",
+      defaultVideoUpscaleModel: "",
       defaultVideoModel: "veo-2",
       defaultAudioModel: "",
     };
@@ -166,6 +173,7 @@ describe("media-gen configuration helpers", () => {
       defaultImageModel: "",
       defaultImageUpscaleModel: "",
       defaultMaskModel: "",
+      defaultVideoUpscaleModel: "",
       defaultVideoModel: "",
       defaultAudioModel: "",
     };
@@ -208,6 +216,7 @@ describe("media-gen configuration helpers", () => {
       defaultImageModel: "",
       defaultImageUpscaleModel: "",
       defaultMaskModel: "",
+      defaultVideoUpscaleModel: "",
       defaultVideoModel: "",
       defaultAudioModel: "",
     };
@@ -276,6 +285,7 @@ describe("media-gen configuration helpers", () => {
       defaultImageModel: "qwen-image-2.1",
       defaultImageUpscaleModel: "",
       defaultMaskModel: "",
+      defaultVideoUpscaleModel: "",
       defaultVideoModel: "ltx-2.5",
       defaultAudioModel: "",
     };
@@ -353,6 +363,143 @@ describe("media-gen configuration helpers", () => {
     expect(mediaImageMaskAvailable({ ...settings, defaultMaskModel: "u2netp" }, null)).toBe(true);
     expect(mediaImageUpscaleAvailable(settings, null)).toBe(false);
     expect(mediaImageMaskAvailable(settings, null)).toBe(false);
+  });
+
+  test("filters video upscalers out of video generation and I2V availability", () => {
+    const settings: MediaGenSettings = {
+      ...defaultMediaGenSettings,
+      server: { provider: "openai", url: "http://127.0.0.1:8000", apiKey: "" },
+    };
+    const upscaleOnlySnapshot: MediaModelsSnapshot = {
+      models: [
+        {
+          id: "flashvsr-plus",
+          provider: "openai",
+          source: "shared",
+          kinds: ["image", "video"],
+          capabilities: { imageUpscale: true, videoUpscale: true, videoGeneration: false },
+        },
+      ],
+      fetchedAt: 1,
+      error: null,
+    };
+    const mixedSnapshot: MediaModelsSnapshot = {
+      models: [
+        ...upscaleOnlySnapshot.models,
+        {
+          id: "ltx-2.5",
+          provider: "openai",
+          source: "shared",
+          kinds: ["video"],
+          capabilities: { videoGeneration: true, videoImageCond: true },
+        },
+        {
+          id: "t2v-only",
+          provider: "openai",
+          source: "shared",
+          kinds: ["video"],
+          capabilities: { videoGeneration: true, videoImageCond: false },
+        },
+      ],
+      fetchedAt: 1,
+      error: null,
+    };
+
+    expect(mediaKindOfMode("upscale_video")).toBe("video");
+    expect(modelsForVideoGenerate(settings, upscaleOnlySnapshot)).toEqual([]);
+    expect(modelsForVideoI2v(settings, upscaleOnlySnapshot)).toEqual([]);
+    expect(modelsForVideoUpscale(settings, upscaleOnlySnapshot).map((m) => m.id)).toEqual(["flashvsr-plus"]);
+    expect(mediaVideoGenerateAvailable(settings, upscaleOnlySnapshot)).toBe(false);
+    expect(mediaImageToVideoAvailable(settings, upscaleOnlySnapshot)).toBe(false);
+    expect(mediaVideoUpscaleAvailable(settings, upscaleOnlySnapshot)).toBe(true);
+
+    expect(modelsForVideoGenerate(settings, mixedSnapshot).map((m) => m.id)).toEqual(["ltx-2.5", "t2v-only"]);
+    expect(modelsForVideoI2v(settings, mixedSnapshot).map((m) => m.id)).toEqual(["ltx-2.5"]);
+    expect(mediaVideoGenerateAvailable(settings, mixedSnapshot)).toBe(true);
+    expect(mediaImageToVideoAvailable(settings, mixedSnapshot)).toBe(true);
+
+    // Dedicated videoServer keeps availability true unless discovery returned only pure upscalers.
+    const separateVideo: MediaGenSettings = {
+      ...defaultMediaGenSettings,
+      videoServer: { provider: "openai", url: "http://127.0.0.1:8001", apiKey: "" },
+    };
+    expect(mediaVideoGenerateAvailable(separateVideo, null)).toBe(true);
+    expect(mediaVideoGenerateAvailable(separateVideo, { models: [], fetchedAt: 1, error: null, videoError: "down" })).toBe(true);
+    expect(mediaVideoGenerateAvailable(separateVideo, { models: [], fetchedAt: 1, error: null, videoError: null })).toBe(true);
+    expect(
+      mediaVideoGenerateAvailable(separateVideo, {
+        models: [
+          {
+            id: "hunyuan-video",
+            provider: "openai",
+            source: "video",
+            kinds: ["video"],
+            capabilities: {},
+          },
+        ],
+        fetchedAt: 1,
+        error: null,
+        videoError: null,
+      }),
+    ).toBe(true);
+    expect(
+      mediaVideoGenerateAvailable(separateVideo, {
+        models: [
+          {
+            id: "flashvsr-plus",
+            provider: "openai",
+            source: "video",
+            kinds: ["video"],
+            capabilities: { videoGeneration: false, videoUpscale: true },
+          },
+        ],
+        fetchedAt: 1,
+        error: null,
+        videoError: null,
+      }),
+    ).toBe(false);
+
+    // Gemini-only videoServer has no video upscaling; Gemini videoServer + OpenAI primary routes upscaling to "shared".
+    const geminiVideo: MediaGenSettings = {
+      ...defaultMediaGenSettings,
+      videoServer: { provider: "gemini", url: "", apiKey: "k" },
+      defaultVideoUpscaleModel: "flashvsr-plus",
+    };
+    expect(activeVideoUpscaleEndpointSource(geminiVideo)).toBeNull();
+    expect(mediaVideoUpscaleAvailable(geminiVideo, upscaleOnlySnapshot)).toBe(false);
+
+    const mixedGeminiAndRadiance: MediaGenSettings = {
+      ...defaultMediaGenSettings,
+      server: { provider: "openai", url: "http://127.0.0.1:8000", apiKey: "" },
+      videoServer: { provider: "gemini", url: "", apiKey: "k" },
+    };
+    const seedvr2Snapshot: MediaModelsSnapshot = {
+      models: [
+        {
+          id: "seedvr2-3b",
+          provider: "openai",
+          source: "shared",
+          kinds: ["image", "video"],
+          capabilities: { imageUpscale: true, videoUpscale: true, videoGeneration: false },
+        },
+        {
+          id: "veo-2.0-generate-001",
+          provider: "gemini",
+          source: "video",
+          kinds: ["video"],
+          capabilities: { videoGeneration: true },
+        },
+      ],
+      fetchedAt: 1,
+      error: null,
+      videoError: null,
+    };
+    expect(activeMediaEndpointSource(mixedGeminiAndRadiance, "video")).toBe("video");
+    expect(activeVideoUpscaleEndpointSource(mixedGeminiAndRadiance)).toBe("shared");
+    expect(mediaVideoGenerateAvailable(mixedGeminiAndRadiance, seedvr2Snapshot)).toBe(true);
+    expect(mediaVideoUpscaleAvailable(mixedGeminiAndRadiance, seedvr2Snapshot)).toBe(true);
+    expect(modelsForVideoUpscale(mixedGeminiAndRadiance, seedvr2Snapshot).map((m) => m.id)).toEqual(["seedvr2-3b"]);
+    expect(mediaVideoUpscaleAvailable({ ...settings, defaultVideoUpscaleModel: "flashvsr-plus" }, null)).toBe(true);
   });
 });
 
