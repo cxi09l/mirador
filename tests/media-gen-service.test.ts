@@ -860,6 +860,69 @@ describe("MediaGenService generation & lifecycle", () => {
     expect(woken).toEqual([]);
   });
 
+  test("Gemini edit selects a capable model and rejects masks and Imagen references clearly", async () => {
+    const requests: string[] = [];
+    const server = serve(async (req) => {
+      const url = new URL(req.url);
+      if (req.method === "GET" && url.pathname === "/v1beta/models") {
+        return Response.json({
+          models: [
+            { name: "models/gemini-2.5-flash-image", supportedGenerationMethods: ["generateContent"] },
+            { name: "models/imagen-3.0-generate-002", supportedGenerationMethods: ["predict"] },
+          ],
+        });
+      }
+      if (req.method === "POST" && url.pathname.endsWith(":generateContent")) {
+        requests.push(url.pathname);
+        return Response.json({ candidates: [{ content: { parts: [{ inlineData: { mimeType: "image/png", data: b64(PNG_BYTES) } }] } }] });
+      }
+      if (req.method === "POST" && url.pathname.endsWith(":predict")) {
+        requests.push(url.pathname);
+        return Response.json({ predictions: [{ bytesBase64Encoded: b64(JPEG_BYTES) }] });
+      }
+      return new Response("not found", { status: 404 });
+    });
+
+    const { service } = setupEnv();
+    service.saveSettings({
+      server: { provider: "gemini", url: `http://127.0.0.1:${server.port}/v1beta`, apiKey: "gem-key" },
+      videoServer: null,
+      defaultImageModel: "imagen-3.0-generate-002",
+      defaultVideoModel: "",
+    });
+    await service.discoverModels();
+    const source = await service.startGeneration({ kind: "image", prompt: "source", model: "gemini-2.5-flash-image" });
+    const sourceDone = await service.awaitGeneration(source.id, 5000);
+    expect(sourceDone.generation.state).toBe("ready");
+
+    const edit = await service.startGeneration({ kind: "image", prompt: "edit", referenceMediaId: source.id });
+    expect(edit.model).toBe("gemini-2.5-flash-image");
+    const editDone = await service.awaitGeneration(edit.id, 5000);
+    expect(editDone.generation.state).toBe("ready");
+    expect(requests.some((path) => path.includes("gemini-2.5-flash-image:generateContent"))).toBe(true);
+
+    const explicit = await service.startGeneration({
+      kind: "image",
+      prompt: "bad edit",
+      model: "imagen-3.0-generate-002",
+      referenceMediaId: source.id,
+    });
+    const explicitDone = await service.awaitGeneration(explicit.id, 5000);
+    expect(explicitDone.generation.state).toBe("failed");
+    expect(explicitDone.generation.error).toContain("Gemini Imagen models do not support reference images.");
+
+    const masked = await service.startGeneration({
+      kind: "image",
+      prompt: "masked edit",
+      model: "gemini-2.5-flash-image",
+      referenceMediaId: source.id,
+      maskDataUrl: `data:image/png;base64,${b64(PNG_BYTES)}`,
+    });
+    const maskedDone = await service.awaitGeneration(masked.id, 5000);
+    expect(maskedDone.generation.state).toBe("failed");
+    expect(maskedDone.generation.error).toContain("Gemini image models do not support masks.");
+  });
+
   test("stale discoverModels response does not overwrite newer settings models", async () => {
     let releaseOld!: () => void;
     const oldGate = new Promise<void>((resolve) => {

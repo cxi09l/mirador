@@ -467,6 +467,9 @@ describe("Google Gemini API provider", () => {
       ["nano-banana-next-image", ["image"], "interactions"],
       ["veo-2.0-generate-001", ["video"], "predictLongRunning"],
     ]);
+    expect(models.find((model) => model.geminiMethod === "generateContent")?.capabilities.imageNegativePrompt).toBe(false);
+    expect(models.find((model) => model.geminiMethod === "interactions")?.capabilities.imageNegativePrompt).toBe(false);
+    expect(models.find((model) => model.geminiMethod === "predict")?.capabilities.imageNegativePrompt).toBe(true);
   });
 
   test("generateGeminiImage supports generateContent, Imagen predict, and interactions", async () => {
@@ -520,6 +523,41 @@ describe("Google Gemini API provider", () => {
       aspectRatio: "1:1",
     });
     expect(inter.mimeType).toBe("image/webp");
+  });
+
+  test("generateGeminiImage rejects unsupported inputs and forwards generateContent seed", async () => {
+    let seenBody: Record<string, unknown> | undefined;
+    const server = serve(async (req) => {
+      if (new URL(req.url).pathname.endsWith(":generateContent")) {
+        seenBody = (await req.json()) as Record<string, unknown>;
+        return Response.json({ candidates: [{ content: { parts: [{ inlineData: { mimeType: "image/png", data: b64(PNG_BYTES) } }] } }] });
+      }
+      return new Response("not found", { status: 404 });
+    });
+    const endpoint: MediaProviderEndpoint = { provider: "gemini", url: `http://127.0.0.1:${server.port}/v1beta`, apiKey: "gem-key" };
+    const image = { bytes: PNG_BYTES, mimeType: "image/png", ext: "png" };
+
+    await expect(
+      generateGeminiImage(endpoint, {
+        model: "imagen-3.0-generate-002",
+        geminiMethod: "predict",
+        prompt: "edit",
+        referenceImages: [image],
+      }),
+    ).rejects.toThrow("Gemini Imagen models do not support reference images.");
+    await expect(generateGeminiImage(endpoint, { model: "gemini-2.5-flash-image", prompt: "mask", mask: image })).rejects.toThrow(
+      "Gemini image models do not support masks.",
+    );
+
+    const result = await generateGeminiImage(endpoint, {
+      model: "gemini-2.5-flash-image",
+      prompt: "seeded",
+      seed: 42,
+      negativePrompt: "not supported here",
+    });
+    expect(result.mimeType).toBe("image/png");
+    expect(seenBody?.generationConfig).toMatchObject({ seed: 42 });
+    expect(seenBody).not.toHaveProperty("negativePrompt");
   });
 
   test("Gemini Veo create, poll, download (same-origin auth + cross-origin strip), and cancel", async () => {

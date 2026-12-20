@@ -10,6 +10,7 @@ import {
   type DiscoveredMediaModel,
   type MediaGenerateInput,
   type MediaGeneration,
+  type MediaGenerationMode,
   type MediaGenSettings,
   type MediaKind,
   type MediaModelsSnapshot,
@@ -316,8 +317,6 @@ export class MediaGenService {
 
     const settings = this.settings();
     const { endpoint, source } = this.resolveEndpoint(settings, input.kind);
-    const model = this.resolveModel(settings, input.kind, source, input.model);
-    const discoveredModel = this.findDiscoveredModel(model, endpoint.provider, source);
 
     const workspace = context.workspace ?? (input.workspaceId ? this.store.findWorkspace(input.workspaceId) : undefined);
     const conversation = context.conversation ?? (input.conversationId ? this.store.findConversation(input.conversationId) : undefined);
@@ -396,6 +395,8 @@ export class MediaGenService {
           ? "i2v"
           : "t2v";
 
+    const model = this.resolveModel(settings, input.kind, source, mode, input.model);
+    const discoveredModel = this.findDiscoveredModel(model, endpoint.provider, source);
     const id = crypto.randomUUID().replaceAll("-", "");
     const now = Date.now();
     let gen: MediaGeneration = {
@@ -685,6 +686,7 @@ export class MediaGenService {
                 prompt: initial.prompt,
                 geminiMethod: discoveredModel?.geminiMethod,
                 referenceImages: referenceImages.length > 0 ? referenceImages : undefined,
+                mask,
                 size: initial.size ?? undefined,
                 aspectRatio: initial.aspectRatio ?? undefined,
                 negativePrompt: initial.negativePrompt ?? undefined,
@@ -1070,12 +1072,30 @@ export class MediaGenService {
     return settings.server;
   }
 
-  private resolveModel(settings: MediaGenSettings, kind: MediaKind, source: "shared" | "video", requested?: string): string {
+  private resolveModel(
+    settings: MediaGenSettings,
+    kind: MediaKind,
+    source: "shared" | "video",
+    mode: MediaGenerationMode,
+    requested?: string,
+  ): string {
     const explicit = requested?.trim();
     if (explicit) return explicit;
     const configuredDefault = (kind === "video" ? settings.defaultVideoModel : settings.defaultImageModel).trim();
-    if (configuredDefault) return configuredDefault;
     const discovered = (this.modelsSnapshot?.models ?? []).filter((model) => model.source === source && model.kinds.includes(kind));
+    const capable = discovered.filter((model) =>
+      kind === "image" ? model.capabilities.imageEdit !== false : model.capabilities.videoImageCond !== false,
+    );
+    const needsReference = mode === "edit" || mode === "i2v";
+    if (needsReference) {
+      const defaultIsDiscovered = discovered.some((model) => model.id === configuredDefault);
+      const defaultIsCapable = capable.some((model) => model.id === configuredDefault);
+      if (configuredDefault && (!defaultIsDiscovered || defaultIsCapable)) return configuredDefault;
+      if (capable.length > 0) return capable[0]!.id;
+      if (configuredDefault) return configuredDefault;
+    } else if (configuredDefault) {
+      return configuredDefault;
+    }
     const firstMatch = discovered[0];
     if (firstMatch) return firstMatch.id;
     throw new Error(`No ${kind} generation model is configured or discovered.`);

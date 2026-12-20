@@ -108,6 +108,7 @@ export interface GeminiImageParams {
   prompt: string;
   geminiMethod?: GeminiModelMethod;
   referenceImages?: MediaBinaryAsset[];
+  mask?: MediaBinaryAsset;
   size?: string;
   aspectRatio?: string;
   negativePrompt?: string;
@@ -1037,7 +1038,7 @@ export async function discoverGeminiModels(
           source,
           kinds: ["image"],
           geminiMethod: "generateContent",
-          capabilities: { imageGeneration: true, imageEdit: true, imageMaxRefImages: 4 },
+          capabilities: { imageGeneration: true, imageEdit: true, imageMaxRefImages: 4, imageNegativePrompt: false },
         });
       } else if (/image|nano-banana/i.test(id) && methods.includes("createInteraction")) {
         models.push({
@@ -1047,7 +1048,7 @@ export async function discoverGeminiModels(
           source,
           kinds: ["image"],
           geminiMethod: "interactions",
-          capabilities: { imageGeneration: true, imageEdit: true, imageMaxRefImages: 4 },
+          capabilities: { imageGeneration: true, imageEdit: true, imageMaxRefImages: 4, imageNegativePrompt: false },
         });
       }
     }
@@ -1118,6 +1119,7 @@ export async function generateGeminiImage(
   params: GeminiImageParams,
   options: MediaRequestOptions = {},
 ): Promise<MediaImageResult> {
+  if (params.mask) throw new Error("Gemini image models do not support masks.");
   const baseUrl = requireBaseUrl(endpoint);
   const authHeaders = geminiAuthHeaders(endpoint);
   const method: GeminiModelMethod = params.geminiMethod ?? (/^imagen-/i.test(params.model) ? "predict" : "generateContent");
@@ -1127,6 +1129,7 @@ export async function generateGeminiImage(
   let b64: string | null = null;
 
   if (method === "predict") {
+    if (refImages.length > 0) throw new Error("Gemini Imagen models do not support reference images.");
     const url = `${baseUrl}/models/${encodeURIComponent(params.model)}:predict`;
     assertNotMiradorPort(url, options.forbiddenPorts);
     const parameters: Record<string, unknown> = { sampleCount: 1 };
@@ -1195,6 +1198,7 @@ export async function generateGeminiImage(
     if (aspectRatio) {
       generationConfig.imageConfig = { aspectRatio };
     }
+    if (params.seed !== undefined) generationConfig.seed = params.seed;
 
     const response = await fetch(url, {
       method: "POST",

@@ -173,6 +173,7 @@ const radianceServer = createServer(async (request, response) => {
 const geminiSeenKeys: (string | undefined)[] = [];
 const geminiRequests: { method: string; path: string }[] = [];
 let geminiOpPolls = 0;
+let geminiIncludeNativeImage = true;
 
 const geminiServer = createServer(async (request, response) => {
   const url = new URL(request.url ?? "/", "http://127.0.0.1");
@@ -188,11 +189,15 @@ const geminiServer = createServer(async (request, response) => {
   if (method === "GET" && url.pathname === "/v1beta/models") {
     return sendJson(response, {
       models: [
-        {
-          name: "models/gemini-2.5-flash-image",
-          displayName: "Gemini 2.5 Flash Image",
-          supportedGenerationMethods: ["generateContent"],
-        },
+        ...(geminiIncludeNativeImage
+          ? [
+              {
+                name: "models/gemini-2.5-flash-image",
+                displayName: "Gemini 2.5 Flash Image",
+                supportedGenerationMethods: ["generateContent"],
+              },
+            ]
+          : []),
         {
           name: "models/veo-3.1-generate-preview",
           displayName: "Veo 3.1 Preview",
@@ -630,6 +635,60 @@ test.describe.serial("Media generation workflows", () => {
 
     await videoOnlyStudio.locator(".media-studio-tile[title='primary image']").first().click();
     await expect(videoOnlyStudio.locator(".media-studio-stage-card").getByRole("button", { name: "Edit image", exact: true })).toHaveCount(0);
+    errors.assertNone();
+  });
+
+  test("Gemini capabilities hide unsupported parameters and filter edit models", async ({ page }) => {
+    test.setTimeout(120_000);
+    const errors = watchErrors(page);
+    await signIn(page, host);
+    await page.goto(conversationUrl);
+    geminiIncludeNativeImage = false;
+
+    const settings = await openSettings(page, "Media");
+    await settings.getByRole("radiogroup", { name: "Provider", exact: true }).getByRole("radio", { name: /Google Gemini API/ }).click();
+    await settings.locator("#media-primary-key").fill("test-gemini-key");
+    await settings.locator("#media-primary-base-url").fill(`${serverOrigin(geminiServer)}/v1beta`);
+    const separateVideo = settings.getByRole("checkbox", { name: /Use a separate server for video/ });
+    if (await separateVideo.isChecked()) await separateVideo.uncheck();
+    await settings.getByRole("button", { name: "Test & discover models" }).click();
+    await expect(settings.locator(".media-settings-models").getByText("imagen-3.0-generate-002")).toBeVisible();
+    await expect(settings.locator(".media-settings-models").getByText("gemini-2.5-flash-image")).toHaveCount(0);
+    await settings.getByRole("button", { name: "Save", exact: true }).click();
+    await expect(settings.getByRole("status")).toHaveText("Saved.");
+    await settings.getByRole("button", { name: "Close" }).click();
+
+    const canvas = page.locator(".canvas-panel:visible");
+    const mediaTab = canvas.getByRole("button", { name: "Media", exact: true });
+    await expect(mediaTab).toBeVisible();
+    const studio = canvas.locator(".media-studio");
+    if (!(await studio.isVisible().catch(() => false))) await mediaTab.click();
+    await expect(studio).toBeVisible();
+    const modelSelect = studio.locator(".media-studio-model-row select").first();
+    await modelSelect.selectOption("imagen-3.0-generate-002");
+    await expect(studio.getByRole("tab", { name: "Edit", exact: true })).toBeDisabled();
+    await expect(studio.getByRole("button", { name: "Add reference image", exact: true })).toHaveCount(0);
+    await studio.getByRole("button", { name: /Parameters/ }).click();
+    const params = studio.locator(".media-studio-params");
+    await expect(params.getByText("Negative prompt", { exact: true })).toBeVisible();
+    await expect(params.getByText("Steps", { exact: true })).toHaveCount(0);
+    await expect(params.getByText(/Guidance/)).toHaveCount(0);
+    await expect(params.getByText("Output format", { exact: true })).toHaveCount(0);
+
+    geminiIncludeNativeImage = true;
+    await studio.getByRole("button", { name: "Refresh", exact: true }).click();
+    await expect(studio.locator(".media-studio-model-row select option", { hasText: "gemini-2.5-flash-image" })).toHaveCount(1);
+    await modelSelect.selectOption("gemini-2.5-flash-image");
+    await expect(params.getByText("Seed", { exact: true })).toBeVisible();
+    await expect(params.getByText("Steps", { exact: true })).toHaveCount(0);
+    await expect(params.getByText(/Guidance/)).toHaveCount(0);
+    await expect(params.getByText("Output format", { exact: true })).toHaveCount(0);
+    await expect(params.getByText("Negative prompt", { exact: true })).toHaveCount(0);
+
+    await studio.getByRole("tab", { name: "Edit", exact: true }).click();
+    const editOptions = await modelSelect.locator("option").allTextContents();
+    expect(editOptions.some((text) => text.includes("gemini-2.5-flash-image"))).toBe(true);
+    expect(editOptions.some((text) => text.includes("imagen-3.0-generate-002"))).toBe(false);
     errors.assertNone();
   });
 });

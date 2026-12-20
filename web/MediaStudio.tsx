@@ -708,7 +708,16 @@ export function MediaStudio({
     () => (models?.models ?? []).filter((model) => model.source === endpointSource && model.kinds.includes(kind)),
     [models, kind, endpointSource],
   );
-  const modelsForKind = sourceModelsForKind;
+  const modelsForKind = useMemo(() => {
+    if (mode === "edit") return sourceModelsForKind.filter((model) => model.capabilities.imageEdit !== false);
+    if (mode === "i2v") return sourceModelsForKind.filter((model) => model.capabilities.videoImageCond !== false);
+    return sourceModelsForKind;
+  }, [mode, sourceModelsForKind]);
+  const sourceImageModels = useMemo(
+    () => (models?.models ?? []).filter((model) => model.source === "shared" && model.kinds.includes("image")),
+    [models],
+  );
+  const editTabDisabled = !customModelMode && sourceImageModels.length > 0 && sourceImageModels.every((model) => model.capabilities.imageEdit === false);
 
   useEffect(() => {
     if (!customModelMode && modelValue.trim() !== "" && !modelsForKind.some((model) => model.id === modelValue)) {
@@ -728,6 +737,19 @@ export function MediaStudio({
     (kind === "video" && isMediaProviderConfigured(settings.videoServer)
       ? settings.videoServer!.provider
       : settings.server?.provider ?? "openai");
+  const showSteps = effectiveProvider === "openai";
+  const showGuidance = effectiveProvider === "openai";
+  const showOutputFormat = kind === "image" && effectiveProvider === "openai";
+  const showSeed = effectiveProvider === "openai" || (kind === "image" && activeModelObj?.geminiMethod !== "interactions");
+  const showNegativePrompt =
+    kind === "video" ||
+    (effectiveProvider === "openai" ? activeModelObj?.capabilities.imageNegativePrompt !== false : Boolean(activeModelObj?.capabilities.imageNegativePrompt));
+  const canAddReferenceInTextMode =
+    mode === "generate"
+      ? activeModelObj?.capabilities.imageEdit !== false
+      : mode === "t2v"
+        ? activeModelObj?.capabilities.videoImageCond !== false
+        : false;
 
   const galleryImages = useMemo(
     () => generations.filter((gen) => gen.kind === "image" && gen.state === "ready"),
@@ -825,7 +847,7 @@ export function MediaStudio({
         if (size.trim()) input.size = size.trim();
       }
       if (showBackground && background !== "auto") input.background = background;
-      if (outputFormat !== "png") input.outputFormat = outputFormat;
+      if (showOutputFormat && outputFormat !== "png") input.outputFormat = outputFormat;
     } else {
       if (size.trim()) {
         if (/^\d+:\d+$/.test(size.trim())) input.aspectRatio = size.trim();
@@ -843,19 +865,19 @@ export function MediaStudio({
       }
     }
 
-    if (steps.trim() !== "") {
+    if (showSteps && steps.trim() !== "") {
       const n = Number(steps);
       if (Number.isInteger(n) && n > 0) input.steps = n;
     }
-    if (guidance.trim() !== "") {
+    if (showGuidance && guidance.trim() !== "") {
       const n = Number(guidance);
       if (Number.isFinite(n) && n >= 0) input.guidanceScale = n;
     }
-    if (seed.trim() !== "") {
+    if (showSeed && seed.trim() !== "") {
       const n = Number(seed);
       if (Number.isInteger(n)) input.seed = n;
     }
-    if (negativePrompt.trim()) input.negativePrompt = negativePrompt.trim();
+    if (showNegativePrompt && negativePrompt.trim()) input.negativePrompt = negativePrompt.trim();
 
     if (reference.mediaId) input.referenceMediaId = reference.mediaId;
     else if (reference.uploadId) input.referenceUploadId = reference.uploadId;
@@ -984,7 +1006,7 @@ export function MediaStudio({
                 role="tab"
                 aria-selected={mode === each}
                 className={mode === each ? "active" : undefined}
-                disabled={!imageAvailable}
+                disabled={!imageAvailable || (each === "edit" && editTabDisabled)}
                 onClick={() => switchMode(each)}
               >
                 {words.modes[each]}
@@ -1092,7 +1114,7 @@ export function MediaStudio({
           />
           <div className="media-studio-prompt-footer">
             <div className="media-studio-prompt-toggles">
-              {(mode === "generate" || mode === "t2v") && (
+              {(mode === "generate" || mode === "t2v") && canAddReferenceInTextMode && (
                 <button type="button" className="link" onClick={() => setShowRefInTextMode((open) => !open)}>
                   {showRefInTextMode ? words.hideReference : words.addReference}
                 </button>
@@ -1229,18 +1251,24 @@ export function MediaStudio({
               </label>
             )}
 
-            <label className="media-studio-param">
-              <span>{words.steps}</span>
-              <input type="number" min="1" step="1" value={steps} placeholder={words.auto} onChange={(event) => setSteps(event.target.value)} />
-            </label>
-            <label className="media-studio-param">
-              <span>{words.guidance}</span>
-              <input type="number" min="0" step="0.5" value={guidance} placeholder={words.auto} onChange={(event) => setGuidance(event.target.value)} />
-            </label>
-            <label className="media-studio-param">
-              <span>{words.seed}</span>
-              <input type="number" step="1" value={seed} placeholder={words.seedPlaceholder} onChange={(event) => setSeed(event.target.value)} />
-            </label>
+            {showSteps && (
+              <label className="media-studio-param">
+                <span>{words.steps}</span>
+                <input type="number" min="1" step="1" value={steps} placeholder={words.auto} onChange={(event) => setSteps(event.target.value)} />
+              </label>
+            )}
+            {showGuidance && (
+              <label className="media-studio-param">
+                <span>{words.guidance}</span>
+                <input type="number" min="0" step="0.5" value={guidance} placeholder={words.auto} onChange={(event) => setGuidance(event.target.value)} />
+              </label>
+            )}
+            {showSeed && (
+              <label className="media-studio-param">
+                <span>{words.seed}</span>
+                <input type="number" step="1" value={seed} placeholder={words.seedPlaceholder} onChange={(event) => setSeed(event.target.value)} />
+              </label>
+            )}
 
             {showBackground && (
               <label className="media-studio-param">
@@ -1253,7 +1281,7 @@ export function MediaStudio({
               </label>
             )}
 
-            {kind === "image" && (
+            {showOutputFormat && (
               <label className="media-studio-param">
                 <span>{words.outputFormat}</span>
                 <select value={outputFormat} onChange={(event) => setOutputFormat(event.target.value as "png" | "webp" | "jpeg")}>
@@ -1290,15 +1318,17 @@ export function MediaStudio({
               </label>
             )}
 
-            <label className="media-studio-param media-studio-param-wide">
-              <span>{words.negativePrompt}</span>
-              <input
-                type="text"
-                value={negativePrompt}
-                placeholder={words.negativePromptPlaceholder}
-                onChange={(event) => setNegativePrompt(event.target.value)}
-              />
-            </label>
+            {showNegativePrompt && (
+              <label className="media-studio-param media-studio-param-wide">
+                <span>{words.negativePrompt}</span>
+                <input
+                  type="text"
+                  value={negativePrompt}
+                  placeholder={words.negativePromptPlaceholder}
+                  onChange={(event) => setNegativePrompt(event.target.value)}
+                />
+              </label>
+            )}
           </div>
         )}
 
