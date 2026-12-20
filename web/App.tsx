@@ -644,7 +644,8 @@ export function App() {
         ? latestCanvasNews(state.roomTimeline.canvas, roomAppsForNews, state.roomTimeline.roomId)
         : undefined;
   const [roomItemToShow, setRoomItemToShow] = useState<{ roomId: string; itemId: string } | null>(null);
-  const [mediaStudioIntent, setMediaStudioIntent] = useState<MediaStudioIntent | null>(null);
+  const [canvasMediaIntent, setCanvasMediaIntent] = useState<MediaStudioIntent | null>(null);
+  const [mainMediaIntent, setMainMediaIntent] = useState<MediaStudioIntent | null>(null);
   const mediaStudioNonce = useRef(0);
   const latestChangeLayout = useRef(changeLayout);
   latestChangeLayout.current = changeLayout;
@@ -652,19 +653,21 @@ export function App() {
     (mode?: MediaGenerationMode) => {
       const cur = latestState.current;
       const activeConversation = cur.selectedConversationId !== null && cur.selectedRoomId === null && cur.selectedToolPlugin === null && !cur.selectedMediaStudio;
-      mediaStudioNonce.current += 1;
-      setMediaStudioIntent({ nonce: mediaStudioNonce.current, mode });
       if (activeConversation) {
         if (latestCanvasPoppedOut.current) {
           openMediaWindow();
           return;
         }
+        mediaStudioNonce.current += 1;
+        setCanvasMediaIntent({ nonce: mediaStudioNonce.current, mode });
         latestChangeLayout.current((current) => {
           const revealed = inView(current, "canvas") ? current : toggledInView(current, "canvas");
           return revealed.fullscreen && revealed.fullscreen !== "canvas" ? { ...revealed, fullscreen: null } : revealed;
         });
         return;
       }
+      mediaStudioNonce.current += 1;
+      setMainMediaIntent({ nonce: mediaStudioNonce.current, mode });
       dispatch({ type: "select-media-studio" });
     },
     [dispatch],
@@ -1203,7 +1206,7 @@ export function App() {
           mediaModels={state.mediaModels}
           mediaGenerations={state.mediaGenerations}
           mediaPreviews={state.mediaPreviews}
-          mediaStudioIntent={mediaStudioIntent}
+          mediaStudioIntent={canvasMediaIntent}
           onOpenMediaSettings={openMediaSettings}
         />
         {shownRoom && (
@@ -1423,7 +1426,7 @@ export function App() {
                 models={state.mediaModels}
                 generations={state.mediaGenerations}
                 previews={state.mediaPreviews}
-                intent={mediaStudioIntent}
+                intent={mainMediaIntent}
                 onOpenSettings={openMediaSettings}
               />
             </div>

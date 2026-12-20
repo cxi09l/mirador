@@ -763,4 +763,47 @@ test.describe.serial("Media generation workflows", () => {
     expectNoReference(await generate("hidden after reuse"));
     errors.assertNone();
   });
+
+  test("Media Studio intents apply once on remount and never leak to another pane", async ({ page }) => {
+    test.setTimeout(120_000);
+    const errors = watchErrors(page);
+    await signIn(page, host);
+    await page.goto(conversationUrl);
+    const canvas = page.locator(".canvas-panel:visible");
+    const mediaTab = canvas.getByRole("button", { name: "Media", exact: true });
+    await expect(mediaTab).toBeVisible();
+
+    const composer = page.locator(".composer:visible textarea");
+    await composer.fill("/video");
+    await composer.press("Enter");
+    const studio = canvas.locator(".media-studio");
+    await expect(studio).toBeVisible();
+    await expect(studio.getByRole("tab", { name: "Text to video", exact: true })).toHaveAttribute("aria-selected", "true");
+    await studio.getByRole("tab", { name: "Generate", exact: true }).click();
+    await expect(studio.getByRole("tab", { name: "Generate", exact: true })).toHaveAttribute("aria-selected", "true");
+
+    await mediaTab.click();
+    await expect(studio).toHaveCount(0);
+    await mediaTab.click();
+    await expect(studio).toBeVisible();
+    await expect(studio.getByRole("tab", { name: "Generate", exact: true })).toHaveAttribute("aria-selected", "true");
+    await expect(studio.getByRole("tab", { name: "Text to video", exact: true })).toHaveAttribute("aria-selected", "false");
+
+    const freshConversationId = await startConversation(page);
+    await page.goto(host.origin);
+    await page.reload();
+    const mainTool = page.locator('[data-tool-builtin="media-studio"]');
+    await expect(mainTool).toBeVisible();
+    await mainTool.click();
+    await expect(page.locator(".media-studio-main-pane .media-studio")).toBeVisible();
+
+    const conversationRow = page.locator(`li[data-reorder-id="${freshConversationId}"]:visible`).first();
+    await expect(conversationRow).toBeVisible();
+    await conversationRow.click();
+    await expect(page.locator(".composer:visible textarea")).toBeVisible();
+    const selectedCanvas = page.locator(".canvas-panel:visible");
+    await expect(selectedCanvas).toBeVisible();
+    await expect(selectedCanvas.locator(".media-studio")).toHaveCount(0);
+    errors.assertNone();
+  });
 });

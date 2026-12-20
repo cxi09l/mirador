@@ -41,6 +41,8 @@ export interface MediaStudioIntent {
   selectedGenerationId?: string;
 }
 
+const metStudioIntents = new WeakSet<MediaStudioIntent>();
+
 export interface MediaStudioProps {
   settings: MediaGenSettings;
   models: MediaModelsSnapshot | null;
@@ -665,7 +667,6 @@ export function MediaStudio({
   const [filter, setFilter] = useState<"all" | MediaKind>("all");
   const [search, setSearch] = useState("");
 
-  const lastIntentNonce = useRef<number | null>(null);
   const promptRef = useRef<HTMLTextAreaElement>(null);
 
   // Fetch initial gallery list when mounted and on reconnect.
@@ -683,8 +684,8 @@ export function MediaStudio({
 
   // Apply one-shot handoff intents (from Canvas items, slash commands, palette).
   useEffect(() => {
-    if (!intent || intent.nonce === lastIntentNonce.current) return;
-    lastIntentNonce.current = intent.nonce;
+    if (!intent || metStudioIntents.has(intent)) return;
+    metStudioIntents.add(intent);
     if (intent.mode) {
       setMode(intent.mode);
       setComposerError(null);
