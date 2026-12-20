@@ -20,7 +20,7 @@ export const de: SiteWords = {
     changesAlt: "Die Ansicht Änderungen: die nicht committeten Dateien eines Projekts, darunter aufgeklappt die Bearbeitung des Agenten",
     terminalsAlt: "Zwei Terminals nebeneinander unter der Unterhaltung",
     privacyTitle: "Datenschutzerklärung · Mirador",
-    privacyDescription: "Was Mirador und Mirador für Android mit deinen Daten machen: Sie bleiben auf deinen eigenen Geräten.",
+    privacyDescription: "Was Mirador und Mirador für iOS und Android mit deinen Daten machen: Sie bleiben auf deinen eigenen Geräten.",
     openTitle: "Einladung öffnen · Mirador",
     openDescription: "Öffne diese Einladung in Mirador.",
     tryTitle: "Mirador ausprobieren · Interaktiver Canvas-Spielplatz",
@@ -214,41 +214,41 @@ export const de: SiteWords = {
   footer: { madeBy: "Mirador · MIT-Lizenz · Von Péter Erdős", releases: "Releases", trailer: "Trailer", privacy: "Datenschutz" },
   privacy: {
     title: "Datenschutzerklärung",
-    updated: "Zuletzt aktualisiert am 28. November 2026",
+    updated: "Zuletzt aktualisiert am 20. Dezember 2026",
     englishPrevails: 'Dies ist eine Übersetzung. Weicht sie von der <a href="../privacy.html">englischen Datenschutzerklärung</a> ab, gilt die englische.',
     intro:
-      "Diese Erklärung gilt für Mirador, die App, die du auf deinem Computer ausführst, und Mirador für Android, die Handy-App, die sich mit ihr verbindet. Beide stammen von Péter Erdős. Kurz gesagt: Deine Daten bleiben auf deinen eigenen Geräten. Keine der beiden Apps hat Konten, Analytics, Werbung oder Absturzberichte. Über Server, die wir betreiben, laufen nur die optionalen Benachrichtigungs- und Peer-to-Peer-Dienste unten, und diese können nicht lesen, was du sendest.",
+      "Diese Erklärung gilt für Mirador, die App, die du auf deinem Computer ausführst, und Mirador für iOS und Android, die Handy-App, die sich mit ihr verbindet. Beide stammen von Péter Erdős. Kurz gesagt: Deine Daten bleiben auf deinen eigenen Geräten. Keine der beiden Apps hat Konten, Analytics, Werbung oder Absturzberichte. Über Server, die wir betreiben, laufen nur die optionalen Benachrichtigungs- und Peer-to-Peer-Dienste unten, und diese können nicht lesen, was du sendest.",
     computerTitle: "Mirador auf deinem Computer",
     computer:
       "Mirador speichert deine Unterhaltungen, Einstellungen und die Geräte, die du eingeladen hast, in einer Datenbank auf deinem Computer. Die Coding-Agenten, die du damit ausführst, sprechen mit ihren eigenen Modellanbietern, zu deren Bedingungen, so wie ohne Mirador. Mirador selbst verbindet sich mit GitHub, um nachzusehen, ob es ein neueres Release gibt, und um die Plugins und das Peer-to-Peer-Programm herunterzuladen, die es installiert. Andere Server erreicht es nur für das, was du nutzt: Hugging Face und PyPI für die Sprachmodelle und -programme, die du installierst; Docker Hub und npm für die Images und Agentenprogramme, aus denen eine Sandbox gebaut wird, oder die Registry eines Basis-Images, das du angibst, wobei auf dem Mac Apples container-Tool beim ersten Mal einen Linux-Kernel herunterlädt; pi.dev, um beim Start einer pi-Unterhaltung von einem neueren pi zu erfahren; und den Peer-to-Peer-Broker unten für Räume und Handys. Ein Sprachmodell, das über ein Profil läuft, schickt die Antworten, die es zusammenfasst, an den Modellanbieter dieses Profils, und der Broker leitet Datenverkehr weiter, den er nicht lesen kann; keiner der anderen bekommt deine Unterhaltungen oder deinen Code. In einem Raum, den du teilst, gehen seine Nachrichten und die Antworten der Agenten an das Mirador jeder Person darin, und was ein mitgebrachter Agent in deinem Arbeitsbereich liest, geht an den Rechner dessen, der ihn mitgebracht hat, und an dessen Modellanbieter.",
-    androidTitle: "Mirador für Android",
-    android:
+    phoneTitle: "Mirador für iOS und Android",
+    phone:
       "Die Handy-App verbindet sich nur mit den Mirador-Computern, mit denen du sie koppelst, und zwar direkt, über ein Netzwerk deiner Wahl, etwa Tailscale, oder Peer-to-Peer wie unten beschrieben. Jede Verbindung ist zwischen Handy und Computer verschlüsselt. Was die App anzeigt, kommt von ihnen, und was du sendest, geht an sie:",
     messages: "<strong>Nachrichten und Antworten</strong>, die du schreibst, gehen an den Computer, auf dem die Unterhaltung läuft.",
     photos: "<strong>Fotos und Screenshots</strong>, die du anhängst, aus der Kamera, deiner Galerie oder über die Teilen-Funktion einer anderen App, werden auf diesen Computer hochgeladen.",
     camera: "<strong>Die Kamera</strong> scannt den QR-Code, der das Handy mit einem Computer koppelt, und nimmt Fotos auf, die du anhängen möchtest.",
     microphone:
-      "<strong>Das Mikrofon</strong> wird nur benutzt, während du zum Diktieren die Senden-Taste gedrückt hältst. Hat das Handy eine eigene Spracherkennung, bleibt, was du sagst, auf dem Handy. Andernfalls wandelt der Spracheingabedienst von Android es in Text um, und dieser Dienst kann es auf seinen Servern verarbeiten, nach seiner eigenen Datenschutzerklärung.",
+      "<strong>Das Mikrofon</strong> wird nur benutzt, während du diktierst oder per Sprache mit dem Agenten sprichst. Ist beim Diktieren auf deinem Computer eine Sprach-Engine eingerichtet, geht die Aufnahme an deinen Computer, der sie mit der dort eingerichteten Engine oder dem dort eingerichteten Server in Text umwandelt. Andernfalls bleibt, was du sagst, auf dem Handy, sofern es eine eigene Spracherkennung hat; erlaubst du auf einem Handy ohne sie eine Erkennung außerhalb des Geräts, wandelt Apples Spracherkennung unter iOS oder der Spracheingabedienst von Android es in Text um, und dieser Dienst kann es auf seinen Servern verarbeiten, nach seiner eigenen Datenschutzerklärung.",
     replies: "<strong>Vorgelesene Antworten</strong> werden auf deinem Computer erzeugt und auf dem Handy abgespielt.",
     phoneStorage:
-      "Das Handy speichert die Computer, mit denen es gekoppelt ist, deine Einstellungen und nicht gesendete Entwürfe in seinem eigenen Speicher, die Zugriffstokens der Computer im sicheren Speicher von Android. Die Entsperrung per Fingerabdruck oder Gesicht, wenn du die App-Sperre einschaltest, prüft Android; die App sieht sie nie.",
+      "Das Handy speichert die Computer, mit denen es gekoppelt ist, deine Einstellungen und nicht gesendete Entwürfe in seinem eigenen Speicher, die Zugriffstokens der Computer und die Benachrichtigungsschlüssel im iOS-Schlüsselbund oder im sicheren Speicher von Android. Die Entsperrung per Face ID oder Touch ID unter iOS sowie per Fingerabdruck oder Gesichtserkennung unter Android, wenn du die App-Sperre einschaltest, prüft iOS oder Android; die App sieht sie nie.",
     notificationsTitle: "Benachrichtigungen bei geschlossener App",
     notifications:
-      "Das Handy gibt den Computern, mit denen es gekoppelt ist, sein Benachrichtigungstoken von Firebase Cloud Messaging, dem Push-Dienst von Google, und sie speichern es. Solange Benachrichtigungen in der App an sind, schickt das Handy das Token auch an unser Push-Relay, das mit einer Freigabe antwortet, in einer Benachrichtigung, die nur dieses Handy bekommt; das Handy gibt die Freigabe an seine Computer weiter. Um dich zu benachrichtigen, sendet ein Computer das Token, die Freigabe und die Benachrichtigung, versiegelt mit einem Schlüssel, den nur dein Handy und dieser Computer haben, an das Push-Relay, das sie an Google zur Zustellung weitergibt. Ein Computer, der auf ein Relay eingestellt ist, das du selbst betreibst, schickt sie stattdessen dorthin, ohne Freigabe. Das Relay, unseres oder deines, speichert und protokolliert weder Tokens noch Freigaben noch Benachrichtigungen. Das Relay und Google sehen das Token und wann eine Benachrichtigung gesendet wurde, können aber nicht lesen, was darin steht. Google verarbeitet das Token nach seiner eigenen Datenschutzerklärung.",
+      "Das Handy gibt den Computern, mit denen es gekoppelt ist, sein Benachrichtigungstoken vom Apple Push Notification service (APNs) unter iOS oder von Firebase Cloud Messaging, dem Push-Dienst von Google, unter Android, und sie speichern es. Solange Benachrichtigungen in der App an sind, schickt das Handy das Token auch an unser Push-Relay, das mit einer Freigabe antwortet, in einer Benachrichtigung, die nur dieses Handy bekommt; das Handy gibt die Freigabe an seine Computer weiter. Um dich zu benachrichtigen, sendet ein Computer das Token, die Freigabe und die Benachrichtigung, versiegelt mit einem Schlüssel, den nur dein Handy und dieser Computer haben, an das Push-Relay, das sie an Apple oder Google zur Zustellung weitergibt. Ein Computer, der auf ein Relay eingestellt ist, das du selbst betreibst, schickt sie stattdessen dorthin, ohne Freigabe. Das Relay, unseres oder deines, speichert und protokolliert weder Tokens noch Freigaben noch Benachrichtigungen. Das Relay, Apple und Google sehen das Token und wann eine Benachrichtigung gesendet wurde, können aber nicht lesen, was darin steht. Apple und Google verarbeiten das Token nach ihren eigenen Datenschutzerklärungen.",
     peerToPeerTitle: "Peer-to-Peer",
     peerToPeer:
       "Mirador nutzt ihn, sobald etwas ihn braucht: ein Handy, das Peer-to-Peer gekoppelt ist, ein Raum, dessen Leute sich Peer-to-Peer verbinden, oder ein Browser, der Peer-to-Peer liest, was du freigegeben hast. Dann finden die beiden Seiten einander über unseren Broker, der ihre öffentlichen Schlüssel und Netzwerkadressen sieht, solange sie verbunden sind. Erreichen sie einander nicht direkt, läuft ihr Datenverkehr über den Broker, so verschlüsselt, dass er ihn nicht lesen kann.",
     deletingTitle: "Deine Daten löschen",
     deleting:
-      "Wenn du die App deinstallierst, wird alles gelöscht, was sie gespeichert hat. Damit ein Handy einen Computer nicht mehr erreicht, entferne es in Mirador unter <strong>Einstellungen → Geräte</strong>; damit wird auch das Benachrichtigungstoken des Handys von diesem Computer gelöscht.",
+      "Wenn du die App deinstallierst, werden ihre Daten auf dem Handy gelöscht; unter iOS können Einträge im Schlüsselbund (Zugriffstokens und Benachrichtigungsschlüssel) jedoch bleiben, bis sie überschrieben werden oder das Gerät gelöscht wird. Damit ein Handy einen Computer nicht mehr erreicht — und eventuell verbliebene Tokens nutzlos werden —, entferne es in Mirador unter <strong>Einstellungen → Geräte</strong>; damit wird auch das Benachrichtigungstoken des Handys von diesem Computer gelöscht.",
     sharingTitle: "Weitergabe und Verkauf",
     sharing:
-      "Wir verkaufen deine Daten nicht, geben sie an niemanden weiter und nutzen sie für nichts anderes als die Zustellung von Benachrichtigungen und Verbindungen. Google Play kann Daten über Installationen und App-Abstürze erheben, nach der eigenen Datenschutzerklärung von Google.",
+      "Wir verkaufen deine Daten nicht, geben sie an niemanden weiter und nutzen sie für nichts anderes als die Zustellung von Benachrichtigungen und Verbindungen. Apple (über den App Store und TestFlight) und Google Play können Daten über Installationen und App-Abstürze nach ihren eigenen Datenschutzerklärungen erheben und Absturzberichte, Installationszahlen sowie TestFlight-Feedback an uns weitergeben.",
     childrenTitle: "Kinder",
     children: "Mirador ist ein Werkzeug für Softwareentwickler und nicht für Kinder gedacht.",
     changesTitle: "Änderungen und Fragen",
     changes:
-      'Änderungen an dieser Erklärung werden auf dieser Seite mit neuem Datum veröffentlicht. Bei Fragen eröffne ein Issue unter <a href="https://github.com/getmirador/mirador/issues">github.com/getmirador/mirador/issues</a>.',
+      'Änderungen an dieser Erklärung werden auf dieser Seite mit neuem Datum veröffentlicht. Bei Fragen schreibe an <a href="mailto:hello@getmirador.app">hello@getmirador.app</a> oder eröffne ein Issue unter <a href="https://github.com/getmirador/mirador/issues">github.com/getmirador/mirador/issues</a>.',
   },
   open: {
     title: "In Mirador öffnen",

@@ -20,7 +20,7 @@ export const hu: SiteWords = {
     changesAlt: "A Changes nézet: egy projekt nem commitolt fájljai, az agent módosítása a sora alatt kinyitva",
     terminalsAlt: "Két terminál egymás mellett a beszélgetés alatt",
     privacyTitle: "Adatvédelmi irányelvek · Mirador",
-    privacyDescription: "Mit kezd a Mirador és az androidos Mirador az adataiddal: a saját készülékeiden maradnak.",
+    privacyDescription: "Mit kezd a Mirador, valamint az iOS-es és androidos Mirador az adataiddal: a saját készülékeiden maradnak.",
     openTitle: "Meghívó megnyitása · Mirador",
     openDescription: "Nyisd meg ezt a meghívót a Miradorban.",
     tryTitle: "Mirador kipróbálása · Interaktív vászon demó",
@@ -214,41 +214,41 @@ export const hu: SiteWords = {
   footer: { madeBy: "Mirador · MIT-licenc · Készítette: Erdős Péter", releases: "Kiadások", trailer: "Előzetes", privacy: "Adatvédelem" },
   privacy: {
     title: "Adatvédelmi irányelvek",
-    updated: "Utolsó frissítés: 2026. november 28.",
+    updated: "Utolsó frissítés: 2026. december 20.",
     englishPrevails: 'Ez egy fordítás. Ha eltér az <a href="../privacy.html">angol nyelvű adatvédelmi irányelvektől</a>, az angol változat az irányadó.',
     intro:
-      "Ezek az irányelvek a Miradorra, a számítógépeden futtatott alkalmazásra, és az androidos Miradorra, a hozzá csatlakozó telefonos alkalmazásra vonatkoznak. Mindkettőt Erdős Péter készíti. Röviden: az adataid a saját készülékeiden maradnak. Egyik alkalmazásban sincs fiók, analitika, hirdetés vagy hibajelentés-küldés. Az általunk üzemeltetett szervereken csak az alább leírt, opcionális értesítési és peer-to-peer szolgáltatások forgalma halad át, és ezek nem tudják elolvasni, amit küldesz.",
+      "Ezek az irányelvek a Miradorra, a számítógépeden futtatott alkalmazásra, valamint az iOS-es és androidos Miradorra, a hozzá csatlakozó telefonos alkalmazásra vonatkoznak. Mindkettőt Erdős Péter készíti. Röviden: az adataid a saját készülékeiden maradnak. Egyik alkalmazásban sincs fiók, analitika, hirdetés vagy hibajelentés-küldés. Az általunk üzemeltetett szervereken csak az alább leírt, opcionális értesítési és peer-to-peer szolgáltatások forgalma halad át, és ezek nem tudják elolvasni, amit küldesz.",
     computerTitle: "A Mirador a számítógépeden",
     computer:
       "A Mirador a beszélgetéseidet, a beállításaidat és a meghívott készülékeidet egy adatbázisban tárolja a számítógépeden. A vele futtatott coding agentek a saját modellszolgáltatóikkal kommunikálnak, azok feltételei szerint, ugyanúgy, mint Mirador nélkül. Maga a Mirador a GitHubot éri el: hogy megnézze, van-e újabb kiadás, és hogy letöltse az általa telepített bővítményeket és a peer-to-peer programot. Más szervereket csak ahhoz ér el, amit használsz: a Hugging Face-t és a PyPI-t a telepített hangmodellekhez és programokhoz; a Docker Hubot és az npm-et azokhoz az image-ekhez és agentprogramokhoz, amelyekből egy sandbox készül, vagy egy általad megadott alap-image registryjét, Macen pedig az Apple container eszköze először letölt egy Linux-kernelt; a pi.devet, hogy egy pi-beszélgetés indulásakor kiderüljön, van-e újabb pi; és a lenti peer-to-peer közvetítőt a szobákhoz és a telefonokhoz. Egy profilon keresztül futó hangmodell az általa összefoglalt válaszokat elküldi a profil modellszolgáltatójának, a közvetítő pedig olyan forgalmat továbbít, amelyet nem tud elolvasni; a többiek közül egyik sem kapja meg a beszélgetéseidet vagy a kódodat. Egy megosztott szobában az üzenetek és az agentek válaszai a szoba minden tagjának Miradorjába eljutnak, amit pedig egy behozott agent elolvas a munkaterületeden, az annak a gépére és modellszolgáltatójához kerül, aki behozta.",
-    androidTitle: "Androidos Mirador",
-    android:
+    phoneTitle: "iOS-es és androidos Mirador",
+    phone:
       "A telefonos alkalmazás csak azokhoz a Mirador-számítógépekhez csatlakozik, amelyekkel párosítod: közvetlenül, egy általad választott hálózaton, például Tailscale-en át, vagy peer-to-peer módon, ahogy alább leírjuk. Minden kapcsolat titkosított a telefon és a számítógéped között. Amit mutat, azoktól érkezik, és amit küldesz, hozzájuk kerül:",
     messages: "<strong>Az általad írt üzenetek és válaszok</strong> ahhoz a számítógéphez kerülnek, amelyen a beszélgetés fut.",
     photos: "<strong>A csatolt fényképek és képernyőképek</strong> – a kamerából, a galériádból vagy egy másik alkalmazás megosztásából – arra a számítógépre töltődnek fel.",
     camera: "<strong>A kamera</strong> beolvassa a QR-kódot, amely a telefont egy számítógéppel párosítja, és elkészíti a fényképeket, amelyeket csatolni szeretnél.",
     microphone:
-      "<strong>A mikrofont</strong> az alkalmazás csak akkor használja, amíg diktáláshoz nyomva tartod a küldés gombot. Ha a telefonnak saját beszédfelismerése van, amit mondasz, a telefonon marad. Ha nincs, az Android hangalapú gépelési szolgáltatása alakítja szöveggé, és ez a szolgáltatás a saját adatvédelmi irányelvei szerint a szerverein is feldolgozhatja.",
+      "<strong>A mikrofont</strong> az alkalmazás csak diktálás vagy hangalapú beszélgetés közben használja. Ha diktáláskor a számítógépeden be van állítva beszédmotor, a hangfelvétel a számítógépedre kerül, és az ott beállított motor vagy szerver alakítja szöveggé. Egyébként, ha a telefonnak saját beszédfelismerése van, amit mondasz, a telefonon marad; ha olyan telefonon engedélyezed a készüléken kívüli felismerést, amelyben ez nincs meg, iOS-en az Apple beszédfelismerése, Androidon pedig a hangalapú gépelési szolgáltatás alakítja szöveggé, és ez a szolgáltatás a saját adatvédelmi irányelvei szerint a szerverein is feldolgozhatja.",
     replies: "<strong>A felolvasott válaszok</strong> a számítógépeden készülnek, és a telefonon szólalnak meg.",
     phoneStorage:
-      "A telefon a saját tárhelyén tárolja a párosított számítógépeket, a beállításaidat és az el nem küldött piszkozatokat, a számítógépek hozzáférési tokenjeit pedig az Android biztonságos tárolójában. Az ujjlenyomatos vagy arcfelismerős feloldást, ha bekapcsolod az alkalmazászárat, az Android ellenőrzi; az alkalmazás soha nem látja.",
+      "A telefon a saját tárhelyén tárolja a párosított számítógépeket, a beállításaidat és az el nem küldött piszkozatokat, a számítógépek hozzáférési tokenjeit és az értesítési kulcsokat pedig az iOS kulcskarikájában vagy az Android biztonságos tárolójában. A Face ID-s vagy Touch ID-s feloldást iOS-en, illetve az ujjlenyomatos vagy arcfelismerős feloldást Androidon – ha bekapcsolod az alkalmazászárat – az iOS vagy az Android ellenőrzi; az alkalmazás soha nem látja.",
     notificationsTitle: "Értesítések, amíg az alkalmazás be van zárva",
     notifications:
-      "A telefon átadja a vele párosított számítógépeknek a Firebase Cloud Messagingtől, a Google push-szolgáltatásától kapott értesítési tokenjét, és azok megőrzik. Amíg az appban be vannak kapcsolva az értesítések, a telefon a tokent a mi push-továbbítónknak is elküldi, amely egy engedéllyel válaszol, egy olyan értesítésben, amelyet csak az a telefon kap meg; a telefon az engedélyt továbbadja a számítógépeinek. Az értesítéshez egy számítógép a tokent, az engedélyt és az értesítést – egy olyan kulccsal lezárva, amely csak a telefonodnál és annál a számítógépnél van meg – elküldi a push-továbbítónak, amely továbbadja őket a Google-nek kézbesítésre. Egy általad üzemeltetett továbbítóra beállított számítógép inkább oda küldi őket, engedély nélkül. A továbbító, akár a miénk, akár a tiéd, nem tárolja és nem naplózza a tokeneket, az engedélyeket és az értesítéseket. A továbbító és a Google látja a tokent és azt, hogy mikor ment ki egy értesítés, de azt nem tudja elolvasni, mi áll benne. A Google a tokent a saját adatvédelmi irányelvei szerint kezeli.",
+      "A telefon átadja a vele párosított számítógépeknek a push-szolgáltatástól kapott értesítési tokenjét – iOS-en az Apple Push Notification service (APNs), Androidon pedig a Firebase Cloud Messaging (a Google push-szolgáltatása) tokenjét –, és azok megőrzik. Amíg az appban be vannak kapcsolva az értesítések, a telefon a tokent a mi push-továbbítónknak is elküldi, amely egy engedéllyel válaszol, egy olyan értesítésben, amelyet csak az a telefon kap meg; a telefon az engedélyt továbbadja a számítógépeinek. Az értesítéshez egy számítógép a tokent, az engedélyt és az értesítést – egy olyan kulccsal lezárva, amely csak a telefonodnál és annál a számítógépnél van meg – elküldi a push-továbbítónak, amely továbbadja őket az Apple-nek vagy a Google-nek kézbesítésre. Egy általad üzemeltetett továbbítóra beállított számítógép inkább oda küldi őket, engedély nélkül. A továbbító, akár a miénk, akár a tiéd, nem tárolja és nem naplózza a tokeneket, az engedélyeket és az értesítéseket. A továbbító, az Apple és a Google látja a tokent és azt, hogy mikor ment ki egy értesítés, de azt nem tudja elolvasni, mi áll benne. Az Apple és a Google a tokent a saját adatvédelmi irányelveik szerint kezelik.",
     peerToPeerTitle: "Peer-to-peer",
     peerToPeer:
       "A Mirador akkor használja, amikor valaminek szüksége van rá: egy peer-to-peer párosított telefonnak, egy szobának, amelynek tagjai peer-to-peer kapcsolódnak, vagy egy böngészőnek, amely peer-to-peer olvassa, amit megosztottál. Ilyenkor a két fél a mi közvetítőnkön keresztül találja meg egymást, amely látja a nyilvános kulcsaikat és a hálózati címeiket, amíg kapcsolódnak. Ha nem érik el egymást közvetlenül, a forgalmuk a közvetítőn halad át, úgy titkosítva, hogy az ne tudja elolvasni.",
     deletingTitle: "Az adataid törlése",
     deleting:
-      "Az alkalmazás eltávolítása mindent töröl, amit tárolt. Ha nem szeretnéd, hogy egy telefon elérjen egy számítógépet, távolítsd el a Mirador <strong>Beállítások → Készülékek</strong> részében; ez a telefon értesítési tokenjét is törli arról a számítógépről.",
+      "Az alkalmazás eltávolítása törli az adatait a telefonról, bár iOS-en a kulcskarikában tárolt elemek (hozzáférési tokenek és értesítési kulcsok) megmaradhatnak, amíg felül nem íródnak vagy a készüléket nem törlik. Ha nem szeretnéd, hogy egy telefon elérjen egy számítógépet – és minden megmaradt tokent érvénytelenítenél –, távolítsd el a Mirador <strong>Beállítások → Készülékek</strong> részében; ez a telefon értesítési tokenjét is törli arról a számítógépről.",
     sharingTitle: "Megosztás és értékesítés",
     sharing:
-      "Nem adjuk el és senkivel nem osztjuk meg az adataidat, és semmi másra nem használjuk őket, csak az értesítések kézbesítésére és a kapcsolatok létrehozására. A Google Play a Google saját adatvédelmi irányelvei szerint gyűjthet adatokat a telepítésekről és az alkalmazás összeomlásairól.",
+      "Nem adjuk el és senkivel nem osztjuk meg az adataidat, és semmi másra nem használjuk őket, csak az értesítések kézbesítésére és a kapcsolatok létrehozására. Az Apple (az App Store-on és a TestFlighton keresztül) és a Google Play a saját adatvédelmi irányelveik szerint gyűjthetnek adatokat a telepítésekről és az alkalmazás összeomlásairól, és továbbíthatnak nekünk hibajelentéseket, telepítési adatokat és TestFlight-visszajelzéseket.",
     childrenTitle: "Gyermekek",
     children: "A Mirador szoftverfejlesztőknek készült eszköz, és nem gyermekeknek szól.",
     changesTitle: "Változások és kérdések",
     changes:
-      'Az irányelvek változásait ezen az oldalon tesszük közzé, új dátummal. Kérdés esetén nyiss egy issue-t itt: <a href="https://github.com/getmirador/mirador/issues">github.com/getmirador/mirador/issues</a>.',
+      'Az irányelvek változásait ezen az oldalon tesszük közzé, új dátummal. Kérdés esetén írj a <a href="mailto:hello@getmirador.app">hello@getmirador.app</a> címre, vagy nyiss egy issue-t itt: <a href="https://github.com/getmirador/mirador/issues">github.com/getmirador/mirador/issues</a>.',
   },
   open: {
     title: "Megnyitás a Miradorban",

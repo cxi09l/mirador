@@ -24,7 +24,7 @@ export const en = {
     changesAlt: "The Changes view: the uncommitted files of a project, with the agent's edit open under its row",
     terminalsAlt: "Two terminals side by side under the conversation",
     privacyTitle: "Privacy policy · Mirador",
-    privacyDescription: "What Mirador and Mirador for Android do with your data: it stays on your own devices.",
+    privacyDescription: "What Mirador and Mirador for iOS and Android do with your data: it stays on your own devices.",
     openTitle: "Open invite · Mirador",
     openDescription: "Open this invite in Mirador.",
     tryTitle: "Try Mirador · Interactive canvas playground",
@@ -218,41 +218,41 @@ export const en = {
   footer: { madeBy: "Mirador · MIT license · Made by Péter Erdős", releases: "Releases", trailer: "Trailer", privacy: "Privacy" },
   privacy: {
     title: "Privacy policy",
-    updated: "Last updated 28 November 2026",
+    updated: "Last updated 20 December 2026",
     englishPrevails: 'This is a translation. If it differs from the <a href="../privacy.html">English privacy policy</a>, the English one applies.',
     intro:
-      "This policy covers Mirador, the app you run on your computer, and Mirador for Android, the phone app that connects to it. Both are made by Péter Erdős. In short: your data stays on your own devices. Neither app has accounts, analytics, advertising or crash reporting. The only things that pass through servers we run are the optional notification and peer-to-peer services below, and they can't read what you send.",
+      "This policy covers Mirador, the app you run on your computer, and Mirador for iOS and Android, the phone app that connects to it. Both are made by Péter Erdős. In short: your data stays on your own devices. Neither app has accounts, analytics, advertising or crash reporting. The only things that pass through servers we run are the optional notification and peer-to-peer services below, and they can't read what you send.",
     computerTitle: "Mirador on your computer",
     computer:
       "Mirador keeps your conversations, settings and the devices you invited in a database on your computer. The coding agents you run with it talk to their own model providers, under those providers' terms, as they do without Mirador. Mirador itself reaches GitHub, to see whether a newer release is out and to download the plugins and the peer-to-peer program it installs. Other servers it reaches only for what you use: Hugging Face and PyPI, for the voice models and programs you install; Docker Hub and npm, for the images and agent programs a sandbox is built from, or the registry of a base image you name, while on a Mac Apple's container tool downloads a Linux kernel the first time; pi.dev, to learn of a newer pi as a pi conversation starts; and the peer-to-peer broker below, for rooms and phones. A voice model that goes through a profile sends the replies it sums up to that profile's model provider, and the broker passes on traffic it can't read; none of the others gets your conversations or your code. In a room you share, its messages and the agents' answers go to the Mirador of each person in it, and what an agent someone brought reads in your workspace goes to their computer and its model provider.",
-    androidTitle: "Mirador for Android",
-    android:
+    phoneTitle: "Mirador for iOS and Android",
+    phone:
       "The phone app connects only to the Mirador computers you pair it with, directly, through a network you choose, such as Tailscale, or peer to peer as described below. Every connection is encrypted between the phone and your computer. What it shows comes from them, and what you send goes to them:",
     messages: "<strong>Messages and answers</strong> you write go to the computer the conversation runs on.",
     photos: "<strong>Photos and screenshots</strong> you attach, from the camera, your gallery or another app's share, are uploaded to that computer.",
     camera: "<strong>The camera</strong> scans the QR code that pairs the phone with a computer, and takes photos you choose to attach.",
     microphone:
-      "<strong>The microphone</strong> is used only while you hold the send button to dictate. Where the phone has its own speech recognition, what you say stays on the phone. Otherwise Android's voice typing service turns it into text, and that service may process it on its servers under its own privacy policy.",
+      "<strong>The microphone</strong> is used only while you dictate or talk with the agent by voice. When you dictate and your computer has a speech engine set up, the recording goes to your computer, which turns it into text with the engine or server you set up there. Otherwise, where the phone has its own speech recognition, what you say stays on the phone; if you allow off-device recognition on a phone without it, Apple's speech recognition on iOS or Android's voice typing service turns it into text, and that service may process it on its servers under its own privacy policy.",
     replies: "<strong>Replies read aloud</strong> are made on your computer and played on the phone.",
     phoneStorage:
-      "The phone keeps the computers it is paired with, your settings and unsent drafts in its own storage, with the computers' access tokens in Android's secure storage. Fingerprint or face unlock, when you turn the app lock on, is checked by Android; the app never sees it.",
+      "The phone keeps the computers it is paired with, your settings and unsent drafts in its own storage, with the computers' access tokens and notification keys in the iOS Keychain or Android's secure storage. Face ID or Touch ID on iOS, or fingerprint or face unlock on Android, when you turn the app lock on, is checked by iOS or Android; the app never sees it.",
     notificationsTitle: "Notifications while the app is closed",
     notifications:
-      "The phone gives the computers it is paired with its notification token from Firebase Cloud Messaging, Google's push service, and they keep it. While notifications are on in the app, the phone also sends the token to our push relay, which answers with a grant in a notification only that phone receives; the phone passes the grant on to its computers. To notify you, a computer sends the token, the grant and the notification, sealed with a key only your phone and that computer hold, to the push relay, which passes them on to Google to deliver. A computer set to a relay you run yourself sends them there instead, with no grant. The relay, ours or yours, doesn't store or log tokens, grants or notifications. The relay and Google see the token and when a notification was sent, but can't read what it says. Google handles the token under its own privacy policy.",
+      "The phone gives the computers it is paired with its notification token from Apple Push Notification service (APNs) on iOS or Firebase Cloud Messaging (Google's push service) on Android, and they keep it. While notifications are on in the app, the phone also sends the token to our push relay, which answers with a grant in a notification only that phone receives; the phone passes the grant on to its computers. To notify you, a computer sends the token, the grant and the notification, sealed with a key only your phone and that computer hold, to the push relay, which passes them on to Apple or Google to deliver. A computer set to a relay you run yourself sends them there instead, with no grant. The relay, ours or yours, doesn't store or log tokens, grants or notifications. The relay, Apple and Google see the token and when a notification was sent, but can't read what it says. Apple and Google handle the token under their own privacy policies.",
     peerToPeerTitle: "Peer to peer",
     peerToPeer:
       "Mirador uses it once something needs it: a phone paired peer to peer, a room whose people connect peer to peer, or a browser reading what you shared peer to peer. Then the two ends find each other through our broker, which sees their public keys and network addresses while they are connected. When they can't reach each other directly, their traffic passes through the broker, encrypted so that it can't read it.",
     deletingTitle: "Deleting your data",
     deleting:
-      "Uninstalling the app deletes everything it stored. To stop a phone reaching a computer, remove it in Mirador's <strong>Settings → Devices</strong>; that also deletes the phone's notification token from that computer.",
+      "Uninstalling the app deletes its data on the phone, though on iOS items in the Keychain (access tokens and notification keys) can remain until overwritten or the device is erased. To stop a phone reaching a computer — and make any remaining tokens useless — remove it in Mirador's <strong>Settings → Devices</strong>; that also deletes the phone's notification token from that computer.",
     sharingTitle: "Sharing and selling",
     sharing:
-      "We don't sell your data or share it with anyone, and we don't use it for anything but delivering notifications and connections. Google Play may collect data about installs and app crashes under Google's own privacy policy.",
+      "We don't sell your data or share it with anyone, and we don't use it for anything but delivering notifications and connections. Apple (through the App Store and TestFlight) and Google Play may collect data about installs and app crashes under their own privacy policies and pass crash reports, install figures and TestFlight feedback on to us.",
     childrenTitle: "Children",
     children: "Mirador is a tool for software developers and isn't meant for children.",
     changesTitle: "Changes and questions",
     changes:
-      'Changes to this policy are published on this page with a new date. For questions, open an issue at <a href="https://github.com/getmirador/mirador/issues">github.com/getmirador/mirador/issues</a>.',
+      'Changes to this policy are published on this page with a new date. For questions, email <a href="mailto:hello@getmirador.app">hello@getmirador.app</a> or open an issue at <a href="https://github.com/getmirador/mirador/issues">github.com/getmirador/mirador/issues</a>.',
   },
   open: {
     title: "Opening in Mirador",

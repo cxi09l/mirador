@@ -20,7 +20,7 @@ export const es: SiteWords = {
     changesAlt: "La vista Cambios: los archivos sin commit de un proyecto, con la edición del agente abierta bajo su fila",
     terminalsAlt: "Dos terminales lado a lado debajo del chat",
     privacyTitle: "Política de privacidad · Mirador",
-    privacyDescription: "Qué hacen Mirador y Mirador para Android con tus datos: se quedan en tus propios dispositivos.",
+    privacyDescription: "Qué hacen Mirador y Mirador para iOS y Android con tus datos: se quedan en tus propios dispositivos.",
     openTitle: "Abrir invitación · Mirador",
     openDescription: "Abre esta invitación en Mirador.",
     tryTitle: "Prueba Mirador · Demostración interactiva",
@@ -214,41 +214,41 @@ export const es: SiteWords = {
   footer: { madeBy: "Mirador · Licencia MIT · Hecho por Péter Erdős", releases: "Releases", trailer: "Tráiler", privacy: "Privacidad" },
   privacy: {
     title: "Política de privacidad",
-    updated: "Última actualización: 28 de noviembre de 2026",
+    updated: "Última actualización: 20 de diciembre de 2026",
     englishPrevails: 'Esto es una traducción. Si difiere de la <a href="../privacy.html">política de privacidad en inglés</a>, prevalece la versión en inglés.',
     intro:
-      "Esta política cubre Mirador, la aplicación que ejecutas en tu equipo, y Mirador para Android, la aplicación de teléfono que se conecta a ella. Ambas las hace Péter Erdős. En resumen: tus datos se quedan en tus propios dispositivos. Ninguna de las dos aplicaciones tiene cuentas, analíticas, publicidad ni informes de fallos. Lo único que pasa por servidores que nosotros operamos son los servicios opcionales de notificaciones y de conexión peer-to-peer que se describen más abajo, y no pueden leer lo que envías.",
+      "Esta política cubre Mirador, la aplicación que ejecutas en tu equipo, y Mirador para iOS y Android, la aplicación de teléfono que se conecta a ella. Ambas las hace Péter Erdős. En resumen: tus datos se quedan en tus propios dispositivos. Ninguna de las dos aplicaciones tiene cuentas, analíticas, publicidad ni informes de fallos. Lo único que pasa por servidores que nosotros operamos son los servicios opcionales de notificaciones y de conexión peer-to-peer que se describen más abajo, y no pueden leer lo que envías.",
     computerTitle: "Mirador en tu equipo",
     computer:
       "Mirador guarda tus conversaciones, tu configuración y los dispositivos que invitaste en una base de datos en tu equipo. Los agentes de programación que ejecutas con él hablan con sus propios proveedores de modelos, bajo las condiciones de esos proveedores, igual que sin Mirador. Mirador en sí se conecta a GitHub, para ver si hay una versión más nueva y para descargar los plugins y el programa peer-to-peer que instala. A otros servidores solo se conecta para lo que usas: Hugging Face y PyPI, para los modelos y programas de voz que instalas; Docker Hub y npm, para las imágenes y los programas de agentes con los que se construye un sandbox, o el registro de una imagen base que indiques, y en un Mac la herramienta container de Apple descarga un kernel de Linux la primera vez; pi.dev, para saber si hay un pi más nuevo al empezar una conversación de pi; y el intermediario peer-to-peer de abajo, para las salas y los teléfonos. Un modelo de voz que va a través de un perfil envía las respuestas que resume al proveedor de modelos de ese perfil, y el intermediario transmite tráfico que no puede leer; ninguno de los demás recibe tus conversaciones ni tu código. En una sala que compartes, sus mensajes y las respuestas de los agentes llegan al Mirador de cada persona que está en ella, y lo que un agente traído por alguien lee en tu espacio de trabajo va a su equipo y a su proveedor de modelos.",
-    androidTitle: "Mirador para Android",
-    android:
+    phoneTitle: "Mirador para iOS y Android",
+    phone:
       "La aplicación de teléfono se conecta solo a los equipos con Mirador con los que la emparejas, directamente, a través de una red que eliges, como Tailscale, o peer-to-peer, como se describe más abajo. Cada conexión está cifrada entre el teléfono y tu equipo. Lo que muestra viene de ellos, y lo que envías va a ellos:",
     messages: "<strong>Los mensajes y respuestas</strong> que escribes van al equipo en el que se ejecuta la conversación.",
     photos: "<strong>Las fotos y capturas de pantalla</strong> que adjuntas, desde la cámara, tu galería o la opción de compartir de otra aplicación, se suben a ese equipo.",
     camera: "<strong>La cámara</strong> escanea el código QR que empareja el teléfono con un equipo, y toma las fotos que decides adjuntar.",
     microphone:
-      "<strong>El micrófono</strong> se usa solo mientras mantienes pulsado el botón de enviar para dictar. Si el teléfono tiene su propio reconocimiento de voz, lo que dices se queda en el teléfono. Si no, el servicio de escritura por voz de Android lo convierte en texto, y ese servicio puede procesarlo en sus servidores bajo su propia política de privacidad.",
+      "<strong>El micrófono</strong> se usa solo mientras dictas o hablas por voz con el agente. Cuando dictas y tu equipo tiene configurado un motor de voz, la grabación se envía a tu equipo, que la convierte en texto con el motor o servidor que configuraste allí. De lo contrario, si el teléfono tiene su propio reconocimiento de voz, lo que dices se queda en el teléfono; si permites el reconocimiento fuera del dispositivo en un teléfono sin él, el reconocimiento de voz de Apple en iOS o el servicio de escritura por voz de Android lo convierte en texto, y ese servicio puede procesarlo en sus servidores bajo su propia política de privacidad.",
     replies: "<strong>Las respuestas leídas en voz alta</strong> se generan en tu equipo y se reproducen en el teléfono.",
     phoneStorage:
-      "El teléfono guarda los equipos con los que está emparejado, tu configuración y los borradores sin enviar en su propio almacenamiento, con los tokens de acceso de los equipos en el almacenamiento seguro de Android. El desbloqueo con huella o con el rostro, cuando activas el bloqueo de la aplicación, lo comprueba Android; la aplicación nunca lo ve.",
+      "El teléfono guarda los equipos con los que está emparejado, tu configuración y los borradores sin enviar en su propio almacenamiento, con los tokens de acceso de los equipos y las claves de notificaciones en el Llavero de iOS o en el almacenamiento seguro de Android. El desbloqueo con Face ID o Touch ID en iOS, o con huella o reconocimiento facial en Android, cuando activas el bloqueo de la aplicación, lo comprueba iOS o Android; la aplicación nunca lo ve.",
     notificationsTitle: "Notificaciones con la aplicación cerrada",
     notifications:
-      "El teléfono les da a los equipos con los que está emparejado su token de notificaciones de Firebase Cloud Messaging, el servicio push de Google, y ellos lo guardan. Mientras las notificaciones están activadas en la app, el teléfono también envía el token a nuestro relé push, que responde con un permiso en una notificación que solo ese teléfono recibe; el teléfono pasa el permiso a sus equipos. Para notificarte, un equipo envía el token, el permiso y la notificación, sellada con una clave que solo tienen tu teléfono y ese equipo, al relé push, que los pasa a Google para que los entregue. Un equipo configurado con un relé que ejecutas tú mismo los envía allí, sin permiso. El relé, el nuestro o el tuyo, no guarda ni registra tokens, permisos ni notificaciones. El relé y Google ven el token y cuándo se envió una notificación, pero no pueden leer lo que dice. Google trata el token bajo su propia política de privacidad.",
+      "El teléfono les da a los equipos con los que está emparejado su token de notificaciones de Apple Push Notification service (APNs) en iOS o de Firebase Cloud Messaging (el servicio push de Google) en Android, y ellos lo guardan. Mientras las notificaciones están activadas en la app, el teléfono también envía el token a nuestro relé push, que responde con un permiso en una notificación que solo ese teléfono recibe; el teléfono pasa el permiso a sus equipos. Para notificarte, un equipo envía el token, el permiso y la notificación, sellada con una clave que solo tienen tu teléfono y ese equipo, al relé push, que los pasa a Apple o a Google para que los entreguen. Un equipo configurado con un relé que ejecutas tú mismo los envía allí, sin permiso. El relé, el nuestro o el tuyo, no guarda ni registra tokens, permisos ni notificaciones. El relé, Apple y Google ven el token y cuándo se envió una notificación, pero no pueden leer lo que dice. Apple y Google tratan el token bajo sus propias políticas de privacidad.",
     peerToPeerTitle: "Peer-to-peer",
     peerToPeer:
       "Mirador lo usa en cuanto algo lo necesita: un teléfono emparejado peer-to-peer, una sala cuyas personas se conectan peer-to-peer, o un navegador que lee peer-to-peer lo que compartiste. En ese caso, los dos extremos se encuentran a través de nuestro intermediario, que ve sus claves públicas y sus direcciones de red mientras están conectados. Cuando no pueden comunicarse directamente, su tráfico pasa por el intermediario, cifrado de forma que este no puede leerlo.",
     deletingTitle: "Eliminar tus datos",
     deleting:
-      "Desinstalar la aplicación elimina todo lo que guardó. Para que un teléfono deje de tener acceso a un equipo, quítalo en <strong>Configuración → Dispositivos</strong> de Mirador; eso también elimina el token de notificaciones del teléfono de ese equipo.",
+      "Desinstalar la aplicación elimina sus datos del teléfono, aunque en iOS los elementos del Llavero (tokens de acceso y claves de notificaciones) pueden permanecer hasta que se sobrescriban o se borre el dispositivo. Para que un teléfono deje de tener acceso a un equipo —y dejar inservible cualquier token que quede—, quítalo en <strong>Configuración → Dispositivos</strong> de Mirador; eso también elimina el token de notificaciones del teléfono de ese equipo.",
     sharingTitle: "Compartir y vender",
     sharing:
-      "No vendemos tus datos ni los compartimos con nadie, y no los usamos para nada más que entregar notificaciones y conexiones. Google Play puede recopilar datos sobre instalaciones y fallos de la aplicación bajo la propia política de privacidad de Google.",
+      "No vendemos tus datos ni los compartimos con nadie, y no los usamos para nada más que entregar notificaciones y conexiones. Apple (a través de la App Store y TestFlight) y Google Play pueden recopilar datos sobre instalaciones y fallos de la aplicación bajo sus propias políticas de privacidad y pasarnos informes de fallos, cifras de instalaciones y comentarios de TestFlight.",
     childrenTitle: "Niños",
     children: "Mirador es una herramienta para desarrolladores de software y no está pensada para niños.",
     changesTitle: "Cambios y preguntas",
     changes:
-      'Los cambios en esta política se publican en esta página con una nueva fecha. Si tienes preguntas, abre un issue en <a href="https://github.com/getmirador/mirador/issues">github.com/getmirador/mirador/issues</a>.',
+      'Los cambios en esta política se publican en esta página con una nueva fecha. Si tienes preguntas, escribe a <a href="mailto:hello@getmirador.app">hello@getmirador.app</a> o abre un issue en <a href="https://github.com/getmirador/mirador/issues">github.com/getmirador/mirador/issues</a>.',
   },
   open: {
     title: "Abriendo en Mirador",

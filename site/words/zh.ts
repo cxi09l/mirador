@@ -20,7 +20,7 @@ export const zh: SiteWords = {
     changesAlt: "改动视图：项目里未提交的文件，Agent 的编辑在对应文件下方展开",
     terminalsAlt: "对话下方并排的两个终端",
     privacyTitle: "隐私政策 · Mirador",
-    privacyDescription: "Mirador 和 Mirador Android 版如何处理你的数据：数据只留在你自己的设备上。",
+    privacyDescription: "Mirador 以及 Mirador iOS 和 Android 版如何处理你的数据：数据只留在你自己的设备上。",
     openTitle: "打开邀请 · Mirador",
     openDescription: "在 Mirador 中打开此邀请。",
     tryTitle: "在线体验 Mirador · 交互式画布演示",
@@ -214,41 +214,41 @@ export const zh: SiteWords = {
   footer: { madeBy: "Mirador · MIT 许可证 · 由 Péter Erdős 开发", releases: "版本发布", trailer: "预告片", privacy: "隐私" },
   privacy: {
     title: "隐私政策",
-    updated: "最后更新：2026 年 11 月 28 日",
+    updated: "最后更新：2026 年 12 月 20 日",
     englishPrevails: '这是译文。如与<a href="../privacy.html">英文版隐私政策</a>有出入，以英文版为准。',
     intro:
-      "本政策适用于 Mirador（你在电脑上运行的应用）和 Mirador Android 版（连接到它的手机应用）。两者均由 Péter Erdős 开发。简而言之：你的数据留在你自己的设备上。两个应用都没有账户、分析、广告或崩溃报告。唯一会经过我们运营的服务器的，是下文所述的可选通知服务和点对点服务，而它们无法读取你发送的内容。",
+      "本政策适用于 Mirador（你在电脑上运行的应用）以及 Mirador iOS 和 Android 版（连接到它的手机应用）。两者均由 Péter Erdős 开发。简而言之：你的数据留在你自己的设备上。两个应用都没有账户、分析、广告或崩溃报告。唯一会经过我们运营的服务器的，是下文所述的可选通知服务和点对点服务，而它们无法读取你发送的内容。",
     computerTitle: "电脑上的 Mirador",
     computer:
       "Mirador 把你的对话、设置以及你邀请的设备保存在你电脑上的一个数据库中。你用它运行的编程 Agent 会与各自的模型服务商通信，适用这些服务商的条款，与不使用 Mirador 时一样。Mirador 本身会访问 GitHub，用于查看是否有新版本，以及下载它安装的插件和点对点程序。其他服务器只在你用到时才访问：Hugging Face 和 PyPI，用于你安装的语音模型和程序；Docker Hub 和 npm，用于构建沙箱所需的镜像和 Agent 程序，或者你指定的基础镜像所在的仓库，在 Mac 上 Apple 的 container 工具第一次还会下载一个 Linux 内核；pi.dev，用于在 pi 对话开始时了解是否有新版 pi；以及下文的点对点中介服务器，用于房间和手机。通过某个配置运行的语音模型会把它要概括的回复发给该配置的模型服务商，中介服务器转发的流量它自己读不了；其余服务器都拿不到你的对话或代码。在你共享的房间里，消息和 Agent 的回答会发到房间里每个人的 Mirador；别人带入的 Agent 在你工作区里读到的内容，会传到带入者的电脑和它的模型服务商那里。",
-    androidTitle: "Mirador Android 版",
-    android:
+    phoneTitle: "Mirador iOS 和 Android 版",
+    phone:
       "手机应用只连接你与它配对的 Mirador 电脑：通过你选择的网络（例如 Tailscale）直接连接，或按下文所述以点对点方式连接。手机与你电脑之间的每个连接都经过加密。它显示的内容来自这些电脑，你发送的内容也发往这些电脑：",
     messages: "你写的<strong>消息和回答</strong>会发送到运行该对话的电脑。",
     photos: "你附加的<strong>照片和截图</strong>，无论来自相机、相册还是其他应用的分享，都会上传到那台电脑。",
     camera: "<strong>相机</strong>用于扫描将手机与电脑配对的二维码，以及拍摄你选择附加的照片。",
     microphone:
-      "<strong>麦克风</strong>仅在你按住发送按钮进行语音输入时使用。如果手机自带语音识别，你说的话会留在手机上。否则，由 Android 的语音输入服务将其转为文字，该服务可能依据其自己的隐私政策在其服务器上处理这些内容。",
+      "<strong>麦克风</strong>仅在你语音输入或与 Agent 语音对话时使用。语音输入时，如果你的电脑配置了语音引擎，录音会发送到你的电脑，由你在那里配置的引擎或服务器转为文字。否则，如果手机自带本机语音识别，你说的话会留在手机上；如果你在不支持本机识别的手机上允许使用设备外识别，则由 iOS 上 Apple 的语音识别或 Android 的语音输入服务将其转为文字，这些服务可能依据各自的隐私政策在其服务器上处理这些内容。",
     replies: "<strong>朗读的回复</strong>在你的电脑上生成，在手机上播放。",
     phoneStorage:
-      "手机在自己的存储中保存与它配对的电脑、你的设置和未发送的草稿，其中各电脑的访问令牌保存在 Android 的安全存储中。开启应用锁后，指纹或面部解锁由 Android 验证；应用本身永远看不到它。",
+      "手机在自己的存储中保存与它配对的电脑、你的设置和未发送的草稿，其中各电脑的访问令牌和通知密钥保存在 iOS 钥匙串或 Android 的安全存储中。开启应用锁后，iOS 上的面容 ID 或触控 ID，以及 Android 上的指纹或面部解锁，均由 iOS 或 Android 验证；应用本身永远看不到它。",
     notificationsTitle: "应用关闭时的通知",
     notifications:
-      "手机会把它从 Firebase Cloud Messaging（Google 的推送服务）获得的通知令牌交给与它配对的电脑，由这些电脑保存。在应用中开启通知时，手机还会把令牌发送到我们的推送中继，中继通过一条只有这部手机能收到的通知回复一个授权；手机再把授权交给它的电脑。为了通知你，电脑会把令牌、授权和通知发送到推送中继，通知用只有你的手机和这台电脑持有的密钥加密；推送中继再将它们转交给 Google 投递。设置为使用你自己运行的中继的电脑则会把它们发送到那里，不需要授权。中继（无论是我们的还是你的）不会存储或记录令牌、授权或通知。中继和 Google 能看到令牌以及通知的发送时间，但无法读取通知的内容。Google 依据其自己的隐私政策处理该令牌。",
+      "手机会把它获得的通知令牌（iOS 上来自 Apple 推送通知服务 APNs，Android 上来自 Google 的推送服务 Firebase Cloud Messaging）交给与它配对的电脑，由这些电脑保存。在应用中开启通知时，手机还会把令牌发送到我们的推送中继，中继通过一条只有这部手机能收到的通知回复一个授权；手机再把授权交给它的电脑。为了通知你，电脑会把令牌、授权和通知发送到推送中继，通知用只有你的手机和这台电脑持有的密钥加密；推送中继再将它们转交给 Apple 或 Google 投递。设置为使用你自己运行的中继的电脑则会把它们发送到那里，不需要授权。中继（无论是我们的还是你的）不会存储或记录令牌、授权或通知。中继、Apple 和 Google 能看到令牌以及通知的发送时间，但无法读取通知的内容。Apple 和 Google 依据各自的隐私政策处理该令牌。",
     peerToPeerTitle: "点对点",
     peerToPeer:
       "Mirador 只在有需要时使用它：以点对点方式配对的手机，以点对点方式连接的房间成员，或以点对点方式阅读你共享内容的浏览器。这时两端通过我们的中介服务器找到彼此，在它们连接期间，中介服务器能看到它们的公钥和网络地址。当它们无法直接互通时，它们的流量会经过中介服务器，并经过加密，使中介服务器无法读取。",
     deletingTitle: "删除你的数据",
     deleting:
-      "卸载应用会删除它存储的所有内容。要阻止某部手机访问某台电脑，请在 Mirador 的<strong>设置 → 设备</strong>中将其移除；这也会从那台电脑上删除该手机的通知令牌。",
+      "卸载应用会删除它在手机上的数据，不过在 iOS 上，钥匙串中的条目（访问令牌和通知密钥）可能会保留到被覆盖或设备被抹掉为止。要阻止某部手机访问某台电脑（并让残留令牌失效），请在 Mirador 的<strong>设置 → 设备</strong>中将其移除；这也会从那台电脑上删除该手机的通知令牌。",
     sharingTitle: "分享与出售",
     sharing:
-      "我们不会出售你的数据，也不会与任何人分享，除了投递通知和建立连接之外，不会将其用于任何其他用途。Google Play 可能会依据 Google 自己的隐私政策收集有关安装和应用崩溃的数据。",
+      "我们不会出售你的数据，也不会与任何人分享，除了投递通知和建立连接之外，不会将其用于任何其他用途。Apple（通过 App Store 和 TestFlight）和 Google Play 可能会依据各自的隐私政策收集有关安装和应用崩溃的数据，并将崩溃报告、安装统计和 TestFlight 反馈转交给我们。",
     childrenTitle: "儿童",
     children: "Mirador 是面向软件开发者的工具，并非为儿童设计。",
     changesTitle: "变更与疑问",
     changes:
-      '本政策的变更会发布在此页面上，并注明新的日期。如有疑问，请在 <a href="https://github.com/getmirador/mirador/issues">github.com/getmirador/mirador/issues</a> 提 issue。',
+      '本政策的变更会发布在此页面上，并注明新的日期。如有疑问，请发邮件到 <a href="mailto:hello@getmirador.app">hello@getmirador.app</a>，或在 <a href="https://github.com/getmirador/mirador/issues">github.com/getmirador/mirador/issues</a> 提 issue。',
   },
   open: {
     title: "正在 Mirador 中打开",
