@@ -15,10 +15,11 @@ import {
   type MediaGenSettings,
   type MediaKind,
   type MediaModelsSnapshot,
+  type MediaReferenceItem,
 } from "../shared/media-gen.ts";
 import { randomId } from "../shared/random-id.ts";
 import { besideThePage, connection } from "./connection.ts";
-import { hostErrorText } from "./host-error.ts";
+import { hostErrorText, refusalText } from "./host-error.ts";
 import { t } from "./i18n/index.ts";
 import { extractVideoFrame, mediaDownloadName } from "./MediaCanvasView.tsx";
 import { problemText } from "./problem-text.ts";
@@ -29,7 +30,13 @@ const words = t.media.studio;
 const settingWords = t.media.settings;
 
 const MAX_IMAGE_BYTES = 20 * 1024 * 1024;
+const MAX_VIDEO_BYTES = 100 * 1024 * 1024;
+const MAX_AUDIO_BYTES = 50 * 1024 * 1024;
 const ALLOWED_IMAGE_TYPES = new Set(["image/png", "image/jpeg", "image/webp", "image/gif"]);
+const ALLOWED_VIDEO_TYPES = new Set(["video/mp4", "video/webm", "video/quicktime"]);
+const ALLOWED_AUDIO_TYPES = new Set(["audio/wav", "audio/x-wav", "audio/wave", "audio/mpeg", "audio/mp3", "audio/ogg", "audio/flac", "audio/x-flac"]);
+const VIDEO_EXT_PATTERN = /\.(mp4|webm|mov)$/i;
+const AUDIO_EXT_PATTERN = /\.(wav|mp3|ogg|flac)$/i;
 
 const IMAGE_SIZE_PRESETS = ["1024x1024", "1344x768", "768x1344", "1536x1024", "1024x1536"] as const;
 const ASPECT_RATIO_PRESETS = ["1:1", "16:9", "9:16", "4:3", "3:4"] as const;
@@ -63,22 +70,16 @@ export interface MediaStudioProps {
 const mediaUrlOf = (id: string) => besideThePage(`media-library/${id}`).toString();
 const thumbUrlOf = (id: string) => besideThePage(`media-library/${id}/thumbnail`).toString();
 
-async function uploadReferenceFile(file: File): Promise<string> {
-  const response = await fetch(besideThePage("media-library/reference"), {
+async function uploadReferenceFile(file: File, kind: MediaKind = "image"): Promise<string> {
+  const path = kind === "image" ? "media-library/reference" : `media-library/reference?kind=${kind}`;
+  const response = await fetch(besideThePage(path), {
     method: "POST",
     headers: { "Content-Type": file.type || "application/octet-stream" },
     body: file,
   });
   if (!response.ok) {
-    let message = words.uploadFailed(response.status);
-    try {
-      const data = (await response.json()) as { error?: string; message?: string };
-      if (typeof data.error === "string" && data.error.trim()) message = data.error;
-      else if (typeof data.message === "string" && data.message.trim()) message = data.message;
-    } catch {
-      // Keep localized fallback.
-    }
-    throw new Error(message);
+    const fallback = kind === "image" ? words.uploadFailed(response.status) : words.uploadRefFailed(kind, response.status);
+    throw new Error(await refusalText(response, fallback));
   }
   const payload = (await response.json()) as { refId: string };
   return payload.refId;
@@ -99,14 +100,74 @@ function validateImageFile(file: File): string | null {
   return null;
 }
 
+function validateRefFile(file: File, kind: MediaKind): string | null {
+  if (kind === "image") return validateImageFile(file);
+  if (kind === "video") {
+    if (file.type ? !ALLOWED_VIDEO_TYPES.has(file.type) : !VIDEO_EXT_PATTERN.test(file.name)) return words.unsupportedVideo;
+    if (file.size > MAX_VIDEO_BYTES) return words.videoTooLarge;
+    return null;
+  }
+  if (file.type ? !ALLOWED_AUDIO_TYPES.has(file.type) : !AUDIO_EXT_PATTERN.test(file.name)) return words.unsupportedAudio;
+  if (file.size > MAX_AUDIO_BYTES) return words.audioTooLarge;
+  return null;
+}
+
+const formatRebalanceLabel = (value: boolean | string): string => {
+  if (value === false) return words.rebalanceOff;
+  if (value === true) return words.rebalanceOn;
+  return value.charAt(0).toUpperCase() + value.slice(1);
+};
+
+const rebalanceSelectValue = (value: boolean | string | undefined): string => {
+  if (value === undefined) return "";
+  if (value === false) return "false";
+  if (value === true) return "true";
+  return value;
+};
+
+const parseRebalanceSelectValue = (value: string): boolean | string | undefined => {
+  if (value === "") return undefined;
+  if (value === "false") return false;
+  if (value === "true") return true;
+  return value;
+};
+
+const isValidRebalanceSelection = (value: string, options: (boolean | string)[] | undefined): boolean =>
+  value !== "" &&
+  Boolean(options && options.length > 0 && (value === "false" || options.some((opt) => (opt === true ? "true" : opt) === value)));
+
+const isValidSamplerSelection = (value: string, options: string[] | undefined): boolean =>
+  value !== "" && Boolean(options && options.length > 1 && options.includes(value));
+
+const toReferenceItem = (item: ImageInputValue): MediaReferenceItem | null => {
+  if (item.mediaId) return { mediaId: item.mediaId };
+  if (item.uploadId) return { uploadId: item.uploadId };
+  return null;
+};
+
 function modelCapabilityPills(model: DiscoveredMediaModel): string[] {
   const caps = model.capabilities;
   const pills: string[] = [];
   if (caps.imageEdit) pills.push(settingWords.capabilities.edit);
+  if (caps.imageMask || caps.imageEditMask) pills.push(settingWords.capabilities.mask);
   if (caps.imageTransparent) pills.push(settingWords.capabilities.transparent);
+  if (caps.imageRebalance && caps.imageRebalance.length > 0) pills.push(settingWords.capabilities.rebalance);
   if (caps.videoImageCond) pills.push(settingWords.capabilities.i2v);
   if (caps.videoKeyframes) pills.push(settingWords.capabilities.keyframes);
   if (caps.videoGuideAudio) pills.push(settingWords.capabilities.audio);
+  if (caps.imageUpscale || caps.videoUpscale) pills.push(settingWords.capabilities.upscale);
+  if (
+    (caps.imageMaxRefImages ?? 0) > 1 ||
+    (caps.videoMaxRefImages ?? 0) > 0 ||
+    (caps.videoMaxRefVideos ?? 0) > 0 ||
+    (caps.videoMaxRefAudios ?? 0) > 0
+  ) {
+    pills.push(settingWords.capabilities.refs);
+  }
+  if (caps.audioKind === "speech") pills.push(settingWords.capabilities.speech);
+  if (caps.audioKind === "music") pills.push(settingWords.capabilities.music);
+  if (caps.audioVoiceLibrary || (caps.audioMaxReferences ?? 0) > 0) pills.push(settingWords.capabilities.voiceCloning);
+  if (caps.shapeGeneration) pills.push(settingWords.capabilities.shape);
   const defaultSize = model.kinds.includes("video") ? caps.videoDefaultSize ?? caps.imageDefaultSize : caps.imageDefaultSize;
   if (defaultSize) pills.push(defaultSize);
   const stepsRange = model.kinds.includes("video") ? caps.videoRecommendedSteps ?? caps.imageRecommendedSteps : caps.imageRecommendedSteps;
@@ -118,9 +179,318 @@ interface ImageInputValue {
   mediaId: string | null;
   uploadId: string | null;
   previewUrl: string | null;
+  label?: string;
+}
+
+interface MultiRefItem extends ImageInputValue {
+  id: string;
+  uploading?: boolean;
 }
 
 const EMPTY_IMAGE_INPUT: ImageInputValue = { mediaId: null, uploadId: null, previewUrl: null };
+
+function MultiRefList({
+  label,
+  kind,
+  items,
+  maxItems,
+  addLabel,
+  galleryItems,
+  accept,
+  onAddUpload,
+  onAddGallery,
+  onRemove,
+  onError,
+}: {
+  label: string;
+  kind: MediaKind;
+  items: MultiRefItem[];
+  maxItems: number;
+  addLabel: string;
+  galleryItems: MediaGeneration[];
+  accept: string;
+  onAddUpload: (file: File) => void;
+  onAddGallery: (gen: MediaGeneration) => void;
+  onRemove: (id: string) => void;
+  onError: (message: string | null) => void;
+}) {
+  const inputRef = useRef<HTMLInputElement>(null);
+  const [dragging, setDragging] = useState(false);
+  const [pickerOpen, setPickerOpen] = useState(false);
+  const canAdd = items.length < maxItems;
+  const selectedMediaIds = new Set(items.map((item) => item.mediaId).filter((id): id is string => Boolean(id)));
+  const emptyGalleryText =
+    kind === "image" ? words.noGalleryImages : kind === "video" ? words.noGalleryVideos : words.noGalleryAudio;
+
+  const handleDrop = (event: DragEvent<HTMLDivElement>) => {
+    event.preventDefault();
+    setDragging(false);
+    if (!canAdd) return;
+    const file = event.dataTransfer.files?.[0];
+    if (!file) return;
+    const problem = validateRefFile(file, kind);
+    if (problem) {
+      onError(problem);
+      return;
+    }
+    onError(null);
+    onAddUpload(file);
+  };
+
+  return (
+    <div
+      className={`media-studio-multi-refs${dragging ? " dragging" : ""}`}
+      data-ref-kind={kind}
+      onDragOver={(event) => {
+        if (!canAdd) return;
+        event.preventDefault();
+        setDragging(true);
+      }}
+      onDragLeave={() => setDragging(false)}
+      onDrop={handleDrop}
+    >
+      <div className="media-studio-multi-refs-head">
+        <span className="media-studio-label">
+          {label} ({words.refCount(items.length, maxItems)})
+        </span>
+        {canAdd && (
+          <div className="media-studio-multi-refs-actions">
+            <input
+              ref={inputRef}
+              type="file"
+              accept={accept}
+              hidden
+              onChange={(event) => {
+                const file = event.target.files?.[0];
+                event.target.value = "";
+                if (!file) return;
+                const problem = validateRefFile(file, kind);
+                if (problem) {
+                  onError(problem);
+                  return;
+                }
+                onError(null);
+                onAddUpload(file);
+              }}
+            />
+            <button type="button" className="media-canvas-btn" onClick={() => inputRef.current?.click()}>
+              {addLabel}
+            </button>
+            <button type="button" className="media-canvas-btn" onClick={() => setPickerOpen((open) => !open)}>
+              {words.pickFromGallery}
+            </button>
+          </div>
+        )}
+      </div>
+      {items.length > 0 && (
+        <div className="media-studio-ref-strip">
+          {items.map((item) => {
+            const thumbSrc =
+              kind === "image" ? item.previewUrl ?? (item.mediaId ? mediaUrlOf(item.mediaId) : null) : null;
+            return (
+              <div key={item.id} className={`media-studio-ref-chip${item.uploading ? " uploading" : ""}`}>
+                {thumbSrc ? (
+                  <img src={thumbSrc} alt={item.label ?? label} />
+                ) : (
+                  <span className="media-studio-ref-chip-label">{item.label ?? label}</span>
+                )}
+                <button
+                  type="button"
+                  className="media-studio-ref-chip-remove"
+                  aria-label={`${words.removeItem} ${item.label ?? label}`}
+                  onClick={() => onRemove(item.id)}
+                >
+                  ×
+                </button>
+              </div>
+            );
+          })}
+        </div>
+      )}
+      {pickerOpen && canAdd && (
+        <div className="media-studio-picker" role="listbox" aria-label={words.pickFromGallery}>
+          {galleryItems.length === 0 ? (
+            <p className="hint">{emptyGalleryText}</p>
+          ) : (
+            <div className="media-studio-picker-grid">
+              {galleryItems.map((entry) => {
+                const alreadySelected = selectedMediaIds.has(entry.id);
+                return (
+                  <button
+                    key={entry.id}
+                    type="button"
+                    disabled={alreadySelected}
+                    className={`media-studio-picker-tile${kind !== "image" ? " text-tile" : ""}${alreadySelected ? " selected" : ""}`}
+                    title={entry.prompt}
+                    onClick={() => {
+                      if (alreadySelected) return;
+                      onError(null);
+                      onAddGallery(entry);
+                      setPickerOpen(false);
+                    }}
+                  >
+                    {kind === "image" ? (
+                      <img src={mediaUrlOf(entry.id)} alt={entry.prompt} loading="lazy" />
+                    ) : (
+                      <span>{entry.prompt || entry.model}</span>
+                    )}
+                  </button>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function AudioDropzone({
+  label,
+  value,
+  galleryAudio,
+  onChange,
+  onError,
+  onUploadingChange,
+}: {
+  label: string;
+  value: ImageInputValue;
+  galleryAudio: MediaGeneration[];
+  onChange: (next: ImageInputValue) => void;
+  onError: (message: string | null) => void;
+  onUploadingChange?: (uploading: boolean) => void;
+}) {
+  const inputRef = useRef<HTMLInputElement>(null);
+  const uploadSeqRef = useRef(0);
+  const uploadingRef = useRef(false);
+  const [dragging, setDragging] = useState(false);
+  const [pickerOpen, setPickerOpen] = useState(false);
+  const [uploading, setUploading] = useState(false);
+  const hasValue = Boolean(value.mediaId || value.uploadId || value.label);
+
+  const setBusy = (busy: boolean) => {
+    uploadingRef.current = busy;
+    setUploading(busy);
+    onUploadingChange?.(busy);
+  };
+
+  useEffect(() => {
+    return () => {
+      uploadSeqRef.current += 1;
+      if (uploadingRef.current) {
+        uploadingRef.current = false;
+        onChange(EMPTY_IMAGE_INPUT);
+      }
+      onUploadingChange?.(false);
+    };
+  }, []);
+
+  const acceptFile = async (file: File | undefined) => {
+    if (!file) return;
+    const problem = validateRefFile(file, "audio");
+    if (problem) {
+      onError(problem);
+      return;
+    }
+    const seq = ++uploadSeqRef.current;
+    onError(null);
+    onChange({ mediaId: null, uploadId: null, previewUrl: null, label: file.name });
+    setPickerOpen(false);
+    setBusy(true);
+    try {
+      const uploadId = await uploadReferenceFile(file, "audio");
+      if (uploadSeqRef.current !== seq) return;
+      onChange({ mediaId: null, uploadId, previewUrl: null, label: file.name });
+    } catch (error) {
+      if (uploadSeqRef.current !== seq) return;
+      onChange(EMPTY_IMAGE_INPUT);
+      onError(error instanceof Error ? error.message : String(error));
+    } finally {
+      if (uploadSeqRef.current === seq) setBusy(false);
+    }
+  };
+
+  return (
+    <div className="media-studio-ref">
+      <div className="media-studio-ref-head">
+        <span className="media-studio-label">{label}</span>
+        {hasValue && (
+          <button
+            type="button"
+            className="link media-studio-ref-clear"
+            onClick={() => {
+              uploadSeqRef.current += 1;
+              setBusy(false);
+              onChange(EMPTY_IMAGE_INPUT);
+            }}
+          >
+            {words.clear}
+          </button>
+        )}
+      </div>
+      <div
+        className={`media-studio-dropzone${dragging ? " dragging" : ""}${hasValue ? " has-image" : ""}${uploading ? " uploading" : ""}`}
+        onDragOver={(event) => {
+          event.preventDefault();
+          setDragging(true);
+        }}
+        onDragLeave={() => setDragging(false)}
+        onDrop={(event) => {
+          event.preventDefault();
+          setDragging(false);
+          void acceptFile(event.dataTransfer.files?.[0]);
+        }}
+      >
+        <span className="media-studio-drop-text">{value.label ?? words.dropAudioHint}</span>
+        <div className="media-studio-drop-actions">
+          <input
+            ref={inputRef}
+            type="file"
+            accept="audio/wav,audio/mpeg,audio/ogg,audio/flac,.wav,.mp3,.ogg,.flac"
+            hidden
+            onChange={(event) => {
+              void acceptFile(event.target.files?.[0]);
+              event.target.value = "";
+            }}
+          />
+          <button type="button" className="media-canvas-btn" disabled={uploading} onClick={() => inputRef.current?.click()}>
+            {words.uploadFile}
+          </button>
+          <button type="button" className="media-canvas-btn" onClick={() => setPickerOpen((open) => !open)}>
+            {words.pickFromGallery}
+          </button>
+        </div>
+      </div>
+      {pickerOpen && (
+        <div className="media-studio-picker" role="listbox" aria-label={words.pickFromGallery}>
+          {galleryAudio.length === 0 ? (
+            <p className="hint">{words.noGalleryAudio}</p>
+          ) : (
+            <div className="media-studio-picker-grid">
+              {galleryAudio.map((entry) => (
+                <button
+                  key={entry.id}
+                  type="button"
+                  className={`media-studio-picker-tile text-tile${value.mediaId === entry.id ? " selected" : ""}`}
+                  title={entry.prompt}
+                  onClick={() => {
+                    uploadSeqRef.current += 1;
+                    setBusy(false);
+                    onError(null);
+                    onChange({ mediaId: entry.id, uploadId: null, previewUrl: null, label: entry.prompt || entry.model });
+                    setPickerOpen(false);
+                  }}
+                >
+                  <span>{entry.prompt || entry.model}</span>
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
 
 function ImageDropzone({
   label,
@@ -638,6 +1008,11 @@ export function MediaStudio({
   const audioAvailable = activeMediaEndpointSource(settings, "audio") !== null;
   const [mode, setMode] = useState<MediaGenerationMode>(() => (imageAvailable ? "generate" : "t2v"));
   const kind = mediaKindOfMode(mode);
+  const lastSubModeRef = useRef<Record<MediaKind, MediaGenerationMode>>({
+    image: "generate",
+    video: "t2v",
+    audio: "t2a",
+  });
 
   const [modelValue, setModelValue] = useState("");
   const [customModelMode, setCustomModelMode] = useState(false);
@@ -645,13 +1020,31 @@ export function MediaStudio({
   const [lyrics, setLyrics] = useState("");
   const [negativePrompt, setNegativePrompt] = useState("");
   const [reference, setReference] = useState<ImageInputValue>(EMPTY_IMAGE_INPUT);
+  const [additionalRefs, setAdditionalRefs] = useState<MultiRefItem[]>([]);
   const [showRefInTextMode, setShowRefInTextMode] = useState(false);
   const [lastFrame, setLastFrame] = useState<ImageInputValue>(EMPTY_IMAGE_INPUT);
   const [mask, setMask] = useState<ImageInputValue>(EMPTY_IMAGE_INPUT);
+  const [guideAudio, setGuideAudio] = useState<ImageInputValue>(EMPTY_IMAGE_INPUT);
+  const [guideFrame, setGuideFrame] = useState("");
+  const [ref2vaOpen, setRef2vaOpen] = useState(false);
+  const [ref2vaImages, setRef2vaImages] = useState<MultiRefItem[]>([]);
+  const [ref2vaVideos, setRef2vaVideos] = useState<MultiRefItem[]>([]);
+  const [ref2vaAudios, setRef2vaAudios] = useState<MultiRefItem[]>([]);
   const [uploadingRef, setUploadingRef] = useState(false);
   const [uploadingLastFrame, setUploadingLastFrame] = useState(false);
   const [uploadingMask, setUploadingMask] = useState(false);
-  const anyRefUploading = uploadingRef || uploadingLastFrame || uploadingMask;
+  const [uploadingGuideAudio, setUploadingGuideAudio] = useState(false);
+  const blobUrlsRef = useRef<Set<string>>(new Set());
+  const mountedRef = useRef(true);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      for (const url of blobUrlsRef.current) URL.revokeObjectURL(url);
+      blobUrlsRef.current.clear();
+    };
+  }, []);
 
   useRevokedObjectUrl(reference.previewUrl);
   useRevokedObjectUrl(lastFrame.previewUrl);
@@ -668,8 +1061,11 @@ export function MediaStudio({
   const [seed, setSeed] = useState("");
   const [background, setBackground] = useState<"auto" | "transparent" | "opaque">("auto");
   const [outputFormat, setOutputFormat] = useState<"png" | "webp" | "jpeg">("png");
+  const [rebalance, setRebalance] = useState("");
   const [decoder, setDecoder] = useState<"default" | "vae" | "diffusion">("default");
+  const [sampler, setSampler] = useState("");
   const [latentUpscale, setLatentUpscale] = useState("");
+  const [upscaleRefineSteps, setUpscaleRefineSteps] = useState("");
 
   const [submitting, setSubmitting] = useState(false);
   const [composerError, setComposerError] = useState<string | null>(null);
@@ -718,7 +1114,11 @@ export function MediaStudio({
   const sourceModelsForKind = useMemo(() => modelsForMediaKind(settings, models, kind), [settings, models, kind]);
   const modelsForKind = useMemo(() => {
     if (mode === "edit") return sourceModelsForKind.filter((model) => model.capabilities.imageEdit !== false);
-    if (mode === "i2v") return sourceModelsForKind.filter((model) => model.capabilities.videoImageCond !== false);
+    if (mode === "i2v") {
+      return sourceModelsForKind.filter(
+        (model) => model.capabilities.videoImageCond !== false || model.capabilities.videoKeyframes === true,
+      );
+    }
     return sourceModelsForKind;
   }, [mode, sourceModelsForKind]);
   const editTabDisabled = !(kind === "image" && customModelMode) && !mediaImageEditAvailable(settings, models);
@@ -776,11 +1176,19 @@ export function MediaStudio({
     mode === "generate"
       ? activeModelObj?.capabilities.imageEdit !== false
       : mode === "t2v"
-        ? activeModelObj?.capabilities.videoImageCond !== false
+        ? activeModelObj?.capabilities.videoImageCond !== false || activeModelObj?.capabilities.videoKeyframes === true
         : false;
 
   const galleryImages = useMemo(
     () => generations.filter((gen) => gen.kind === "image" && gen.state === "ready"),
+    [generations],
+  );
+  const galleryVideos = useMemo(
+    () => generations.filter((gen) => gen.kind === "video" && gen.state === "ready"),
+    [generations],
+  );
+  const galleryAudio = useMemo(
+    () => generations.filter((gen) => gen.kind === "audio" && gen.state === "ready"),
     [generations],
   );
 
@@ -800,10 +1208,116 @@ export function MediaStudio({
 
   const showReferenceZone = mode === "edit" || mode === "i2v" || (showRefInTextMode && canAddReferenceInTextMode);
   const showLastFrame = mode === "i2v" && Boolean(activeModelObj?.capabilities.videoKeyframes);
-  const showMask = mode === "edit" && Boolean(activeModelObj?.capabilities.imageEditMask);
+  const showMask = mode === "edit" && Boolean(activeModelObj?.capabilities.imageEditMask || activeModelObj?.capabilities.imageMask);
   const showBackground = kind === "image" && (Boolean(activeModelObj?.capabilities.imageTransparent) || effectiveProvider === "openai");
   const showDecoder = kind === "video" && effectiveProvider === "openai";
   const maxLatentUpscale = activeModelObj?.capabilities.videoLatentUpscaleMax;
+  const fixedStepsRaw =
+    kind === "image"
+      ? activeModelObj?.capabilities.imageFixedSteps
+      : kind === "video"
+        ? activeModelObj?.capabilities.videoFixedSteps
+        : undefined;
+  const fixedSteps = fixedStepsRaw !== undefined && fixedStepsRaw > 0 ? fixedStepsRaw : null;
+  const rebalanceOptions = kind === "image" ? activeModelObj?.capabilities.imageRebalance : undefined;
+  const showRebalance = Boolean(rebalanceOptions && rebalanceOptions.length > 0);
+  const videoSamplers = kind === "video" ? activeModelObj?.capabilities.videoSamplers : undefined;
+  const showSampler = Boolean(videoSamplers && videoSamplers.length > 1);
+  const showUpscaleRefineSteps =
+    kind === "video" && maxLatentUpscale !== undefined && Number.isFinite(Number(latentUpscale)) && Number(latentUpscale) > 1;
+  const showGuideAudio = kind === "video" && Boolean(activeModelObj?.capabilities.videoGuideAudio);
+  const maxImageRefs =
+    activeModelObj?.capabilities.imageMaxRefImages ?? (customModelMode && effectiveProvider === "openai" ? 16 : 1);
+  const showAdditionalImageRefs = mode === "edit" && maxImageRefs > 1;
+  const maxRef2vaImages = kind === "video" ? (activeModelObj?.capabilities.videoMaxRefImages ?? 0) : 0;
+  const maxRef2vaVideos = kind === "video" ? (activeModelObj?.capabilities.videoMaxRefVideos ?? 0) : 0;
+  const maxRef2vaAudios = kind === "video" ? (activeModelObj?.capabilities.videoMaxRefAudios ?? 0) : 0;
+  const showRef2vaSection = mode === "t2v" && (maxRef2vaImages > 0 || maxRef2vaVideos > 0 || maxRef2vaAudios > 0);
+
+  const visibleRefUploading =
+    (showReferenceZone && uploadingRef) ||
+    (showLastFrame && uploadingLastFrame) ||
+    (showMask && uploadingMask) ||
+    (showGuideAudio && uploadingGuideAudio) ||
+    (showAdditionalImageRefs && additionalRefs.some((item) => item.uploading)) ||
+    (showRef2vaSection &&
+      ref2vaOpen &&
+      (ref2vaImages.some((item) => item.uploading) ||
+        ref2vaVideos.some((item) => item.uploading) ||
+        ref2vaAudios.some((item) => item.uploading)));
+
+  useEffect(() => {
+    if (rebalance !== "" && !isValidRebalanceSelection(rebalance, rebalanceOptions)) {
+      setRebalance("");
+    }
+  }, [rebalance, rebalanceOptions]);
+
+  useEffect(() => {
+    if (sampler !== "" && !isValidSamplerSelection(sampler, videoSamplers)) {
+      setSampler("");
+    }
+  }, [sampler, videoSamplers]);
+
+  const trackBlobUrl = (url: string | null) => {
+    if (url && url.startsWith("blob:")) blobUrlsRef.current.add(url);
+  };
+  const releaseBlobUrl = (url: string | null) => {
+    if (url && url.startsWith("blob:") && blobUrlsRef.current.delete(url)) {
+      URL.revokeObjectURL(url);
+    }
+  };
+
+  const clearMultiRefList = (setter: (updater: (prev: MultiRefItem[]) => MultiRefItem[]) => void) => {
+    setter((prev) => {
+      for (const item of prev) releaseBlobUrl(item.previewUrl);
+      return [];
+    });
+  };
+
+  const addMultiRefUpload = (
+    file: File,
+    refKind: MediaKind,
+    setter: (updater: (prev: MultiRefItem[]) => MultiRefItem[]) => void,
+  ) => {
+    const id = randomId();
+    const previewUrl = refKind === "image" ? URL.createObjectURL(file) : null;
+    trackBlobUrl(previewUrl);
+    setter((prev) => [...prev, { id, mediaId: null, uploadId: null, previewUrl, label: file.name, uploading: true }]);
+    void uploadReferenceFile(file, refKind)
+      .then((uploadId) => {
+        if (!mountedRef.current) {
+          releaseBlobUrl(previewUrl);
+          return;
+        }
+        setter((prev) => {
+          if (!prev.some((item) => item.id === id)) {
+            releaseBlobUrl(previewUrl);
+            return prev;
+          }
+          return prev.map((item) => (item.id === id ? { ...item, uploadId, uploading: false } : item));
+        });
+      })
+      .catch((error) => {
+        if (!mountedRef.current) {
+          releaseBlobUrl(previewUrl);
+          return;
+        }
+        releaseBlobUrl(previewUrl);
+        setter((prev) => prev.filter((item) => item.id !== id));
+        setComposerError(error instanceof Error ? error.message : String(error));
+      });
+  };
+
+  const removeMultiRef = (
+    id: string,
+    setter: (updater: (prev: MultiRefItem[]) => MultiRefItem[]) => void,
+  ) => {
+    setter((prev) => {
+      const target = prev.find((item) => item.id === id);
+      if (target) releaseBlobUrl(target.previewUrl);
+      return prev.filter((item) => item.id !== id);
+    });
+  };
 
   const refreshModels = async () => {
     if (refreshing) return;
@@ -833,8 +1347,23 @@ export function MediaStudio({
     if (next === "generate" || next === "t2v") setShowRefInTextMode(false);
     const prevKind = mediaKindOfMode(mode);
     const nextKind = mediaKindOfMode(next);
+    lastSubModeRef.current[nextKind] = next;
     setMode(next);
     setComposerError(null);
+    if (next !== "edit") {
+      clearMultiRefList(setAdditionalRefs);
+    }
+    if (next !== "t2v") {
+      clearMultiRefList(setRef2vaImages);
+      clearMultiRefList(setRef2vaVideos);
+      clearMultiRefList(setRef2vaAudios);
+      setRef2vaOpen(false);
+    }
+    if (nextKind !== "video") {
+      setGuideAudio(EMPTY_IMAGE_INPUT);
+      setUploadingGuideAudio(false);
+      setGuideFrame("");
+    }
     if (prevKind !== nextKind) {
       setModelValue("");
       setCustomModelMode(false);
@@ -842,13 +1371,25 @@ export function MediaStudio({
       setCustomSizeMode(false);
       setAspectRatio("");
       setBackground("auto");
+      setRebalance("");
       setDuration("");
       setCustomDurationMode(false);
+      setSampler("");
+      setUpscaleRefineSteps("");
     }
   };
 
+  const switchModality = (nextKind: MediaKind) => {
+    if (nextKind === kind) return;
+    let target = lastSubModeRef.current[nextKind];
+    if (nextKind === "image" && target === "edit" && editTabDisabled) target = "generate";
+    if (nextKind === "video" && target === "i2v" && i2vTabDisabled) target = "t2v";
+    if (nextKind === "audio") target = "t2a";
+    switchMode(target);
+  };
+
   const generate = () => {
-    if (submitting || anyRefUploading) return;
+    if (submitting || visibleRefUploading) return;
     const trimmedPrompt = prompt.trim();
     if (!trimmedPrompt) {
       setComposerError(words.needsPrompt);
@@ -861,6 +1402,20 @@ export function MediaStudio({
     }
     if (kind === "audio" && !lyrics.trim()) {
       setComposerError(words.needsLyrics);
+      return;
+    }
+
+    const activeRef2vaImages = showRef2vaSection && ref2vaOpen ? ref2vaImages : [];
+    const activeRef2vaVideos = showRef2vaSection && ref2vaOpen ? ref2vaVideos : [];
+    const activeRef2vaAudios = showRef2vaSection && ref2vaOpen ? ref2vaAudios : [];
+    const hasRef2vaItems =
+      activeRef2vaImages.length > 0 || activeRef2vaVideos.length > 0 || activeRef2vaAudios.length > 0;
+    const hasVideoKeyframe =
+      kind === "video" &&
+      ((showReferenceZone && Boolean(reference.mediaId || reference.uploadId)) ||
+        (showLastFrame && Boolean(lastFrame.mediaId || lastFrame.uploadId)));
+    if (hasRef2vaItems && hasVideoKeyframe) {
+      setComposerError(words.ref2vaConflict);
       return;
     }
 
@@ -884,6 +1439,10 @@ export function MediaStudio({
       }
       if (showBackground && background !== "auto") input.background = background;
       if (showOutputFormat && outputFormat !== "png") input.outputFormat = outputFormat;
+      if (showRebalance && isValidRebalanceSelection(rebalance, rebalanceOptions)) {
+        const parsedRebalance = parseRebalanceSelectValue(rebalance);
+        if (parsedRebalance !== undefined) input.rebalance = parsedRebalance;
+      }
     } else if (kind === "audio") {
       input.lyrics = lyrics.trim();
       const secs = Number(duration);
@@ -899,13 +1458,28 @@ export function MediaStudio({
         if (Number.isFinite(secs) && secs > 0) input.seconds = secs;
       }
       if (showDecoder && decoder !== "default") input.decoder = decoder;
+      if (showSampler && isValidSamplerSelection(sampler, videoSamplers)) input.sampler = sampler.trim();
       if (maxLatentUpscale && latentUpscale.trim() !== "") {
         const factor = Number(latentUpscale);
-        if (Number.isFinite(factor) && factor > 0) input.latentUpscale = factor;
+        if (Number.isFinite(factor) && factor > 0) {
+          input.latentUpscale = factor;
+          if (factor > 1 && upscaleRefineSteps.trim() !== "") {
+            const refine = Number(upscaleRefineSteps);
+            if (Number.isInteger(refine) && refine >= 1) input.upscaleRefineSteps = refine;
+          }
+        }
+      }
+      if (showGuideAudio && (guideAudio.mediaId || guideAudio.uploadId)) {
+        if (guideAudio.mediaId) input.guideAudioMediaId = guideAudio.mediaId;
+        else if (guideAudio.uploadId) input.guideAudioUploadId = guideAudio.uploadId;
+        if (guideFrame.trim() !== "") {
+          const frame = Number(guideFrame);
+          if (Number.isInteger(frame)) input.guideFrame = frame;
+        }
       }
     }
 
-    if (showSteps && steps.trim() !== "") {
+    if (showSteps && fixedSteps === null && steps.trim() !== "") {
       const n = Number(steps);
       if (Number.isInteger(n) && n > 0) input.steps = n;
     }
@@ -919,9 +1493,27 @@ export function MediaStudio({
     }
     if (showNegativePrompt && negativePrompt.trim()) input.negativePrompt = negativePrompt.trim();
 
-    if (showReferenceZone) {
+    if (showAdditionalImageRefs && additionalRefs.length > 0) {
+      const orderedImages: MediaReferenceItem[] = [];
+      const primaryRef = showReferenceZone ? toReferenceItem(reference) : null;
+      if (primaryRef) orderedImages.push(primaryRef);
+      for (const item of additionalRefs) {
+        const ref = toReferenceItem(item);
+        if (ref) orderedImages.push(ref);
+      }
+      if (orderedImages.length > 0) input.orderedReferenceImages = orderedImages;
+    } else if (showReferenceZone) {
       if (reference.mediaId) input.referenceMediaId = reference.mediaId;
       else if (reference.uploadId) input.referenceUploadId = reference.uploadId;
+    }
+    if (hasRef2vaItems) {
+      const toOrdered = (list: MultiRefItem[]) => list.map(toReferenceItem).filter((item): item is MediaReferenceItem => item !== null);
+      const orderedImages = toOrdered(activeRef2vaImages);
+      const orderedVideos = toOrdered(activeRef2vaVideos);
+      const orderedAudios = toOrdered(activeRef2vaAudios);
+      if (orderedImages.length > 0) input.orderedReferenceImages = orderedImages;
+      if (orderedVideos.length > 0) input.orderedReferenceVideos = orderedVideos;
+      if (orderedAudios.length > 0) input.orderedReferenceAudios = orderedAudios;
     }
 
     if (showLastFrame) {
@@ -973,11 +1565,21 @@ export function MediaStudio({
     const nextMode: MediaGenerationMode = gen.kind === "image" && !imageAvailable ? "t2v" : gen.mode;
     const sameKind = mediaKindOfMode(nextMode) === gen.kind;
     setMode(nextMode);
+    lastSubModeRef.current[mediaKindOfMode(nextMode)] = nextMode;
     setPrompt(gen.prompt);
     setLyrics(gen.lyrics ?? "");
     setNegativePrompt(gen.negativePrompt ?? "");
     setLastFrame(EMPTY_IMAGE_INPUT);
     setMask(EMPTY_IMAGE_INPUT);
+    clearMultiRefList(setAdditionalRefs);
+    clearMultiRefList(setRef2vaImages);
+    clearMultiRefList(setRef2vaVideos);
+    clearMultiRefList(setRef2vaAudios);
+    setRef2vaOpen(false);
+    setGuideAudio(EMPTY_IMAGE_INPUT);
+    setUploadingGuideAudio(false);
+    setGuideFrame("");
+    let targetModelObj: DiscoveredMediaModel | null = null;
     if (sameKind) {
       const discovered = modelsForMediaKind(settings, models, gen.kind).find((model) => model.id === gen.model);
       const capable =
@@ -985,13 +1587,14 @@ export function MediaStudio({
         (nextMode === "edit"
           ? discovered.capabilities.imageEdit !== false
           : nextMode === "i2v"
-            ? discovered.capabilities.videoImageCond !== false
+            ? discovered.capabilities.videoImageCond !== false || discovered.capabilities.videoKeyframes === true
             : true);
       const source = activeMediaEndpointSource(settings, gen.kind);
       const activeProvider = source === "video" ? settings.videoServer?.provider : source === "shared" ? settings.server?.provider : null;
       if (discovered !== undefined) {
         setModelValue(capable ? gen.model : "");
         setCustomModelMode(false);
+        targetModelObj = capable ? discovered : null;
       } else if (gen.model !== "" && activeProvider === gen.provider) {
         setModelValue(gen.model);
         setCustomModelMode(true);
@@ -1006,6 +1609,8 @@ export function MediaStudio({
       setSize("");
       setCustomSizeMode(false);
       setBackground("auto");
+      setRebalance("");
+      setSampler("");
     }
     if (sameKind && gen.kind === "image") {
       if (gen.aspectRatio) setAspectRatio(gen.aspectRatio);
@@ -1017,6 +1622,8 @@ export function MediaStudio({
         setCustomSizeMode(false);
       }
       setBackground(gen.background ?? "auto");
+      const nextRebalance = rebalanceSelectValue(gen.rebalance);
+      setRebalance(isValidRebalanceSelection(nextRebalance, targetModelObj?.capabilities.imageRebalance) ? nextRebalance : "");
     } else if (sameKind && gen.kind === "audio") {
       setDuration(typeof gen.seconds === "number" ? String(gen.seconds) : "");
       setCustomDurationMode(typeof gen.seconds === "number" && !(SOUND_DURATION_PRESETS as readonly number[]).includes(gen.seconds));
@@ -1035,7 +1642,10 @@ export function MediaStudio({
         setCustomDurationMode(false);
       }
       setDecoder(gen.decoder === "vae" || gen.decoder === "diffusion" ? gen.decoder : "default");
+      const nextSampler = gen.sampler ?? "";
+      setSampler(isValidSamplerSelection(nextSampler, targetModelObj?.capabilities.videoSamplers) ? nextSampler : "");
       setLatentUpscale(gen.latentUpscale !== null ? String(gen.latentUpscale) : "");
+      setUpscaleRefineSteps(gen.upscaleRefineSteps !== undefined ? String(gen.upscaleRefineSteps) : "");
     }
     setSteps(gen.steps !== null ? String(gen.steps) : "");
     setGuidance(gen.guidanceScale !== null ? String(gen.guidanceScale) : "");
@@ -1079,9 +1689,57 @@ export function MediaStudio({
   return (
     <div className="media-studio">
       <div className="media-studio-header">
-        <div className="media-studio-modes" role="tablist" aria-label={words.modeGroup}>
-          <div className="media-studio-mode-group" role="group" aria-label={words.imageGroup}>
-            {(["generate", "edit"] as const).map((each) => (
+        <div className="media-studio-header-top">
+          <div className="media-studio-modalities" role="tablist" aria-label={words.modalityGroup}>
+            {imageAvailable && (
+              <button
+                type="button"
+                role="tab"
+                aria-selected={kind === "image"}
+                className={kind === "image" ? "active" : undefined}
+                onClick={() => switchModality("image")}
+              >
+                {words.modalities.image}
+              </button>
+            )}
+            <button
+              type="button"
+              role="tab"
+              aria-selected={kind === "video"}
+              className={kind === "video" ? "active" : undefined}
+              onClick={() => switchModality("video")}
+            >
+              {words.modalities.video}
+            </button>
+            {audioAvailable && (
+              <button
+                type="button"
+                role="tab"
+                aria-selected={kind === "audio"}
+                className={kind === "audio" ? "active" : undefined}
+                onClick={() => switchModality("audio")}
+              >
+                {words.modalities.audio}
+              </button>
+            )}
+          </div>
+          <div className="media-studio-header-actions">
+            <button type="button" className="media-canvas-btn" disabled={refreshing} onClick={() => void refreshModels()}>
+              {refreshing ? words.refreshing : words.refresh}
+            </button>
+            <button type="button" className="media-canvas-btn" title={words.settingsHint} aria-label={words.settingsHint} onClick={onOpenSettings}>
+              ⚙
+            </button>
+            {onPopOut && (
+              <button type="button" className="media-canvas-btn" title={words.popOut} aria-label={words.popOut} onClick={onPopOut}>
+                ↗
+              </button>
+            )}
+          </div>
+        </div>
+        <div className="media-studio-submodes" role="tablist" aria-label={words.modeGroup}>
+          {kind === "image" &&
+            (["generate", "edit"] as const).map((each) => (
               <button
                 key={each}
                 type="button"
@@ -1094,9 +1752,8 @@ export function MediaStudio({
                 {words.modes[each]}
               </button>
             ))}
-          </div>
-          <div className="media-studio-mode-group" role="group" aria-label={words.videoGroup}>
-            {(["t2v", "i2v"] as const).map((each) => (
+          {kind === "video" &&
+            (["t2v", "i2v"] as const).map((each) => (
               <button
                 key={each}
                 type="button"
@@ -1109,31 +1766,15 @@ export function MediaStudio({
                 {words.modes[each]}
               </button>
             ))}
-          </div>
-          {audioAvailable && (
-            <div className="media-studio-mode-group" role="group" aria-label={words.soundGroup}>
-              <button
-                type="button"
-                role="tab"
-                aria-selected={mode === "t2a"}
-                className={mode === "t2a" ? "active" : undefined}
-                onClick={() => switchMode("t2a")}
-              >
-                {words.modes.t2a}
-              </button>
-            </div>
-          )}
-        </div>
-        <div className="media-studio-header-actions">
-          <button type="button" className="media-canvas-btn" disabled={refreshing} onClick={() => void refreshModels()}>
-            {refreshing ? words.refreshing : words.refresh}
-          </button>
-          <button type="button" className="media-canvas-btn" title={words.settingsHint} aria-label={words.settingsHint} onClick={onOpenSettings}>
-            ⚙
-          </button>
-          {onPopOut && (
-            <button type="button" className="media-canvas-btn" title={words.popOut} aria-label={words.popOut} onClick={onPopOut}>
-              ↗
+          {kind === "audio" && (
+            <button
+              type="button"
+              role="tab"
+              aria-selected={mode === "t2a"}
+              className={mode === "t2a" ? "active" : undefined}
+              onClick={() => switchMode("t2a")}
+            >
+              {words.modes.t2a}
             </button>
           )}
         </div>
@@ -1232,10 +1873,15 @@ export function MediaStudio({
               <button type="button" className="link" onClick={() => setParamsOpen((open) => !open)} aria-expanded={paramsOpen}>
                 {paramsOpen ? "▾" : "▸"} {words.parameters}
               </button>
+              {showRef2vaSection && (
+                <button type="button" className="link" onClick={() => setRef2vaOpen((open) => !open)} aria-expanded={ref2vaOpen}>
+                  {ref2vaOpen ? "▾" : "▸"} {words.ref2vaToggle}
+                </button>
+              )}
             </div>
             <div className="media-studio-submit-row">
               <span className="hint">{words.promptHint(isMac ? "⌘" : "Ctrl+")}</span>
-              <button type="button" className="media-canvas-btn primary" disabled={submitting || anyRefUploading} onClick={generate}>
+              <button type="button" className="media-canvas-btn primary" disabled={submitting || visibleRefUploading} onClick={generate}>
                 {submitting ? words.generating : words.generate}
               </button>
             </div>
@@ -1270,6 +1916,121 @@ export function MediaStudio({
                 onChange={setMask}
                 onError={setComposerError}
                 onUploadingChange={setUploadingMask}
+              />
+            )}
+          </div>
+        )}
+
+        {showAdditionalImageRefs && (
+          <MultiRefList
+            label={words.additionalRefs}
+            kind="image"
+            items={additionalRefs}
+            maxItems={Math.max(0, maxImageRefs - 1)}
+            addLabel={words.addImage}
+            galleryItems={galleryImages}
+            accept="image/png,image/jpeg,image/webp,image/gif"
+            onAddUpload={(file) => addMultiRefUpload(file, "image", setAdditionalRefs)}
+            onAddGallery={(entry) =>
+              setAdditionalRefs((prev) =>
+                prev.some((item) => item.mediaId === entry.id)
+                  ? prev
+                  : [...prev, { id: randomId(), mediaId: entry.id, uploadId: null, previewUrl: null, label: entry.prompt || entry.model }],
+              )
+            }
+            onRemove={(id) => removeMultiRef(id, setAdditionalRefs)}
+            onError={setComposerError}
+          />
+        )}
+
+        {showGuideAudio && (
+          <div className="media-studio-extra-section">
+            <div className="media-studio-guide-row">
+              <AudioDropzone
+                label={words.guideAudio}
+                value={guideAudio}
+                galleryAudio={galleryAudio}
+                onChange={setGuideAudio}
+                onError={setComposerError}
+                onUploadingChange={setUploadingGuideAudio}
+              />
+              <label className="media-studio-param media-studio-guide-frame">
+                <span>{words.guideFrame}</span>
+                <input
+                  type="number"
+                  step="1"
+                  value={guideFrame}
+                  placeholder={words.guideFramePlaceholder}
+                  onChange={(event) => setGuideFrame(event.target.value)}
+                />
+              </label>
+            </div>
+          </div>
+        )}
+
+        {showRef2vaSection && ref2vaOpen && (
+          <div className="media-studio-extra-section">
+            {maxRef2vaImages > 0 && (
+              <MultiRefList
+                label={words.ref2vaImages}
+                kind="image"
+                items={ref2vaImages}
+                maxItems={maxRef2vaImages}
+                addLabel={words.addImage}
+                galleryItems={galleryImages}
+                accept="image/png,image/jpeg,image/webp,image/gif"
+                onAddUpload={(file) => addMultiRefUpload(file, "image", setRef2vaImages)}
+                onAddGallery={(entry) =>
+                  setRef2vaImages((prev) =>
+                    prev.some((item) => item.mediaId === entry.id)
+                      ? prev
+                      : [...prev, { id: randomId(), mediaId: entry.id, uploadId: null, previewUrl: null, label: entry.prompt || entry.model }],
+                  )
+                }
+                onRemove={(id) => removeMultiRef(id, setRef2vaImages)}
+                onError={setComposerError}
+              />
+            )}
+            {maxRef2vaVideos > 0 && (
+              <MultiRefList
+                label={words.ref2vaVideos}
+                kind="video"
+                items={ref2vaVideos}
+                maxItems={maxRef2vaVideos}
+                addLabel={words.addVideo}
+                galleryItems={galleryVideos}
+                accept="video/mp4,video/webm,video/quicktime,.mp4,.webm,.mov"
+                onAddUpload={(file) => addMultiRefUpload(file, "video", setRef2vaVideos)}
+                onAddGallery={(entry) =>
+                  setRef2vaVideos((prev) =>
+                    prev.some((item) => item.mediaId === entry.id)
+                      ? prev
+                      : [...prev, { id: randomId(), mediaId: entry.id, uploadId: null, previewUrl: null, label: entry.prompt || entry.model }],
+                  )
+                }
+                onRemove={(id) => removeMultiRef(id, setRef2vaVideos)}
+                onError={setComposerError}
+              />
+            )}
+            {maxRef2vaAudios > 0 && (
+              <MultiRefList
+                label={words.ref2vaAudios}
+                kind="audio"
+                items={ref2vaAudios}
+                maxItems={maxRef2vaAudios}
+                addLabel={words.addAudio}
+                galleryItems={galleryAudio}
+                accept="audio/wav,audio/mpeg,audio/ogg,audio/flac,.wav,.mp3,.ogg,.flac"
+                onAddUpload={(file) => addMultiRefUpload(file, "audio", setRef2vaAudios)}
+                onAddGallery={(entry) =>
+                  setRef2vaAudios((prev) =>
+                    prev.some((item) => item.mediaId === entry.id)
+                      ? prev
+                      : [...prev, { id: randomId(), mediaId: entry.id, uploadId: null, previewUrl: null, label: entry.prompt || entry.model }],
+                  )
+                }
+                onRemove={(id) => removeMultiRef(id, setRef2vaAudios)}
+                onError={setComposerError}
               />
             )}
           </div>
@@ -1363,10 +2124,35 @@ export function MediaStudio({
               </label>
             )}
 
-            {showSteps && (
+            {showSteps &&
+              (fixedSteps !== null ? (
+                <div className="media-studio-param">
+                  <span>{words.steps}</span>
+                  <span className="media-studio-fixed-pill">{words.fixedSteps(fixedSteps)}</span>
+                </div>
+              ) : (
+                <label className="media-studio-param">
+                  <span>{words.steps}</span>
+                  <input type="number" min="1" step="1" value={steps} placeholder={words.auto} onChange={(event) => setSteps(event.target.value)} />
+                </label>
+              ))}
+            {showRebalance && rebalanceOptions && (
               <label className="media-studio-param">
-                <span>{words.steps}</span>
-                <input type="number" min="1" step="1" value={steps} placeholder={words.auto} onChange={(event) => setSteps(event.target.value)} />
+                <span>{words.rebalance}</span>
+                <select value={rebalance} onChange={(event) => setRebalance(event.target.value)}>
+                  <option value="">{words.auto}</option>
+                  <option value="false">{words.rebalanceOff}</option>
+                  {rebalanceOptions
+                    .filter((opt) => opt !== false)
+                    .map((opt) => {
+                      const val = opt === true ? "true" : opt;
+                      return (
+                        <option key={val} value={val}>
+                          {formatRebalanceLabel(opt)}
+                        </option>
+                      );
+                    })}
+                </select>
               </label>
             )}
             {showGuidance && (
@@ -1415,6 +2201,20 @@ export function MediaStudio({
               </label>
             )}
 
+            {showSampler && videoSamplers && (
+              <label className="media-studio-param">
+                <span>{words.sampler}</span>
+                <select value={sampler} onChange={(event) => setSampler(event.target.value)}>
+                  <option value="">{words.auto}</option>
+                  {videoSamplers.map((name) => (
+                    <option key={name} value={name}>
+                      {name}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            )}
+
             {maxLatentUpscale !== undefined && (
               <label className="media-studio-param">
                 <span>{words.latentUpscale}</span>
@@ -1426,6 +2226,24 @@ export function MediaStudio({
                   value={latentUpscale}
                   placeholder={`1–${maxLatentUpscale}`}
                   onChange={(event) => setLatentUpscale(event.target.value)}
+                />
+              </label>
+            )}
+
+            {showUpscaleRefineSteps && (
+              <label className="media-studio-param">
+                <span>{words.upscaleRefineSteps}</span>
+                <input
+                  type="number"
+                  min="1"
+                  step="1"
+                  value={upscaleRefineSteps}
+                  placeholder={
+                    activeModelObj?.capabilities.videoUpscaleRefineSteps !== undefined
+                      ? String(activeModelObj.capabilities.videoUpscaleRefineSteps)
+                      : words.auto
+                  }
+                  onChange={(event) => setUpscaleRefineSteps(event.target.value)}
                 />
               </label>
             )}

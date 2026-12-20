@@ -645,4 +645,172 @@ describe("media generation MCP tools", () => {
     const missingLyrics = await env.callTool(env.ownerConvId, GENERATE_AUDIO_TOOL, { prompt: "instrumental" });
     expect(missingLyrics.isError).toBe(true);
   });
+
+  test("generate_image, edit_image, and generate_video accept extended Radiance parameters", async () => {
+    const seen = {
+      lastGenBody: null as Record<string, unknown> | null,
+      lastEditRebalance: null as string | null,
+      lastEditImageCount: 0,
+      lastVideoForm: {} as Record<string, string>,
+    };
+    const radiance = serve(async (req) => {
+      const url = new URL(req.url);
+      if (url.pathname === "/v1/models") {
+        return Response.json({
+          data: [
+            { id: "krea-2", capabilities: { image_generation: true, image_edit: true, image_max_ref_images: 16, image_rebalance: ["legacy", "balanced"] } },
+            { id: "minimax-h3", capabilities: { video_generation: true, video_image_cond: false, video_keyframes: true, video_guide_audio: true } },
+          ],
+        });
+      }
+      if (url.pathname === "/v1/images/generations") {
+        seen.lastGenBody = (await req.json()) as Record<string, unknown>;
+        return Response.json({ data: [{ b64_json: b64(PNG_BYTES) }] });
+      }
+      if (url.pathname === "/v1/images/edits") {
+        const form = await req.formData();
+        seen.lastEditRebalance = form.get("rebalance") as string | null;
+        seen.lastEditImageCount = form.getAll("image[]").length + form.getAll("image").length;
+        return Response.json({ data: [{ b64_json: b64(PNG_BYTES) }] });
+      }
+      if (url.pathname === "/v1/videos" && req.method === "POST") {
+        const form = await req.formData();
+        seen.lastVideoForm = {};
+        for (const [k, v] of form.entries()) seen.lastVideoForm[k] = typeof v === "string" ? v : `[file:${(v as File).name}]`;
+        return Response.json({ id: "vid-ext", status: "queued", progress: 0 });
+      }
+      if (url.pathname === "/v1/videos/vid-ext") {
+        return Response.json({ id: "vid-ext", status: "completed", progress: 100 });
+      }
+      if (url.pathname === "/v1/videos/vid-ext/content") {
+        return new Response(MP4_BYTES, { headers: { "Content-Type": "video/mp4" } });
+      }
+      return new Response("not found", { status: 404 });
+    });
+
+    const env = setupMcpEnv({ pollIntervalMs: 15 });
+    env.mediaGen.saveSettings({
+      ...defaultMediaGenSettings,
+      server: { provider: "openai", url: `http://127.0.0.1:${radiance.port}`, apiKey: "" },
+    });
+    await env.mediaGen.discoverModels();
+
+    for (let i = 0; i < 10; i++) writeFileSync(join(env.workspaceDir, `ref-${i}.png`), PNG_BYTES);
+    writeFileSync(join(env.workspaceDir, "clip.mp4"), MP4_BYTES);
+    writeFileSync(join(env.workspaceDir, "song.wav"), silentWav(800));
+
+    const genRes = await env.callTool(env.ownerConvId, GENERATE_IMAGE_TOOL, { prompt: "meadow", rebalance: "balanced" });
+    expect(genRes.isError).toBeUndefined();
+    expect(seen.lastGenBody?.rebalance).toBe("balanced");
+
+    const editRes = await env.callTool(env.ownerConvId, EDIT_IMAGE_TOOL, {
+      prompt: "blend ten",
+      image: "ref-0.png",
+      additional_images: Array.from({ length: 9 }, (_, i) => `ref-${i + 1}.png`),
+      rebalance: "off",
+    });
+    expect(editRes.isError).toBeUndefined();
+    expect(seen.lastEditImageCount).toBe(10);
+    expect(seen.lastEditRebalance).toBe("false");
+
+    const mixErr = await env.callTool(env.ownerConvId, GENERATE_VIDEO_TOOL, {
+      prompt: "bad",
+      input_image: "ref-0.png",
+      reference_videos: ["clip.mp4"],
+    });
+    expect(mixErr.isError).toBe(true);
+
+    const vidRes = await env.callTool(env.ownerConvId, GENERATE_VIDEO_TOOL, {
+      prompt: "guided ref2va",
+      reference_images: ["ref-0.png"],
+      reference_videos: ["clip.mp4"],
+      reference_audios: ["song.wav"],
+      guide_audio: "song.wav",
+      guide_frame: -12,
+      sampler: "res_multistep",
+      latent_upscale: 2,
+      upscale_refine_steps: 4,
+    });
+    expect(vidRes.isError).toBeUndefined();
+    const vidId = parseMediaId(vidRes.content[0]!.text);
+    const { generation } = await env.mediaGen.awaitGeneration(vidId, 3_000);
+    expect(generation.state).toBe("ready");
+    expect(seen.lastVideoForm).toMatchObject({
+      task: "ref2va",
+      ref_image_1: "[file:ref-image-1.png]",
+      ref_video_1: "[file:ref-video-1.mp4]",
+      ref_audio_1: "[file:ref-audio-1.wav]",
+      guide_audio: "[file:guide-audio.wav]",
+      guide_frame: "-12",
+      sampler: "res_multistep",
+      upscale_refine_steps: "4",
+    });
+  });
+
+  test("edit_image and generate_video preserve mixed workspacePath and mediaId reference order", async () => {
+    const WEBP_BYTES = new Uint8Array([0x52, 0x49, 0x46, 0x46, 0x24, 0x00, 0x00, 0x00, 0x57, 0x45, 0x42, 0x50, 0x56, 0x50, 0x38, 0x20]);
+    const JPEG_BYTES = new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0x49, 0x46, 0x00, 0x01, 0x02]);
+    let seenEditTypes: string[] = [];
+    let seenRefImageTypes: string[] = [];
+    const radiance = serve(async (req) => {
+      const url = new URL(req.url);
+      if (url.pathname === "/v1/models") {
+        return Response.json({
+          data: [
+            { id: "krea-2", capabilities: { image_generation: true, image_edit: true, image_max_ref_images: 4 } },
+            { id: "minimax-h3", capabilities: { video_generation: true, video_keyframes: true, video_image_cond: false, video_max_ref_images: 4 } },
+          ],
+        });
+      }
+      if (url.pathname === "/v1/images/generations") {
+        return Response.json({ data: [{ b64_json: b64(PNG_BYTES) }] });
+      }
+      if (url.pathname === "/v1/images/edits") {
+        const form = await req.formData();
+        seenEditTypes = (form.getAll("image[]") as File[]).map((f) => f.type);
+        return Response.json({ data: [{ b64_json: b64(PNG_BYTES) }] });
+      }
+      if (url.pathname === "/v1/videos" && req.method === "POST") {
+        const form = await req.formData();
+        seenRefImageTypes = [1, 2, 3].map((i) => (form.get(`ref_image_${i}`) as File | null)?.type ?? "");
+        return Response.json({ id: "vid-ord", status: "queued", progress: 0 });
+      }
+      if (url.pathname === "/v1/videos/vid-ord") {
+        return Response.json({ id: "vid-ord", status: "completed", progress: 100 });
+      }
+      if (url.pathname === "/v1/videos/vid-ord/content") {
+        return new Response(MP4_BYTES, { headers: { "Content-Type": "video/mp4" } });
+      }
+      return new Response("not found", { status: 404 });
+    });
+
+    const env = setupMcpEnv({ pollIntervalMs: 15 });
+    env.mediaGen.saveSettings({
+      ...defaultMediaGenSettings,
+      server: { provider: "openai", url: `http://127.0.0.1:${radiance.port}`, apiKey: "" },
+    });
+    await env.mediaGen.discoverModels();
+
+    const genRes = await env.callTool(env.ownerConvId, GENERATE_IMAGE_TOOL, { prompt: "gallery png" });
+    const galleryId = parseMediaId(genRes.content[0]!.text);
+    writeFileSync(join(env.workspaceDir, "first.jpg"), JPEG_BYTES);
+    writeFileSync(join(env.workspaceDir, "third.webp"), WEBP_BYTES);
+
+    const editRes = await env.callTool(env.ownerConvId, EDIT_IMAGE_TOOL, {
+      prompt: "ordered edit",
+      image: "first.jpg",
+      additional_images: [galleryId, "third.webp"],
+    });
+    expect(editRes.isError).toBeUndefined();
+    expect(seenEditTypes).toEqual(["image/jpeg", "image/png", "image/webp"]);
+
+    const vidRes = await env.callTool(env.ownerConvId, GENERATE_VIDEO_TOOL, {
+      prompt: "ordered ref2va",
+      reference_images: ["first.jpg", galleryId, "third.webp"],
+    });
+    expect(vidRes.isError).toBeUndefined();
+    const vidId = parseMediaId(vidRes.content[0]!.text);
+    await env.mediaGen.awaitGeneration(vidId, 3_000);
+    expect(seenRefImageTypes).toEqual(["image/jpeg", "image/png", "image/webp"]);
+  });
 });

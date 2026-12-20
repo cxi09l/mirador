@@ -410,6 +410,8 @@ export const problems: Messages["problems"] = {
   statuslineTimedOut: (seconds) => `状态栏命令运行超过 ${seconds} 秒，已被停止。`,
   statuslineExited: (exitCode, firstError) => `状态栏命令以退出码 ${exitCode} 结束${firstError ? `：${firstError}` : "。"}`,
   imageAtMost: (megabytes) => `图片最大 ${megabytes} MB。`,
+  mediaReferenceAtMost: (kind, megabytes) =>
+    `参考${{ image: "图片", video: "视频", audio: "音频" }[kind]}最大 ${megabytes} MB。`,
   imageTypeUnsupported: (type) => `${type} 类型的图片无法发送给 Agent。`,
   droppedFileAtMost: (megabytes) => `文件最大 ${megabytes} MB。`,
   droppedFileNameUnusable: (name) => `无法复制名为 ${name} 的文件。`,

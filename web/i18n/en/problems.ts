@@ -439,6 +439,8 @@ export const problems = {
   statuslineTimedOut: (seconds: number) => `The statusline command took longer than ${seconds} s and was stopped.`,
   statuslineExited: (exitCode: number, firstError: string) => `The statusline command exited with ${exitCode}${firstError ? `: ${firstError}` : "."}`,
   imageAtMost: (megabytes: number) => `An image can be at most ${megabytes} MB.`,
+  mediaReferenceAtMost: (kind: "image" | "video" | "audio", megabytes: number) =>
+    `A reference ${{ image: "image", video: "video", audio: "audio" }[kind]} can be at most ${megabytes} MB.`,
   imageTypeUnsupported: (type: string) => `Images of type ${type} can't be sent to the agent.`,
   droppedFileAtMost: (megabytes: number) => `A file can be at most ${megabytes} MB.`,
   droppedFileNameUnusable: (name: string) => `Can't copy a file named ${name}.`,

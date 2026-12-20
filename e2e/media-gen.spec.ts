@@ -84,7 +84,14 @@ const host = new TestHost();
 
 let radianceHasVideo = false;
 let radianceHasMusic = false;
+let radianceHasMiniMaxH3 = false;
 let radianceVideoImageCond = true;
+let radianceVideoKeyframes = true;
+let radianceImageMaxRefImages = 1;
+let radianceImageFixedSteps = 0;
+let radianceImageRebalance: string[] = [];
+let radianceVideoSamplers: string[] = [];
+let radianceVideoMaxRefImages = 0;
 let radianceVideoCounter = 0;
 const radianceVideoPolls = new Map<string, number>();
 const radianceRequests: { method: string; path: string; body?: unknown }[] = [];
@@ -104,6 +111,9 @@ const radianceServer = createServer(async (request, response) => {
           image_transparent: true,
           image_default_size: "1024x1024",
           image_default_steps: 20,
+          ...(radianceImageMaxRefImages > 1 ? { image_max_ref_images: radianceImageMaxRefImages } : {}),
+          ...(radianceImageFixedSteps > 0 ? { image_fixed_steps: radianceImageFixedSteps } : {}),
+          ...(radianceImageRebalance.length > 0 ? { image_rebalance: radianceImageRebalance } : {}),
         },
       },
       {
@@ -117,9 +127,23 @@ const radianceServer = createServer(async (request, response) => {
         capabilities: {
           video_generation: true,
           video_image_cond: radianceVideoImageCond,
-          video_keyframes: true,
+          video_keyframes: radianceVideoKeyframes,
           video_guide_audio: true,
           video_default_size: "1280x704",
+        },
+      });
+    }
+    if (radianceHasMiniMaxH3) {
+      data.push({
+        id: "minimax-h3",
+        capabilities: {
+          video_generation: true,
+          video_image_cond: false,
+          video_keyframes: true,
+          video_guide_audio: true,
+          video_default_size: "1280x720",
+          ...(radianceVideoSamplers.length > 0 ? { video_samplers: radianceVideoSamplers } : {}),
+          ...(radianceVideoMaxRefImages > 0 ? { video_max_ref_images: radianceVideoMaxRefImages } : {}),
         },
       });
     }
@@ -168,7 +192,11 @@ const radianceServer = createServer(async (request, response) => {
 
   if (method === "POST" && url.pathname === "/v1/videos") {
     const raw = await readBody(request);
-    radianceRequests.push({ method, path: url.pathname, body: raw.length });
+    const contentType = request.headers["content-type"] ?? "";
+    const body = contentType.includes("multipart/form-data")
+      ? [...(await new Response(new Uint8Array(raw), { headers: { "content-type": contentType } }).formData()).keys()]
+      : raw.length;
+    radianceRequests.push({ method, path: url.pathname, body });
     radianceVideoCounter += 1;
     const id = `vid-${radianceVideoCounter}`;
     radianceVideoPolls.set(id, 0);
@@ -469,6 +497,7 @@ test.describe.serial("Media generation workflows", () => {
     await composer.fill("");
 
     radianceVideoImageCond = false;
+    radianceVideoKeyframes = false;
     await studio.getByRole("button", { name: "Refresh" }).click();
     await expect(studio.getByRole("button", { name: "Refresh" })).toBeEnabled();
     await expect(studio.getByRole("tab", { name: "Image to video" })).toBeDisabled();
@@ -484,8 +513,10 @@ test.describe.serial("Media generation workflows", () => {
     await expect(stage.getByRole("button", { name: "Animate to video", exact: true })).toHaveCount(0);
 
     radianceVideoImageCond = true;
+    radianceVideoKeyframes = true;
     await studio.getByRole("button", { name: "Refresh" }).click();
     await expect(studio.getByRole("button", { name: "Refresh" })).toBeEnabled();
+    await studio.getByRole("tab", { name: "Video", exact: true }).click();
     await expect(studio.getByRole("tab", { name: "Image to video" })).toBeEnabled();
     await expect(stage.getByRole("button", { name: "Animate to video", exact: true })).toHaveCount(1);
 
@@ -662,6 +693,7 @@ test.describe.serial("Media generation workflows", () => {
     await expect(galleryTiles).toHaveCount(3);
     const tilesBefore = 3;
 
+    await studio.getByRole("tab", { name: "Image", exact: true }).click();
     await studio.getByRole("tab", { name: "Generate", exact: true }).click();
     await studio.locator(".media-studio-prompt").fill("Gemini glass prism");
     await studio.getByRole("button", { name: "Generate", exact: true }).click();
@@ -673,6 +705,7 @@ test.describe.serial("Media generation workflows", () => {
     await expect(studio.locator(".media-studio-gallery .media-studio-tile")).toHaveCount(tilesBefore + 1);
 
     // Generate a Veo video.
+    await studio.getByRole("tab", { name: "Video", exact: true }).click();
     await studio.getByRole("tab", { name: "Text to video" }).click();
     await studio.locator(".media-studio-prompt").fill("Veo clouds drifting");
     await studio.getByRole("button", { name: "Generate", exact: true }).click();
@@ -747,6 +780,7 @@ test.describe.serial("Media generation workflows", () => {
     await expect.poll(() => radianceRequests.filter((request) => request.method === "POST" && request.path === "/v1/images/generations").length).toBe(1);
     await expect(studio.locator(".media-studio-stage-card")).toHaveAttribute("data-media-state", "ready", { timeout: 20_000 });
 
+    await studio.getByRole("tab", { name: "Video", exact: true }).click();
     await studio.getByRole("tab", { name: "Text to video", exact: true }).click();
     const videoModelSelect = studio.locator(".media-studio-model-row select").first();
     const videoOptions = await videoModelSelect.locator("option").allTextContents();
@@ -772,8 +806,8 @@ test.describe.serial("Media generation workflows", () => {
     const videoOnlyStudio = videoOnlyCanvas.locator(".media-studio");
     if (!(await videoOnlyStudio.isVisible().catch(() => false))) await videoOnlyMediaTab.click();
     await expect(videoOnlyStudio).toBeVisible();
-    await expect(videoOnlyStudio.getByRole("tab", { name: "Generate", exact: true })).toBeDisabled();
-    await expect(videoOnlyStudio.getByRole("tab", { name: "Edit", exact: true })).toBeDisabled();
+    await expect(videoOnlyStudio.getByRole("tab", { name: "Image", exact: true })).toHaveCount(0);
+    await expect(videoOnlyStudio.getByRole("tab", { name: "Video", exact: true })).toHaveAttribute("aria-selected", "true");
     await expect(videoOnlyStudio.getByRole("tab", { name: "Text to video", exact: true })).toHaveAttribute("aria-selected", "true");
 
     const composer = page.locator(".composer:visible textarea");
@@ -992,6 +1026,7 @@ test.describe.serial("Media generation workflows", () => {
     const studio = canvas.locator(".media-studio");
     await expect(studio).toBeVisible();
     await expect(studio.getByRole("tab", { name: "Text to video", exact: true })).toHaveAttribute("aria-selected", "true");
+    await studio.getByRole("tab", { name: "Image", exact: true }).click();
     await studio.getByRole("tab", { name: "Generate", exact: true }).click();
     await expect(studio.getByRole("tab", { name: "Generate", exact: true })).toHaveAttribute("aria-selected", "true");
 
@@ -999,8 +1034,9 @@ test.describe.serial("Media generation workflows", () => {
     await expect(studio).toHaveCount(0);
     await mediaTab.click();
     await expect(studio).toBeVisible();
+    await expect(studio.getByRole("tab", { name: "Image", exact: true })).toHaveAttribute("aria-selected", "true");
     await expect(studio.getByRole("tab", { name: "Generate", exact: true })).toHaveAttribute("aria-selected", "true");
-    await expect(studio.getByRole("tab", { name: "Text to video", exact: true })).toHaveAttribute("aria-selected", "false");
+    await expect(studio.getByRole("tab", { name: "Text to video", exact: true })).toHaveCount(0);
 
     const freshConversationId = await startConversation(page);
     await page.goto(host.origin);
@@ -1017,6 +1053,176 @@ test.describe.serial("Media generation workflows", () => {
     const selectedCanvas = page.locator(".canvas-panel:visible");
     await expect(selectedCanvas).toBeVisible();
     await expect(selectedCanvas.locator(".media-studio")).toHaveCount(0);
+    errors.assertNone();
+  });
+
+  test("two-level modality tabs, MiniMax-H3 first_frame I2V, and multi-ref image editing", async ({ page }) => {
+    test.setTimeout(120_000);
+    const errors = watchErrors(page);
+    await signIn(page, host);
+    await page.goto(conversationUrl);
+
+    radianceRequests.length = 0;
+    radianceHasVideo = false;
+    radianceHasMiniMaxH3 = true;
+    radianceHasMusic = true;
+    radianceImageMaxRefImages = 4;
+
+    const settings = await openSettings(page, "Media");
+    await settings.getByRole("radiogroup", { name: "Provider", exact: true }).getByRole("radio", { name: /OpenAI-compatible/ }).click();
+    await settings.locator("#media-primary-url").fill(serverOrigin(radianceServer));
+    const separateVideo = settings.getByRole("checkbox", { name: /Use a separate server for video/ });
+    if (await separateVideo.isChecked()) await separateVideo.uncheck();
+    await settings.getByRole("button", { name: "Test & discover models" }).click();
+    await expect(settings.locator(".media-settings-models").getByText("minimax-h3")).toBeVisible();
+    const saveButton = settings.getByRole("button", { name: "Save", exact: true });
+    if (await saveButton.isEnabled()) {
+      await saveButton.click();
+      await expect(settings.getByRole("status")).toHaveText("Saved.");
+    }
+    await settings.getByRole("button", { name: "Close" }).click();
+
+    const canvas = page.locator(".canvas-panel:visible");
+    const mediaTab = canvas.getByRole("button", { name: "Media", exact: true });
+    const studio = canvas.locator(".media-studio");
+    if (!(await studio.isVisible().catch(() => false))) await mediaTab.click();
+    await expect(studio).toBeVisible();
+    await studio.getByRole("button", { name: "Refresh", exact: true }).click();
+    await expect(studio.getByRole("button", { name: "Refresh", exact: true })).toBeEnabled();
+
+    // Two-level modality tabs switch cleanly between Image / Video / Audio.
+    const modalityTabs = studio.getByRole("tablist", { name: "Media type" });
+    await expect(modalityTabs.getByRole("tab", { name: "Image", exact: true })).toHaveAttribute("aria-selected", "true");
+    await expect(modalityTabs.getByRole("tab", { name: "Video", exact: true })).toBeVisible();
+    await expect(modalityTabs.getByRole("tab", { name: "Audio", exact: true })).toBeVisible();
+
+    await modalityTabs.getByRole("tab", { name: "Audio", exact: true }).click();
+    await expect(studio.getByRole("tab", { name: "Text to sound", exact: true })).toHaveAttribute("aria-selected", "true");
+    await modalityTabs.getByRole("tab", { name: "Video", exact: true }).click();
+    await expect(studio.getByRole("tab", { name: "Image to video", exact: true })).toBeEnabled();
+    await studio.getByRole("tab", { name: "Image to video", exact: true }).click();
+    await expect(studio.locator(".media-studio-model-row select option", { hasText: "minimax-h3" })).toHaveCount(1);
+
+    // Remembered sub-mode when switching back to Video.
+    await modalityTabs.getByRole("tab", { name: "Image", exact: true }).click();
+    await expect(studio.getByRole("tab", { name: "Generate", exact: true })).toHaveAttribute("aria-selected", "true");
+    await modalityTabs.getByRole("tab", { name: "Video", exact: true }).click();
+    await expect(studio.getByRole("tab", { name: "Image to video", exact: true })).toHaveAttribute("aria-selected", "true");
+
+    // MiniMax-H3 (video_image_cond: false, video_keyframes: true) sends first_frame instead of input_reference.
+    await studio.locator(".media-studio-dropzone").first().getByRole("button", { name: "Pick from gallery" }).click();
+    await studio.locator(".media-studio-picker-tile").first().click();
+    await studio.locator(".media-studio-prompt").fill("minimax keyframe pan");
+    const videoPostsBefore = radianceRequests.filter((r) => r.method === "POST" && r.path === "/v1/videos").length;
+    await studio.getByRole("button", { name: "Generate", exact: true }).click();
+    await expect
+      .poll(() => radianceRequests.filter((r) => r.method === "POST" && r.path === "/v1/videos").length)
+      .toBe(videoPostsBefore + 1);
+    const lastVideoReq = radianceRequests.filter((r) => r.method === "POST" && r.path === "/v1/videos").at(-1)!;
+    expect(lastVideoReq.body).toContain("first_frame");
+    expect(lastVideoReq.body).not.toContain("input_reference");
+    await expect(studio.locator(".media-studio-stage-card")).toHaveAttribute("data-media-state", "ready", { timeout: 25_000 });
+
+    // Multi-ref image editing in Media Studio sends image[].
+    await modalityTabs.getByRole("tab", { name: "Image", exact: true }).click();
+    await studio.getByRole("tab", { name: "Edit", exact: true }).click();
+    const multiRefs = studio.locator(".media-studio-multi-refs[data-ref-kind='image']");
+    await expect(multiRefs).toBeVisible();
+    await studio.locator(".media-studio-dropzone").first().getByRole("button", { name: "Pick from gallery" }).click();
+    await studio.locator(".media-studio-picker-tile").first().click();
+    await multiRefs.getByRole("button", { name: "Pick from gallery" }).click();
+    await multiRefs.locator(".media-studio-picker-tile").first().click();
+    await expect(multiRefs.locator(".media-studio-ref-chip")).toHaveCount(1);
+    await studio.locator(".media-studio-prompt").fill("blend two refs");
+    const editPostsBefore = radianceRequests.filter((r) => r.method === "POST" && r.path === "/v1/images/edits").length;
+    await studio.getByRole("button", { name: "Generate", exact: true }).click();
+    await expect
+      .poll(() => radianceRequests.filter((r) => r.method === "POST" && r.path === "/v1/images/edits").length)
+      .toBe(editPostsBefore + 1);
+    const lastEditReq = radianceRequests.filter((r) => r.method === "POST" && r.path === "/v1/images/edits").at(-1)!;
+    expect(lastEditReq.body).toContain("image[]");
+    await expect(studio.locator(".media-studio-stage-card")).toHaveAttribute("data-media-state", "ready", { timeout: 20_000 });
+
+    radianceHasMiniMaxH3 = false;
+    radianceHasMusic = false;
+    radianceImageMaxRefImages = 1;
+    errors.assertNone();
+  });
+
+  test("fixed steps pill, rebalance, video sampler, guide audio, and Reference media only in T2V", async ({ page }) => {
+    test.setTimeout(120_000);
+    const errors = watchErrors(page);
+    await signIn(page, host);
+    await page.goto(conversationUrl);
+
+    radianceRequests.length = 0;
+    radianceHasVideo = false;
+    radianceHasMiniMaxH3 = true;
+    radianceImageFixedSteps = 4;
+    radianceImageRebalance = ["legacy", "balanced", "detail"];
+    radianceVideoSamplers = ["euler", "res_multistep"];
+    radianceVideoMaxRefImages = 4;
+
+    const settings = await openSettings(page, "Media");
+    await settings.getByRole("radiogroup", { name: "Provider", exact: true }).getByRole("radio", { name: /OpenAI-compatible/ }).click();
+    await settings.locator("#media-primary-url").fill(serverOrigin(radianceServer));
+    const separateVideo = settings.getByRole("checkbox", { name: /Use a separate server for video/ });
+    if (await separateVideo.isChecked()) await separateVideo.uncheck();
+    await settings.getByRole("button", { name: "Test & discover models" }).click();
+    await expect(settings.locator(".media-settings-models").getByText("minimax-h3")).toBeVisible();
+    await settings.getByRole("button", { name: "Close" }).click();
+
+    const canvas = page.locator(".canvas-panel:visible");
+    const mediaTab = canvas.getByRole("button", { name: "Media", exact: true });
+    const studio = canvas.locator(".media-studio");
+    if (!(await studio.isVisible().catch(() => false))) await mediaTab.click();
+    await expect(studio).toBeVisible();
+    await studio.getByRole("button", { name: "Refresh", exact: true }).click();
+    await expect(studio.getByRole("button", { name: "Refresh", exact: true })).toBeEnabled();
+
+    // Image mode: fixed-steps pill replaces steps input, and rebalance dropdown sends value.
+    await studio.getByRole("tab", { name: "Image", exact: true }).click();
+    await studio.getByRole("tab", { name: "Generate", exact: true }).click();
+    const paramsBtn = studio.getByRole("button", { name: /Parameters/ });
+    if ((await paramsBtn.getAttribute("aria-expanded")) !== "true") await paramsBtn.click();
+    const params = studio.locator(".media-studio-params");
+    await expect(params.locator(".media-studio-fixed-pill")).toHaveText("4 (fixed)");
+    await expect(params.locator(".media-studio-param", { hasText: "Steps" }).locator("input")).toHaveCount(0);
+    const rebalanceSelect = params.locator(".media-studio-param", { hasText: "Rebalance" }).locator("select");
+    await expect(rebalanceSelect).toBeVisible();
+    await rebalanceSelect.selectOption("balanced");
+    await studio.locator(".media-studio-prompt").fill("rebalanced image");
+    await studio.getByRole("button", { name: "Generate", exact: true }).click();
+    await expect
+      .poll(() => radianceRequests.filter((r) => r.method === "POST" && r.path === "/v1/images/generations").at(-1)?.body)
+      .toMatchObject({ rebalance: "balanced" });
+    await expect(studio.locator(".media-studio-stage-card")).toHaveAttribute("data-media-state", "ready", { timeout: 20_000 });
+
+    // Video T2V mode: sampler dropdown, guide audio with negative frame input, and Reference media toggle (plain wording).
+    await studio.getByRole("tab", { name: "Video", exact: true }).click();
+    await studio.getByRole("tab", { name: "Text to video", exact: true }).click();
+    await expect(params.locator(".media-studio-param", { hasText: "Sampler" }).locator("select")).toBeVisible();
+    await expect(studio.getByText("Song guide (optional)")).toBeVisible();
+    const guideFrameInput = studio.locator(".media-studio-guide-frame input");
+    await expect(guideFrameInput).not.toHaveAttribute("min", "0");
+    await guideFrameInput.fill("-4");
+
+    const refMediaToggle = studio.getByRole("button", { name: /Reference media/ });
+    await expect(refMediaToggle).toBeVisible();
+    await expect(refMediaToggle).not.toContainText("ref2va");
+    await refMediaToggle.click();
+    await expect(studio.locator(".media-studio-multi-refs[data-ref-kind='image']")).toBeVisible();
+
+    // Switching to I2V hides Reference media toggle and clears its panel.
+    await studio.getByRole("tab", { name: "Image to video", exact: true }).click();
+    await expect(studio.getByRole("button", { name: /Reference media/ })).toHaveCount(0);
+    await expect(studio.locator(".media-studio-multi-refs[data-ref-kind='image']")).toHaveCount(0);
+
+    radianceHasMiniMaxH3 = false;
+    radianceImageFixedSteps = 0;
+    radianceImageRebalance = [];
+    radianceVideoSamplers = [];
+    radianceVideoMaxRefImages = 0;
     errors.assertNone();
   });
 });

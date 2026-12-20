@@ -430,6 +430,8 @@ export const problems: Messages["problems"] = {
   statuslineTimedOut: (seconds) => `Az állapotsor parancsa ${seconds} másodpercnél tovább futott, ezért a Mirador leállította.`,
   statuslineExited: (exitCode, firstError) => `Az állapotsor parancsa ${exitCode} kóddal lépett ki${firstError ? `: ${firstError}` : "."}`,
   imageAtMost: (megabytes) => `Egy kép legfeljebb ${megabytes} MB lehet.`,
+  mediaReferenceAtMost: (kind, megabytes) =>
+    `${{ image: "Egy referenciakép", video: "Egy referenciavideó", audio: "Egy referenciahangfájl" }[kind]} legfeljebb ${megabytes} MB lehet.`,
   imageTypeUnsupported: (type) => `${type} típusú képet nem lehet elküldeni az ágensnek.`,
   droppedFileAtMost: (megabytes) => `Egy fájl legfeljebb ${megabytes} MB lehet.`,
   droppedFileNameUnusable: (name) => `Nem lehet átmásolni ezt a fájlt: ${name}.`,

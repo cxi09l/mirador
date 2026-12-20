@@ -155,7 +155,12 @@ import { computerName } from "./machine-name.ts";
 import { TunnelRefused, type PeerToPeer, type TunnelEnd, type TunnelListener } from "./p2p/service.ts";
 import { thisMacModelsInUse, voiceSettingsProblem, voiceSettingsWithoutKeys, type VoiceSettings } from "../shared/voice.ts";
 import { mediaGenSettingsProblem, mediaGenSettingsWithoutKeys, type MediaGenSettings } from "../shared/media-gen.ts";
-import type { MediaGenService } from "./media-gen.ts";
+import {
+  MAX_UPLOADED_AUDIO_REF_BYTES,
+  MAX_UPLOADED_IMAGE_REF_BYTES,
+  MAX_UPLOADED_VIDEO_REF_BYTES,
+  type MediaGenService,
+} from "./media-gen.ts";
 import { described, englishProblem, HostProblemError, problemFieldsOf, problemOf, type DescribedProblem, type HostProblem } from "../shared/host-problems.ts";
 import { conversationCanvasToken, opencodeProfileCanvasToken } from "./canvas-token.ts";
 import { isImageName, isSandboxNetwork, isSandboxOwner, roomSandbox, workspaceSandbox, type SandboxEngines, type SandboxKind, type SandboxOwner } from "../shared/sandbox.ts";
@@ -293,6 +298,42 @@ function decodedHeader(value: string | null) {
 /** A workspace file served for an app's view: sandboxed so workspace HTML or SVG can never run as Mirador if opened directly. */
 export const appFileResponse = (filePath: string) =>
   new Response(Bun.file(filePath), { headers: { "Cache-Control": "no-store", "Content-Security-Policy": "sandbox", "X-Content-Type-Options": "nosniff" } });
+
+const MAX_MEDIA_REF_UPLOAD_BYTES_BY_KIND = {
+  image: MAX_UPLOADED_IMAGE_REF_BYTES,
+  video: MAX_UPLOADED_VIDEO_REF_BYTES,
+  audio: MAX_UPLOADED_AUDIO_REF_BYTES,
+} as const;
+
+/** Handles `POST /media-library/reference?kind=image|video|audio` with kind validation, size caps, and localized errors. */
+export async function handleMediaReferenceUpload(
+  request: Request,
+  mediaGen: MediaGenService | undefined,
+  onBeforeRead?: () => void,
+): Promise<Response> {
+  if (!mediaGen) return new Response("media generation is not enabled on this host", { status: 503 });
+  const rawKind = new URL(request.url).searchParams.get("kind") ?? "image";
+  if (rawKind !== "image" && rawKind !== "video" && rawKind !== "audio") {
+    return errorResponse("Invalid reference kind. Expected image, video, or audio.", 400);
+  }
+  const maxBytes = MAX_MEDIA_REF_UPLOAD_BYTES_BY_KIND[rawKind];
+  const tooLargeResponse = () =>
+    problemResponse({ code: "media-reference-at-most", kind: rawKind, megabytes: maxBytes / 1024 / 1024 }, 413);
+  onBeforeRead?.();
+  if (Number(request.headers.get("content-length") ?? 0) > maxBytes) {
+    return tooLargeResponse();
+  }
+  try {
+    const bytes = new Uint8Array(await request.arrayBuffer());
+    if (bytes.byteLength > maxBytes) {
+      return tooLargeResponse();
+    }
+    const stored = await mediaGen.storeUploadedReference(bytes, rawKind);
+    return Response.json(stored);
+  } catch (error) {
+    return errorResponse(error, 400);
+  }
+}
 
 /** A generated image or video served from the host's media library with Range support and strict sandbox headers. */
 export const mediaLibraryFileResponse = (file: { path: string; mimeType: string }) =>
@@ -1435,25 +1476,10 @@ export function startServer(services: HostServices) {
     return mediaLibraryFileResponse(file);
   }
 
-  const MAX_MEDIA_REF_UPLOAD_BYTES = 20 * 1024 * 1024;
   async function uploadMediaReference(request: Request, server: Bun.Server<SocketData>) {
     const refused = refusedPageRequest(request);
     if (refused) return refused;
-    if (!mediaGen) return new Response("media generation is not enabled on this host", { status: 503 });
-    letUploadTakeItsTime(request, server);
-    if (Number(request.headers.get("content-length") ?? 0) > MAX_MEDIA_REF_UPLOAD_BYTES) {
-      return problemResponse({ code: "image-at-most", megabytes: MAX_MEDIA_REF_UPLOAD_BYTES / 1024 / 1024 }, 413);
-    }
-    try {
-      const bytes = new Uint8Array(await request.arrayBuffer());
-      if (bytes.byteLength > MAX_MEDIA_REF_UPLOAD_BYTES) {
-        return problemResponse({ code: "image-at-most", megabytes: MAX_MEDIA_REF_UPLOAD_BYTES / 1024 / 1024 }, 413);
-      }
-      const stored = await mediaGen.storeUploadedReference(bytes);
-      return Response.json(stored);
-    } catch (error) {
-      return errorResponse(error, 400);
-    }
+    return handleMediaReferenceUpload(request, mediaGen, () => letUploadTakeItsTime(request, server));
   }
 
   const gifSearchLimiter = new SenderLimit(Date.now, 60);

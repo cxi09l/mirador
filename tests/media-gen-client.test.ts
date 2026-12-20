@@ -32,6 +32,7 @@ const JPEG_BYTES = new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x4
 const WEBP_BYTES = new Uint8Array([0x52, 0x49, 0x46, 0x46, 0x24, 0x00, 0x00, 0x00, 0x57, 0x45, 0x42, 0x50, 0x56, 0x50, 0x38, 0x20]);
 const GIF_BYTES = new Uint8Array([0x47, 0x49, 0x46, 0x38, 0x39, 0x61, 0x01, 0x00, 0x01, 0x00, 0x00, 0x00, 0x3b]);
 const MP4_BYTES = new Uint8Array([0x00, 0x00, 0x00, 0x18, 0x66, 0x74, 0x79, 0x70, 0x69, 0x73, 0x6f, 0x6d, 0x00, 0x00, 0x02, 0x00, 0x69, 0x73, 0x6f, 0x6d, 0x6d, 0x70, 0x34, 0x31]);
+const MOV_BYTES = new Uint8Array([0x00, 0x00, 0x00, 0x14, 0x66, 0x74, 0x79, 0x70, 0x71, 0x74, 0x20, 0x20, 0x00, 0x00, 0x00, 0x00, 0x71, 0x74, 0x20, 0x20]);
 const WEBM_BYTES = new Uint8Array([0x1a, 0x45, 0xdf, 0xa3, 0x9f, 0x42, 0x86, 0x81, 0x01, 0x42, 0xf7, 0x81, 0x01]);
 const b64 = (bytes: Uint8Array) => Buffer.from(bytes).toString("base64");
 
@@ -91,9 +92,19 @@ describe("media-gen-client security & validation", () => {
     expect(detectImageFormat(new Uint8Array([1, 2, 3, 4]))).toBeNull();
   });
 
-  test("detectVideoFormat accepts MP4/WebM and rejects HTML/text/unknown", () => {
+  test("detectVideoFormat accepts MP4/MOV/WebM and rejects HEIC/AVIF/M4A/HTML/text/unknown", () => {
+    const ftyp = (brand: string) =>
+      new Uint8Array([0x00, 0x00, 0x00, 0x14, 0x66, 0x74, 0x79, 0x70, ...brand.split("").map((c) => c.charCodeAt(0)), 0x00, 0x00, 0x00, 0x00]);
     expect(detectVideoFormat(MP4_BYTES)).toEqual({ mimeType: "video/mp4", ext: "mp4" });
+    expect(detectVideoFormat(ftyp("avc1"))).toEqual({ mimeType: "video/mp4", ext: "mp4" });
+    expect(detectVideoFormat(ftyp("M4V "))).toEqual({ mimeType: "video/mp4", ext: "mp4" });
+    expect(detectVideoFormat(ftyp("3gp4"))).toEqual({ mimeType: "video/mp4", ext: "mp4" });
+    expect(detectVideoFormat(MOV_BYTES)).toEqual({ mimeType: "video/quicktime", ext: "mov" });
     expect(detectVideoFormat(WEBM_BYTES)).toEqual({ mimeType: "video/webm", ext: "webm" });
+    expect(detectVideoFormat(ftyp("heic"))).toBeNull();
+    expect(detectVideoFormat(ftyp("mif1"))).toBeNull();
+    expect(detectVideoFormat(ftyp("avif"))).toBeNull();
+    expect(detectVideoFormat(ftyp("M4A "))).toBeNull();
     expect(detectVideoFormat(new TextEncoder().encode("<!doctype html><html></html>"))).toBeNull();
     expect(detectVideoFormat(PNG_BYTES)).toBeNull();
     expect(detectVideoFormat(new Uint8Array([0, 1, 2]))).toBeNull();
@@ -587,6 +598,334 @@ describe("OpenAI / Radiance provider", () => {
     await expect(
       generateOpenAIAudio({ provider: "openai", url: `http://127.0.0.1:${html.port}`, apiKey: "" }, { model: "m", description: "d", lyrics: "l" }),
     ).rejects.toThrow(/unsupported or invalid audio/);
+  });
+
+  test("discoverOpenAIModels parses all extended Radiance capabilities and fixes minimax-h3-image classification", async () => {
+    const capServer = serve(() =>
+      Response.json({
+        data: [
+          {
+            id: "krea-2",
+            capabilities: {
+              image_generation: true,
+              image_max_output_pixels: 4194304,
+              image_guidance_off: 0,
+              image_rebalance: ["legacy", "balanced", "detail", "subtle"],
+              image_upscale: true,
+              image_mask: true,
+              upscale_scales: [2, 4],
+              upscale_scale: 2,
+              upscale_levels: 3,
+              upscale_default_level: 1,
+            },
+          },
+          {
+            id: "minimax-h3",
+            capabilities: {
+              video_generation: true,
+              video_image_cond: false,
+              video_keyframes: true,
+              video_max_ref_images: 9,
+              video_max_ref_videos: 3,
+              video_max_ref_audios: 3,
+              video_guide_audio: true,
+              video_upscale_refine_steps: 4,
+              video_samplers: ["euler", "res_multistep"],
+              video_shift: 7,
+              video_audio_shift: 3,
+              video_upscale: true,
+              upscale_max_frames: 121,
+              upscale_max_clip_side: 1920,
+              upscale_clip_size_multiple: 16,
+            },
+          },
+          {
+            id: "breeze-tts",
+            capabilities: {
+              audio_generation: true,
+              audio_kind: "speech",
+              audio_max_seconds: 120,
+              audio_instructions: true,
+              audio_instructions_required: false,
+              audio_voice: true,
+              audio_voice_library: true,
+              audio_max_references: 2,
+              audio_response_formats: ["wav", "mp3"],
+            },
+          },
+          {
+            id: "trellis-3d",
+            capabilities: {
+              shape_generation: true,
+              shape_max_steps: 50,
+              shape_resolutions: [256, 1024],
+              shape_formats: ["glb", "obj"],
+            },
+          },
+        ],
+      }),
+    );
+
+    const models = await discoverOpenAIModels({ provider: "openai", url: `http://127.0.0.1:${capServer.port}`, apiKey: "" }, "shared");
+    expect(models.map((m) => m.id)).toEqual(["krea-2", "minimax-h3", "breeze-tts"]);
+    expect(models[0]!.capabilities).toMatchObject({
+      imageMaxOutputPixels: 4194304,
+      imageGuidanceOff: 0,
+      imageRebalance: ["legacy", "balanced", "detail", "subtle"],
+      imageUpscale: true,
+      imageMask: true,
+      upscaleScales: [2, 4],
+      upscaleScale: 2,
+      upscaleLevels: 3,
+      upscaleDefaultLevel: 1,
+    });
+    expect(models[1]!.capabilities).toMatchObject({
+      videoImageCond: false,
+      videoKeyframes: true,
+      videoMaxRefImages: 9,
+      videoMaxRefVideos: 3,
+      videoMaxRefAudios: 3,
+      videoGuideAudio: true,
+      videoUpscaleRefineSteps: 4,
+      videoSamplers: ["euler", "res_multistep"],
+      videoShift: 7,
+      videoAudioShift: 3,
+      videoUpscale: true,
+      upscaleMaxFrames: 121,
+      upscaleMaxClipSide: 1920,
+      upscaleClipSizeMultiple: 16,
+    });
+    expect(models[2]!.capabilities).toMatchObject({
+      audioKind: "speech",
+      audioMaxSeconds: 120,
+      audioInstructions: true,
+      audioInstructionsRequired: false,
+      audioVoice: true,
+      audioVoiceLibrary: true,
+      audioMaxReferences: 2,
+      audioResponseFormats: ["wav", "mp3"],
+    });
+
+    const shapeCapServer = serve(() =>
+      Response.json({
+        data: [
+          {
+            id: "shape-maker",
+            capabilities: {
+              image_generation: true,
+              shape_generation: true,
+              shape_max_steps: 50,
+              shape_resolutions: [256, 1024],
+              shape_formats: ["glb", "obj"],
+            },
+          },
+        ],
+      }),
+    );
+    const shapeModels = await discoverOpenAIModels({ provider: "openai", url: `http://127.0.0.1:${shapeCapServer.port}`, apiKey: "" }, "shared");
+    expect(shapeModels[0]!.capabilities).toMatchObject({
+      shapeGeneration: true,
+      shapeMaxSteps: 50,
+      shapeResolutions: [256, 1024],
+      shapeFormats: ["glb", "obj"],
+    });
+
+    const fallbackServer = serve(() =>
+      Response.json({
+        data: [
+          "minimax-h3-image",
+          "minimax-h3",
+          "moss-image",
+          "krea-2",
+          "anima-v1",
+          "ideogram-3",
+          "qwen-image-edit",
+          "breeze-tts",
+          "fish-speech",
+          "drama-3",
+          "drama3",
+          "ming-omni-tts",
+          "voxcpm",
+        ].map((id) => ({ id })),
+      }),
+    );
+    const fallback = await discoverOpenAIModels({ provider: "openai", url: `http://127.0.0.1:${fallbackServer.port}`, apiKey: "" }, "shared");
+    expect(fallback.map((m) => [m.id, m.kinds])).toEqual([
+      ["minimax-h3-image", ["image"]],
+      ["minimax-h3", ["video"]],
+      ["moss-image", ["image"]],
+      ["krea-2", ["image"]],
+      ["anima-v1", ["image"]],
+      ["ideogram-3", ["image"]],
+      ["qwen-image-edit", ["image"]],
+      ["breeze-tts", ["audio"]],
+      ["fish-speech", ["audio"]],
+      ["drama-3", ["audio"]],
+      ["drama3", ["audio"]],
+      ["ming-omni-tts", ["audio"]],
+      ["voxcpm", ["audio"]],
+    ]);
+  });
+
+  test("generateOpenAIImage and editOpenAIImage forward rebalance", async () => {
+    const seen = { genBody: null as Record<string, unknown> | null, editRebalance: null as string | null };
+    const server = serve(async (req) => {
+      const path = new URL(req.url).pathname;
+      if (path === "/v1/images/generations") {
+        seen.genBody = (await req.json()) as Record<string, unknown>;
+        return Response.json({ data: [{ b64_json: b64(PNG_BYTES) }] });
+      }
+      if (path === "/v1/images/edits") {
+        const form = await req.formData();
+        seen.editRebalance = form.get("rebalance") as string | null;
+        return Response.json({ data: [{ b64_json: b64(PNG_BYTES) }] });
+      }
+      return new Response("not found", { status: 404 });
+    });
+    const endpoint: MediaProviderEndpoint = { provider: "openai", url: `http://127.0.0.1:${server.port}`, apiKey: "" };
+
+    await generateOpenAIImage(endpoint, { model: "krea-2", prompt: "forest", rebalance: "balanced" });
+    expect(seen.genBody?.rebalance).toBe("balanced");
+
+    await generateOpenAIImage(endpoint, { model: "krea-2", prompt: "forest", rebalance: false });
+    expect(seen.genBody?.rebalance).toBe(false);
+
+    await editOpenAIImage(endpoint, {
+      model: "krea-2",
+      prompt: "rebalance",
+      images: [{ bytes: PNG_BYTES, mimeType: "image/png", ext: "png" }],
+      rebalance: "detail",
+    });
+    expect(seen.editRebalance).toBe("detail");
+  });
+
+  test("createOpenAIVideo sends target.aspect_ratio, first_frame, ref2va, guide_audio, sampler, and upscale_refine_steps", async () => {
+    const seenJson: Record<string, unknown>[] = [];
+    const seenForms: Array<Record<string, unknown>> = [];
+    const server = serve(async (req) => {
+      const ct = req.headers.get("content-type") ?? "";
+      if (ct.includes("multipart/form-data")) {
+        const form = await req.formData();
+        const record: Record<string, unknown> = {};
+        for (const [k, v] of form.entries()) {
+          record[k] = typeof v === "string" ? v : `[file:${(v as File).name}]`;
+        }
+        seenForms.push(record);
+      } else {
+        seenJson.push((await req.json()) as Record<string, unknown>);
+      }
+      return Response.json({ id: "vid_ext", status: "queued", progress: 0 });
+    });
+    const endpoint: MediaProviderEndpoint = { provider: "openai", url: `http://127.0.0.1:${server.port}`, apiKey: "" };
+    const png = { bytes: PNG_BYTES, mimeType: "image/png", ext: "png" };
+    const mp4 = { bytes: MP4_BYTES, mimeType: "video/mp4", ext: "mp4" };
+    const wav = { bytes: streamedWav(8000, 4), mimeType: "audio/wav", ext: "wav" };
+
+    // JSON with aspectRatio (no size), sampler, and upscaleRefineSteps ignored when latentUpscale <= 1.
+    await createOpenAIVideo(endpoint, {
+      model: "minimax-h3",
+      prompt: "city",
+      aspectRatio: "16:9",
+      sampler: "res_multistep",
+      latentUpscale: 1,
+      upscaleRefineSteps: 4,
+    });
+    expect(seenJson[0]).toEqual({
+      model: "minimax-h3",
+      prompt: "city",
+      target: { aspect_ratio: "16:9" },
+      sampler: "res_multistep",
+      latent_upscale: 1,
+    });
+
+    // When size and aspectRatio are both set, size wins (no target).
+    await createOpenAIVideo(endpoint, {
+      model: "minimax-h3",
+      prompt: "city",
+      size: "1280x720",
+      aspectRatio: "16:9",
+      latentUpscale: 2,
+      upscaleRefineSteps: 6,
+    });
+    expect(seenJson[1]).toEqual({
+      model: "minimax-h3",
+      prompt: "city",
+      size: "1280x720",
+      latent_upscale: 2,
+      upscale_refine_steps: 6,
+    });
+
+    // MiniMax-H3 single keyframe uses first_frame instead of input_reference + multipart target.aspect_ratio.
+    await createOpenAIVideo(endpoint, {
+      model: "minimax-h3",
+      prompt: "walk",
+      aspectRatio: "9:16",
+      inputImage: png,
+      useKeyframeForSingleImage: true,
+    });
+    expect(seenForms[0]).toMatchObject({
+      model: "minimax-h3",
+      prompt: "walk",
+      first_frame: "[file:input.png]",
+      target: JSON.stringify({ aspect_ratio: "9:16" }),
+    });
+    expect(seenForms[0]).not.toHaveProperty("input_reference");
+    expect(seenForms[0]).not.toHaveProperty("aspect_ratio");
+
+    // ref2va + guide_audio + guide_frame.
+    await createOpenAIVideo(endpoint, {
+      model: "minimax-h3",
+      prompt: "music video",
+      referenceImages: [png, png],
+      referenceVideos: [mp4],
+      referenceAudios: [wav],
+      guideAudio: wav,
+      guideFrame: 12,
+    });
+    expect(seenForms[1]).toMatchObject({
+      task: "ref2va",
+      ref_image_1: "[file:ref-image-1.png]",
+      ref_image_2: "[file:ref-image-2.png]",
+      ref_video_1: "[file:ref-video-1.mp4]",
+      ref_audio_1: "[file:ref-audio-1.wav]",
+      guide_audio: "[file:guide-audio.wav]",
+      guide_frame: "12",
+    });
+
+    // Negative guide_frame counts from the end of the clip.
+    await createOpenAIVideo(endpoint, {
+      model: "minimax-h3",
+      prompt: "tail audio",
+      guideAudio: wav,
+      guideFrame: -5,
+    });
+    expect(seenForms[2]).toMatchObject({
+      guide_audio: "[file:guide-audio.wav]",
+      guide_frame: "-5",
+    });
+
+    // Reject mixing keyframes and ref2va.
+    await expect(
+      createOpenAIVideo(endpoint, {
+        model: "minimax-h3",
+        prompt: "bad mix",
+        inputImage: png,
+        referenceVideos: [mp4],
+      }),
+    ).rejects.toThrow(/cannot mix keyframe/i);
+  });
+
+  test("discoverOpenAIModels does not classify wan-animate or animatediff as image models", async () => {
+    const server = serve(() =>
+      Response.json({
+        data: [{ id: "wan-animate" }, { id: "animatediff-v3" }, { id: "anima-v1" }],
+      }),
+    );
+    const models = await discoverOpenAIModels({ provider: "openai", url: `http://127.0.0.1:${server.port}`, apiKey: "" }, "shared");
+    const byId = Object.fromEntries(models.map((m) => [m.id, m.kinds]));
+    expect(byId["wan-animate"]).toEqual(["video"]);
+    expect(byId["animatediff-v3"]).toBeUndefined();
+    expect(byId["anima-v1"]).toEqual(["image"]);
   });
 });
 

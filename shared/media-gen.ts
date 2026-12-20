@@ -118,6 +118,15 @@ export interface DiscoveredMediaCapabilities {
   imageDefaultGuidance?: number;
   imageRecommendedSteps?: [number, number];
   imageRecommendedGuidance?: [number, number];
+  imageMaxOutputPixels?: number;
+  imageGuidanceOff?: number;
+  imageRebalance?: (boolean | string)[];
+  imageUpscale?: boolean;
+  imageMask?: boolean;
+  upscaleScales?: number[];
+  upscaleScale?: number;
+  upscaleLevels?: number;
+  upscaleDefaultLevel?: number;
   // Video
   videoGeneration?: boolean;
   videoDefaultSize?: string;
@@ -129,15 +138,38 @@ export interface DiscoveredMediaCapabilities {
   videoImageCond?: boolean;
   videoKeyframes?: boolean;
   videoMaxRefImages?: number;
+  videoMaxRefVideos?: number;
+  videoMaxRefAudios?: number;
   videoGuideAudio?: boolean;
   videoDefaultSteps?: number;
   videoMaxSteps?: number;
   videoFixedSteps?: number;
   videoLatentUpscaleMax?: number;
+  videoUpscaleRefineSteps?: number;
+  videoSamplers?: string[];
+  videoShift?: number;
+  videoAudioShift?: number;
+  videoUpscale?: boolean;
+  upscaleMaxFrames?: number;
+  upscaleMaxClipSide?: number;
+  upscaleClipSizeMultiple?: number;
   videoRecommendedSteps?: [number, number];
   videoRecommendedGuidance?: [number, number];
   // Audio
   audioGeneration?: boolean;
+  audioKind?: "speech" | "music";
+  audioMaxSeconds?: number;
+  audioInstructions?: boolean;
+  audioInstructionsRequired?: boolean;
+  audioVoice?: boolean;
+  audioVoiceLibrary?: boolean;
+  audioMaxReferences?: number;
+  audioResponseFormats?: string[];
+  // Shape
+  shapeGeneration?: boolean;
+  shapeMaxSteps?: number;
+  shapeResolutions?: [number, number];
+  shapeFormats?: string[];
 }
 
 export interface DiscoveredMediaModel {
@@ -219,7 +251,12 @@ export function mediaImageToVideoAvailable(
 ): boolean {
   if (!activeMediaEndpointSource(settings, "video")) return false;
   const models = modelsForMediaKind(settings, snapshot, "video");
-  return models.length === 0 || models.some((model) => model.capabilities.videoImageCond !== false);
+  return models.length === 0 || models.some((model) => model.capabilities.videoImageCond !== false || model.capabilities.videoKeyframes === true);
+}
+
+/** True for models like MiniMax-H3 that accept a starting image through `first_frame` instead of `input_reference`. */
+export function mediaVideoUsesKeyframes(model: DiscoveredMediaModel | null | undefined): boolean {
+  return Boolean(model?.capabilities.videoKeyframes && model.capabilities.videoImageCond === false);
 }
 
 /** Sound needs a positive sign that the server makes it: a default sound model, or one discovered. */
@@ -251,6 +288,10 @@ export interface MediaGeneration {
   background: "auto" | "transparent" | "opaque" | null;
   decoder: string | null;
   latentUpscale: number | null;
+  rebalance?: boolean | string;
+  sampler?: string;
+  upscaleRefineSteps?: number;
+  guideFrame?: number;
   sourceMediaId: string | null;
   sourceLabel: string | null;
   remoteJobId: string | null;
@@ -271,6 +312,12 @@ export interface MediaGeneration {
   completedAt: number | null;
 }
 
+export type MediaReferenceItem =
+  | { mediaId: string }
+  | { uploadId: string }
+  | { imageId: string }
+  | { dataUrl: string };
+
 export interface MediaGenerateInput {
   kind: MediaKind;
   mode?: MediaGenerationMode;
@@ -288,10 +335,24 @@ export interface MediaGenerateInput {
   outputFormat?: "png" | "webp" | "jpeg";
   decoder?: string;
   latentUpscale?: number;
+  rebalance?: boolean | string;
+  sampler?: string;
+  upscaleRefineSteps?: number;
+  guideFrame?: number;
   referenceMediaId?: string;
   referenceMediaIds?: string[];
   referenceImageIds?: string[];
   referenceUploadId?: string;
+  referenceUploadIds?: string[];
+  referenceVideoIds?: string[];
+  referenceVideoUploadIds?: string[];
+  referenceAudioIds?: string[];
+  referenceAudioUploadIds?: string[];
+  orderedReferenceImages?: MediaReferenceItem[];
+  orderedReferenceVideos?: MediaReferenceItem[];
+  orderedReferenceAudios?: MediaReferenceItem[];
+  guideAudioMediaId?: string;
+  guideAudioUploadId?: string;
   lastFrameMediaId?: string;
   lastFrameUploadId?: string;
   maskMediaId?: string;

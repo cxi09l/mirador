@@ -430,6 +430,8 @@ export const problems: Messages["problems"] = {
   statuslineTimedOut: (seconds) => `El comando de la línea de estado tardó más de ${seconds} s y se detuvo.`,
   statuslineExited: (exitCode, firstError) => `El comando de la línea de estado terminó con ${exitCode}${firstError ? `: ${firstError}` : "."}`,
   imageAtMost: (megabytes) => `Una imagen puede ocupar como máximo ${megabytes} MB.`,
+  mediaReferenceAtMost: (kind, megabytes) =>
+    `${{ image: "Una imagen de referencia", video: "Un video de referencia", audio: "Un archivo de audio de referencia" }[kind]} puede ocupar como máximo ${megabytes} MB.`,
   imageTypeUnsupported: (type) => `Las imágenes de tipo ${type} no se pueden enviar al agente.`,
   droppedFileAtMost: (megabytes) => `Un archivo puede ocupar como máximo ${megabytes} MB.`,
   droppedFileNameUnusable: (name) => `No se puede copiar un archivo llamado ${name}.`,

@@ -460,6 +460,8 @@ export function problemText(problem: HostProblem, words: ProblemWords): string {
       return words.statuslineExited(problem.exitCode, problem.firstError);
     case "image-at-most":
       return words.imageAtMost(problem.megabytes);
+    case "media-reference-at-most":
+      return words.mediaReferenceAtMost(problem.kind, problem.megabytes);
     case "image-type-unsupported":
       return words.imageTypeUnsupported(problem.type);
     case "dropped-file-at-most":

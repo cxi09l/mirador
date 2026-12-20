@@ -30,12 +30,27 @@ const capabilityLabels = (model: DiscoveredMediaModel): string[] => {
   const pills: string[] = [];
   if (model.kinds.includes("image") || caps.imageGeneration) pills.push(words.capabilities.image);
   if (caps.imageEdit) pills.push(words.capabilities.edit);
+  if (caps.imageMask || caps.imageEditMask) pills.push(words.capabilities.mask);
   if (caps.imageTransparent) pills.push(words.capabilities.transparent);
+  if (caps.imageRebalance && caps.imageRebalance.length > 0) pills.push(words.capabilities.rebalance);
   if (model.kinds.includes("video") || caps.videoGeneration) pills.push(words.capabilities.video);
   if (caps.videoImageCond) pills.push(words.capabilities.i2v);
   if (caps.videoKeyframes) pills.push(words.capabilities.keyframes);
   if (caps.videoGuideAudio) pills.push(words.capabilities.audio);
+  if (caps.imageUpscale || caps.videoUpscale) pills.push(words.capabilities.upscale);
+  if (
+    (caps.imageMaxRefImages ?? 0) > 1 ||
+    (caps.videoMaxRefImages ?? 0) > 0 ||
+    (caps.videoMaxRefVideos ?? 0) > 0 ||
+    (caps.videoMaxRefAudios ?? 0) > 0
+  ) {
+    pills.push(words.capabilities.refs);
+  }
   if (model.kinds.includes("audio") || caps.audioGeneration) pills.push(words.capabilities.sound);
+  if (caps.audioKind === "speech") pills.push(words.capabilities.speech);
+  if (caps.audioKind === "music") pills.push(words.capabilities.music);
+  if (caps.audioVoiceLibrary || (caps.audioMaxReferences ?? 0) > 0) pills.push(words.capabilities.voiceCloning);
+  if (caps.shapeGeneration) pills.push(words.capabilities.shape);
   return pills;
 };
 

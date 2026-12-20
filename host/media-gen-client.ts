@@ -64,6 +64,7 @@ export interface OpenAIImageGenerateParams {
   seed?: number;
   background?: "auto" | "transparent" | "opaque";
   outputFormat?: "png" | "webp" | "jpeg";
+  rebalance?: boolean | string;
 }
 
 export interface OpenAIImageEditParams extends OpenAIImageGenerateParams {
@@ -88,8 +89,16 @@ export interface MediaVideoCreateParams {
   guidanceScale?: number;
   decoder?: string;
   latentUpscale?: number;
+  upscaleRefineSteps?: number;
+  sampler?: string;
   inputImage?: MediaBinaryAsset;
   lastFrame?: MediaBinaryAsset;
+  useKeyframeForSingleImage?: boolean;
+  referenceImages?: MediaBinaryAsset[];
+  referenceVideos?: MediaBinaryAsset[];
+  referenceAudios?: MediaBinaryAsset[];
+  guideAudio?: MediaBinaryAsset;
+  guideFrame?: number;
 }
 
 export interface OpenAIVideoJob {
@@ -199,10 +208,33 @@ export function detectImageFormat(bytes: Uint8Array): DetectedMediaFormat | null
   return null;
 }
 
-/** Detects MP4 (ISO-BMFF `ftyp`) or WebM (EBML header) from magic bytes. Never accepts HTML, text, or unknown formats. */
+const VIDEO_MP4_BRANDS = new Set([
+  "isom",
+  "iso2",
+  "iso3",
+  "iso4",
+  "iso5",
+  "iso6",
+  "avc1",
+  "mp41",
+  "mp42",
+  "mmp4",
+  "mp71",
+  "f4v ",
+  "M4V ",
+  "3gp4",
+  "3gp5",
+  "3gp6",
+  "3g2a",
+]);
+
+/** Detects MP4 or QuickTime MOV (ISO-BMFF `ftyp` with video major brand) or WebM (EBML header) from magic bytes. Never accepts HEIC, AVIF, M4A, HTML, text, or unknown formats. */
 export function detectVideoFormat(bytes: Uint8Array): DetectedMediaFormat | null {
   if (bytes.byteLength >= 12 && ascii(bytes, 4, 8) === "ftyp") {
-    return { mimeType: "video/mp4", ext: "mp4" };
+    const brand = ascii(bytes, 8, 12);
+    if (brand === "qt  ") return { mimeType: "video/quicktime", ext: "mov" };
+    if (VIDEO_MP4_BRANDS.has(brand)) return { mimeType: "video/mp4", ext: "mp4" };
+    return null;
   }
   if (bytes.byteLength >= 4 && bytes[0] === 0x1a && bytes[1] === 0x45 && bytes[2] === 0xdf && bytes[3] === 0xa3) {
     return { mimeType: "video/webm", ext: "webm" };
@@ -444,6 +476,22 @@ const asTuple2 = (value: unknown): [number, number] | undefined =>
   Array.isArray(value) && value.length === 2 && typeof value[0] === "number" && typeof value[1] === "number" && Number.isFinite(value[0]) && Number.isFinite(value[1])
     ? [value[0], value[1]]
     : undefined;
+const asNumArray = (value: unknown): number[] | undefined => {
+  if (!Array.isArray(value)) return undefined;
+  const nums = value.filter((item): item is number => typeof item === "number" && Number.isFinite(item));
+  return nums.length > 0 ? nums : undefined;
+};
+const asStrArray = (value: unknown): string[] | undefined => {
+  if (!Array.isArray(value)) return undefined;
+  const strs = value.map(asStr).filter((item): item is string => item !== undefined);
+  return strs.length > 0 ? strs : undefined;
+};
+const asRebalanceArray = (value: unknown): (boolean | string)[] | undefined => {
+  if (!Array.isArray(value)) return undefined;
+  const items = value.filter((item): item is boolean | string => typeof item === "boolean" || (typeof item === "string" && item.trim().length > 0));
+  return items.length > 0 ? items : undefined;
+};
+const asAudioKind = (value: unknown): "speech" | "music" | undefined => (value === "speech" || value === "music" ? value : undefined);
 
 function parseRadianceCapabilities(raw: Record<string, unknown>): DiscoveredMediaCapabilities {
   const caps: DiscoveredMediaCapabilities = {};
@@ -466,6 +514,15 @@ function parseRadianceCapabilities(raw: Record<string, unknown>): DiscoveredMedi
   assign("imageDefaultGuidance", asNum(raw.image_default_guidance));
   assign("imageRecommendedSteps", asTuple2(raw.image_recommended_steps));
   assign("imageRecommendedGuidance", asTuple2(raw.image_recommended_guidance));
+  assign("imageMaxOutputPixels", asNum(raw.image_max_output_pixels));
+  assign("imageGuidanceOff", asNum(raw.image_guidance_off));
+  assign("imageRebalance", asRebalanceArray(raw.image_rebalance));
+  assign("imageUpscale", asBool(raw.image_upscale));
+  assign("imageMask", asBool(raw.image_mask));
+  assign("upscaleScales", asNumArray(raw.upscale_scales));
+  assign("upscaleScale", asNum(raw.upscale_scale));
+  assign("upscaleLevels", asNum(raw.upscale_levels));
+  assign("upscaleDefaultLevel", asNum(raw.upscale_default_level));
   // Video
   assign("videoGeneration", asBool(raw.video_generation));
   assign("videoDefaultSize", asStr(raw.video_default_size));
@@ -477,21 +534,44 @@ function parseRadianceCapabilities(raw: Record<string, unknown>): DiscoveredMedi
   assign("videoImageCond", asBool(raw.video_image_cond));
   assign("videoKeyframes", asBool(raw.video_keyframes));
   assign("videoMaxRefImages", asNum(raw.video_max_ref_images));
+  assign("videoMaxRefVideos", asNum(raw.video_max_ref_videos));
+  assign("videoMaxRefAudios", asNum(raw.video_max_ref_audios));
   assign("videoGuideAudio", asBool(raw.video_guide_audio));
   assign("videoDefaultSteps", asNum(raw.video_default_steps));
   assign("videoMaxSteps", asNum(raw.video_max_steps));
   assign("videoFixedSteps", asNum(raw.video_fixed_steps));
   assign("videoLatentUpscaleMax", asNum(raw.video_latent_upscale_max));
+  assign("videoUpscaleRefineSteps", asNum(raw.video_upscale_refine_steps));
+  assign("videoSamplers", asStrArray(raw.video_samplers));
+  assign("videoShift", asNum(raw.video_shift));
+  assign("videoAudioShift", asNum(raw.video_audio_shift));
+  assign("videoUpscale", asBool(raw.video_upscale));
+  assign("upscaleMaxFrames", asNum(raw.upscale_max_frames));
+  assign("upscaleMaxClipSide", asNum(raw.upscale_max_clip_side));
+  assign("upscaleClipSizeMultiple", asNum(raw.upscale_clip_size_multiple));
   assign("videoRecommendedSteps", asTuple2(raw.video_recommended_steps));
   assign("videoRecommendedGuidance", asTuple2(raw.video_recommended_guidance));
   // Audio: `audio` alone is an input modality of chat models, not generation.
   assign("audioGeneration", asBool(raw.audio_generation));
+  assign("audioKind", asAudioKind(raw.audio_kind));
+  assign("audioMaxSeconds", asNum(raw.audio_max_seconds));
+  assign("audioInstructions", asBool(raw.audio_instructions));
+  assign("audioInstructionsRequired", asBool(raw.audio_instructions_required));
+  assign("audioVoice", asBool(raw.audio_voice));
+  assign("audioVoiceLibrary", asBool(raw.audio_voice_library));
+  assign("audioMaxReferences", asNum(raw.audio_max_references));
+  assign("audioResponseFormats", asStrArray(raw.audio_response_formats));
+  // Shape
+  assign("shapeGeneration", asBool(raw.shape_generation));
+  assign("shapeMaxSteps", asNum(raw.shape_max_steps));
+  assign("shapeResolutions", asTuple2(raw.shape_resolutions));
+  assign("shapeFormats", asStrArray(raw.shape_formats));
   return caps;
 }
 
-const IMAGE_MODEL_PATTERN = /dall-e|gpt-image|qwen-image|flux|sdxl|z-image|imagen|stable-diffusion/i;
-const VIDEO_MODEL_PATTERN = /sora|ltx|wan|minimax-h3|fasth3|veo|kling|cogvideo/i;
-const AUDIO_MODEL_PATTERN = /music|song|tts|lyria|stable-audio|ace-step|audioldm/i;
+const IMAGE_MODEL_PATTERN = /dall-e|gpt-image|qwen-image-edit|qwen-image|flux|sdxl|z-image|imagen|stable-diffusion|moss-image|krea|minimax-h3-image|(?<![a-z])anima(?![a-z])|ideogram/i;
+const VIDEO_MODEL_PATTERN = /sora|ltx|wan|minimax-h3(?!-image)|fasth3|veo|kling|cogvideo/i;
+const AUDIO_MODEL_PATTERN = /music|song|tts|lyria|stable-audio|ace-step|audioldm|breeze-tts|fish|drama-3|drama3|ming-.*tts|voxcpm/i;
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -743,6 +823,7 @@ export async function generateOpenAIImage(
     if (params.seed !== undefined) body.seed = params.seed;
     if (params.background) body.background = params.background;
     if (params.outputFormat) body.output_format = params.outputFormat;
+    if (params.rebalance !== undefined) body.rebalance = params.rebalance;
     if (stream) {
       body.stream = true;
       body.partial_images = 3;
@@ -801,6 +882,7 @@ export async function editOpenAIImage(
     if (params.seed !== undefined) form.append("seed", String(params.seed));
     if (params.background) form.append("background", params.background);
     if (params.outputFormat) form.append("output_format", params.outputFormat);
+    if (params.rebalance !== undefined) form.append("rebalance", String(params.rebalance));
     if (stream) {
       form.append("stream", "true");
       form.append("partial_images", "3");
@@ -957,8 +1039,18 @@ export async function createOpenAIVideo(
   assertNotMiradorPort(url, options.forbiddenPorts);
 
   const hasFrames = Boolean(params.inputImage || params.lastFrame);
+  const refImages = params.referenceImages ?? [];
+  const refVideos = params.referenceVideos ?? [];
+  const refAudios = params.referenceAudios ?? [];
+  const hasRefs = refImages.length > 0 || refVideos.length > 0 || refAudios.length > 0;
+  if (hasRefs && hasFrames) {
+    throw new Error("Cannot mix keyframe images (first/last frame) with reference media (ref2va).");
+  }
+  const useMultipart = hasFrames || hasRefs || Boolean(params.guideAudio);
+  const includeUpscaleRefineSteps =
+    params.upscaleRefineSteps !== undefined && params.latentUpscale !== undefined && params.latentUpscale > 1;
   let response: Response;
-  if (hasFrames) {
+  if (useMultipart) {
     const form = new FormData();
     form.append("model", params.model);
     form.append("prompt", params.prompt);
@@ -966,19 +1058,38 @@ export async function createOpenAIVideo(
       form.append("first_frame", toBlob(params.inputImage), `first.${params.inputImage.ext}`);
       form.append("last_frame", toBlob(params.lastFrame), `last.${params.lastFrame.ext}`);
     } else if (params.inputImage) {
-      form.append("input_reference", toBlob(params.inputImage), `input.${params.inputImage.ext}`);
+      const partName = params.useKeyframeForSingleImage ? "first_frame" : "input_reference";
+      form.append(partName, toBlob(params.inputImage), `input.${params.inputImage.ext}`);
     } else if (params.lastFrame) {
       form.append("last_frame", toBlob(params.lastFrame), `last.${params.lastFrame.ext}`);
     }
+    if (hasRefs) {
+      form.append("task", "ref2va");
+      refImages.forEach((img, index) => {
+        form.append(`ref_image_${index + 1}`, toBlob(img), `ref-image-${index + 1}.${img.ext}`);
+      });
+      refVideos.forEach((vid, index) => {
+        form.append(`ref_video_${index + 1}`, toBlob(vid), `ref-video-${index + 1}.${vid.ext}`);
+      });
+      refAudios.forEach((aud, index) => {
+        form.append(`ref_audio_${index + 1}`, toBlob(aud), `ref-audio-${index + 1}.${aud.ext}`);
+      });
+    }
+    if (params.guideAudio) {
+      form.append("guide_audio", toBlob(params.guideAudio), `guide-audio.${params.guideAudio.ext}`);
+      if (params.guideFrame !== undefined) form.append("guide_frame", String(Math.trunc(params.guideFrame)));
+    }
     if (params.seconds !== undefined) form.append("seconds", String(params.seconds));
     if (params.size) form.append("size", params.size);
-    if (params.aspectRatio) form.append("aspect_ratio", params.aspectRatio);
+    else if (params.aspectRatio) form.append("target", JSON.stringify({ aspect_ratio: params.aspectRatio }));
     if (params.seed !== undefined) form.append("seed", String(params.seed));
     if (params.steps !== undefined) form.append("num_inference_steps", String(params.steps));
     if (params.negativePrompt) form.append("negative_prompt", params.negativePrompt);
     if (params.guidanceScale !== undefined) form.append("guidance_scale", String(params.guidanceScale));
     if (params.decoder) form.append("decoder", params.decoder);
     if (params.latentUpscale !== undefined) form.append("latent_upscale", String(params.latentUpscale));
+    if (includeUpscaleRefineSteps) form.append("upscale_refine_steps", String(params.upscaleRefineSteps));
+    if (params.sampler) form.append("sampler", params.sampler);
 
     response = await fetch(url, {
       method: "POST",
@@ -994,13 +1105,15 @@ export async function createOpenAIVideo(
     };
     if (params.seconds !== undefined) body.seconds = params.seconds;
     if (params.size) body.size = params.size;
-    if (params.aspectRatio) body.aspect_ratio = params.aspectRatio;
+    else if (params.aspectRatio) body.target = { aspect_ratio: params.aspectRatio };
     if (params.seed !== undefined) body.seed = params.seed;
     if (params.steps !== undefined) body.num_inference_steps = params.steps;
     if (params.negativePrompt) body.negative_prompt = params.negativePrompt;
     if (params.guidanceScale !== undefined) body.guidance_scale = params.guidanceScale;
     if (params.decoder) body.decoder = params.decoder;
     if (params.latentUpscale !== undefined) body.latent_upscale = params.latentUpscale;
+    if (includeUpscaleRefineSteps) body.upscale_refine_steps = params.upscaleRefineSteps;
+    if (params.sampler) body.sampler = params.sampler;
 
     response = await fetch(url, {
       method: "POST",

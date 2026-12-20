@@ -16,6 +16,7 @@ import {
   mediaImageToVideoAvailable,
   mediaKindOfMode,
   mediaProviderBaseUrl,
+  mediaVideoUsesKeyframes,
   modelsForMediaKind,
   parseMediaSlashArgs,
   SOUND_COMMAND,
@@ -226,6 +227,31 @@ describe("media-gen configuration helpers", () => {
     expect(mediaImageToVideoAvailable(settings, videoSnapshotWith({ videoImageCond: true }, { videoImageCond: false }))).toBe(false);
     expect(mediaImageToVideoAvailable({ ...settings, videoServer: null }, videoSnapshotWith({ videoImageCond: false }, { videoImageCond: true }))).toBe(false);
     expect(mediaImageToVideoAvailable({ ...settings, videoServer: null }, videoSnapshotWith({ videoImageCond: true }, { videoImageCond: false }))).toBe(true);
+    expect(
+      mediaImageToVideoAvailable(
+        { ...settings, videoServer: null },
+        videoSnapshotWith({ videoImageCond: false, videoKeyframes: true }, { videoImageCond: false }),
+      ),
+    ).toBe(true);
+
+    const minimaxH3: DiscoveredMediaModel = {
+      id: "minimax-h3",
+      provider: "openai",
+      source: "shared",
+      kinds: ["video"],
+      capabilities: { videoGeneration: true, videoImageCond: false, videoKeyframes: true },
+    };
+    const ltx25: DiscoveredMediaModel = {
+      id: "ltx-2.5",
+      provider: "openai",
+      source: "shared",
+      kinds: ["video"],
+      capabilities: { videoGeneration: true, videoImageCond: true, videoKeyframes: true },
+    };
+    expect(mediaVideoUsesKeyframes(minimaxH3)).toBe(true);
+    expect(mediaVideoUsesKeyframes(ltx25)).toBe(false);
+    expect(mediaVideoUsesKeyframes(null)).toBe(false);
+    expect(mediaVideoUsesKeyframes(undefined)).toBe(false);
   });
 
   test("sound runs on the shared server only when it speaks the OpenAI protocol, with a default or a discovered sound model", () => {

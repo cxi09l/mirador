@@ -433,6 +433,8 @@ export const problems: Messages["problems"] = {
   statuslineTimedOut: (seconds) => `Der Statuszeilen-Befehl hat länger als ${seconds} s gedauert und wurde gestoppt.`,
   statuslineExited: (exitCode, firstError) => `Der Statuszeilen-Befehl endete mit ${exitCode}${firstError ? `: ${firstError}` : "."}`,
   imageAtMost: (megabytes) => `Ein Bild darf höchstens ${megabytes} MB groß sein.`,
+  mediaReferenceAtMost: (kind, megabytes) =>
+    `${{ image: "Ein Referenzbild", video: "Ein Referenzvideo", audio: "Eine Referenz-Audiodatei" }[kind]} darf höchstens ${megabytes} MB groß sein.`,
   imageTypeUnsupported: (type) => `Bilder vom Typ ${type} lassen sich nicht an den Agenten senden.`,
   droppedFileAtMost: (megabytes) => `Eine Datei darf höchstens ${megabytes} MB groß sein.`,
   droppedFileNameUnusable: (name) => `Eine Datei namens ${name} lässt sich nicht kopieren.`,

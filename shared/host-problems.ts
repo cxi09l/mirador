@@ -188,6 +188,7 @@ export type HostProblem =
   | { code: "statusline-timed-out"; seconds: number }
   | { code: "statusline-exited"; exitCode: number; firstError: string }
   | { code: "image-at-most"; megabytes: number }
+  | { code: "media-reference-at-most"; kind: "image" | "video" | "audio"; megabytes: number }
   | { code: "image-type-unsupported"; type: string }
   | { code: "dropped-file-at-most"; megabytes: number }
   | { code: "dropped-file-name-unusable"; name: string }

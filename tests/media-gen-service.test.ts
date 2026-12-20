@@ -8,7 +8,12 @@ import { Hub } from "../host/hub.ts";
 import { ImageStore } from "../host/images.ts";
 import { MediaGenService } from "../host/media-gen.ts";
 import { DEVICE_ROUTES, OPEN_TO_PEOPLE } from "../host/routes.ts";
-import { mediaLibraryFileResponse } from "../host/server.ts";
+import {
+  handleMediaReferenceUpload,
+  mediaLibraryFileResponse,
+} from "../host/server.ts";
+import { MAX_UPLOADED_VIDEO_REF_BYTES } from "../host/media-gen.ts";
+import { PROBLEM_HEADER, problemInHeader } from "../shared/host-problems.ts";
 import { Store } from "../host/store.ts";
 import type { SystemNotifications } from "../host/system-notifications.ts";
 import type { Conversation, Workspace } from "../shared/model.ts";
@@ -21,6 +26,10 @@ const WEBP_BYTES = new Uint8Array([0x52, 0x49, 0x46, 0x46, 0x24, 0x00, 0x00, 0x0
 const MP4_BYTES = new Uint8Array([
   0x00, 0x00, 0x00, 0x18, 0x66, 0x74, 0x79, 0x70, 0x69, 0x73, 0x6f, 0x6d, 0x00, 0x00, 0x02, 0x00,
   0x69, 0x73, 0x6f, 0x6d, 0x6d, 0x70, 0x34, 0x31, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08,
+]);
+const MOV_BYTES = new Uint8Array([
+  0x00, 0x00, 0x00, 0x14, 0x66, 0x74, 0x79, 0x70, 0x71, 0x74, 0x20, 0x20, 0x00, 0x00, 0x00, 0x00,
+  0x71, 0x74, 0x20, 0x20,
 ]);
 const b64 = (bytes: Uint8Array) => Buffer.from(bytes).toString("base64");
 
@@ -1166,5 +1175,435 @@ describe("MediaGenService generation & lifecycle", () => {
     await oldPromise;
 
     expect(service.cachedModels()?.models.map((m) => m.id)).toEqual(["new-model"]);
+  });
+
+  test("storeUploadedReference and loadUploadedReference support video and audio with kind validation", async () => {
+    const { service } = setupEnv();
+    const wav = silentWav(8000, 16);
+
+    const videoRef = await service.storeUploadedReference(MP4_BYTES, "video");
+    expect(videoRef.mimeType).toBe("video/mp4");
+    const loadedVideo = await service.loadUploadedReference(videoRef.refId, "video");
+    expect(loadedVideo.ext).toBe("mp4");
+    await expect(service.loadUploadedReference(videoRef.refId, "image")).rejects.toThrow(/not found/i);
+
+    const movRef = await service.storeUploadedReference(MOV_BYTES, "video");
+    expect(movRef.mimeType).toBe("video/quicktime");
+    expect((await service.loadUploadedReference(movRef.refId, "video")).ext).toBe("mov");
+
+    const audioRef = await service.storeUploadedReference(wav, "audio");
+    expect(audioRef.mimeType).toBe("audio/wav");
+    expect((await service.loadUploadedReference(audioRef.refId, "audio")).ext).toBe("wav");
+    await expect(service.loadUploadedReference(audioRef.refId, "video")).rejects.toThrow(/not found/i);
+
+    await expect(service.storeUploadedReference(PNG_BYTES, "video")).rejects.toThrow(/supported video format/i);
+    await expect(service.storeUploadedReference(PNG_BYTES, "audio")).rejects.toThrow(/supported audio format/i);
+  });
+
+  test("multi-ref edit via referenceUploadIds and MiniMax-H3 first_frame, ref2va, and guide_audio end-to-end", async () => {
+    const seenEdits: string[][] = [];
+    const seenEditRebalance: (string | null)[] = [];
+    const seenVideoForms: Record<string, string>[] = [];
+    const server = serve(async (req) => {
+      const url = new URL(req.url);
+      if (url.pathname === "/v1/models") {
+        return Response.json({
+          data: [
+            { id: "krea-2", capabilities: { image_generation: true, image_edit: true, image_max_ref_images: 16, image_rebalance: ["legacy", "balanced"] } },
+            {
+              id: "minimax-h3",
+              capabilities: {
+                video_generation: true,
+                video_image_cond: false,
+                video_keyframes: true,
+                video_max_ref_images: 9,
+                video_max_ref_videos: 3,
+                video_max_ref_audios: 3,
+                video_guide_audio: true,
+                video_samplers: ["euler", "res_multistep"],
+                video_latent_upscale_max: 2,
+              },
+            },
+          ],
+        });
+      }
+      if (url.pathname === "/v1/images/edits") {
+        const form = await req.formData();
+        seenEdits.push([...form.keys()]);
+        seenEditRebalance.push(form.get("rebalance") as string | null);
+        return Response.json({ data: [{ b64_json: b64(PNG_BYTES) }] });
+      }
+      if (url.pathname === "/v1/videos" && req.method === "POST") {
+        const form = await req.formData();
+        const entry: Record<string, string> = {};
+        for (const [k, v] of form.entries()) entry[k] = typeof v === "string" ? v : `[file:${(v as File).name}]`;
+        seenVideoForms.push(entry);
+        return Response.json({ id: `vid_${seenVideoForms.length}`, status: "queued", progress: 0 });
+      }
+      if (url.pathname.startsWith("/v1/videos/vid_") && !url.pathname.endsWith("/content")) {
+        return Response.json({ id: url.pathname.split("/").pop(), status: "completed", progress: 100 });
+      }
+      if (url.pathname.endsWith("/content")) {
+        return new Response(MP4_BYTES, { headers: { "Content-Type": "video/mp4" } });
+      }
+      return new Response("not found", { status: 404 });
+    });
+
+    const { service, workspace, workspaceDir } = setupEnv({ pollIntervalMs: 10 });
+    service.saveSettings({
+      server: { provider: "openai", url: `http://127.0.0.1:${server.port}`, apiKey: "" },
+      videoServer: null,
+      defaultImageModel: "",
+      defaultVideoModel: "",
+      defaultAudioModel: "",
+    });
+    await service.discoverModels();
+
+    const ref1 = await service.storeUploadedReference(PNG_BYTES, "image");
+    const ref2 = await service.storeUploadedReference(JPEG_BYTES, "image");
+    const vidRef = await service.storeUploadedReference(MP4_BYTES, "video");
+    const audRef = await service.storeUploadedReference(silentWav(8000, 16), "audio");
+    writeFileSync(join(workspaceDir, "guide.wav"), silentWav(8000, 16));
+
+    // Multi-ref edit with referenceUploadIds + rebalance.
+    const edit = await service.startGeneration({
+      kind: "image",
+      mode: "edit",
+      prompt: "combine refs",
+      referenceUploadId: ref1.refId,
+      referenceUploadIds: [ref2.refId],
+      rebalance: "balanced",
+    });
+    expect(edit.rebalance).toBe("balanced");
+    expect((await service.awaitGeneration(edit.id, 5000)).generation.state).toBe("ready");
+    expect(seenEdits[0]).toContain("image[]");
+    expect(seenEditRebalance[0]).toBe("balanced");
+
+    // MiniMax-H3 I2V picks minimax-h3 (videoKeyframes: true) and sends first_frame.
+    const i2v = await service.startGeneration({
+      kind: "video",
+      mode: "i2v",
+      prompt: "animate start",
+      referenceUploadId: ref1.refId,
+      aspectRatio: "16:9",
+      sampler: "res_multistep",
+      latentUpscale: 2,
+      upscaleRefineSteps: 5,
+    });
+    expect(i2v.model).toBe("minimax-h3");
+    expect(i2v.sampler).toBe("res_multistep");
+    expect(i2v.upscaleRefineSteps).toBe(5);
+    expect((await service.awaitGeneration(i2v.id, 5000)).generation.state).toBe("ready");
+    expect(seenVideoForms[0]).toMatchObject({
+      first_frame: "[file:input.png]",
+      target: JSON.stringify({ aspect_ratio: "16:9" }),
+      sampler: "res_multistep",
+      upscale_refine_steps: "5",
+    });
+    expect(seenVideoForms[0]).not.toHaveProperty("input_reference");
+
+    // ref2va + guide_audio from workspace + guideFrame.
+    const ref2va = await service.startGeneration(
+      {
+        kind: "video",
+        prompt: "singing clip",
+        referenceUploadIds: [ref1.refId, ref2.refId],
+        referenceVideoUploadIds: [vidRef.refId],
+        referenceAudioUploadIds: [audRef.refId],
+        guideFrame: 8,
+      },
+      { workspace, guideAudioWorkspacePath: "guide.wav" },
+    );
+    expect(ref2va.guideFrame).toBe(8);
+    expect((await service.awaitGeneration(ref2va.id, 5000)).generation.state).toBe("ready");
+    expect(seenVideoForms[1]).toMatchObject({
+      task: "ref2va",
+      ref_image_1: "[file:ref-image-1.png]",
+      ref_image_2: "[file:ref-image-2.jpg]",
+      ref_video_1: "[file:ref-video-1.mp4]",
+      ref_audio_1: "[file:ref-audio-1.wav]",
+      guide_audio: "[file:guide-audio.wav]",
+      guide_frame: "8",
+    });
+    expect(ref2va.sourceMediaId).toBeNull();
+  });
+
+  test("POST /media-library/reference validates kind, size caps, HostProblem header, and video ftyp brands", async () => {
+    const { service } = setupEnv();
+    const ftyp = (brand: string) =>
+      new Uint8Array([0x00, 0x00, 0x00, 0x14, 0x66, 0x74, 0x79, 0x70, ...brand.split("").map((c) => c.charCodeAt(0)), 0x00, 0x00, 0x00, 0x00]);
+
+    const invalidKind = await handleMediaReferenceUpload(
+      new Request("http://127.0.0.1/media-library/reference?kind=pdf", { method: "POST", body: PNG_BYTES }),
+      service,
+    );
+    expect(invalidKind.status).toBe(400);
+
+    const imgOk = await handleMediaReferenceUpload(
+      new Request("http://127.0.0.1/media-library/reference?kind=image", { method: "POST", body: PNG_BYTES }),
+      service,
+    );
+    expect(imgOk.status).toBe(200);
+    expect(((await imgOk.json()) as { mimeType: string }).mimeType).toBe("image/png");
+
+    const vidOk = await handleMediaReferenceUpload(
+      new Request("http://127.0.0.1/media-library/reference?kind=video", { method: "POST", body: MP4_BYTES }),
+      service,
+    );
+    expect(vidOk.status).toBe(200);
+    expect(((await vidOk.json()) as { mimeType: string }).mimeType).toBe("video/mp4");
+
+    const audOk = await handleMediaReferenceUpload(
+      new Request("http://127.0.0.1/media-library/reference?kind=audio", { method: "POST", body: silentWav(8000, 16) }),
+      service,
+    );
+    expect(audOk.status).toBe(200);
+    expect(((await audOk.json()) as { mimeType: string }).mimeType).toBe("audio/wav");
+
+    const oversizedVideo = await handleMediaReferenceUpload(
+      new Request("http://127.0.0.1/media-library/reference?kind=video", {
+        method: "POST",
+        headers: { "Content-Length": String(MAX_UPLOADED_VIDEO_REF_BYTES + 1) },
+        body: new Uint8Array([1]),
+      }),
+      service,
+    );
+    expect(oversizedVideo.status).toBe(413);
+    expect(problemInHeader(oversizedVideo.headers.get(PROBLEM_HEADER))).toEqual({
+      code: "media-reference-at-most",
+      kind: "video",
+      megabytes: 100,
+    });
+
+    const oversizedImage = await handleMediaReferenceUpload(
+      new Request("http://127.0.0.1/media-library/reference?kind=image", {
+        method: "POST",
+        headers: { "Content-Length": String(20 * 1024 * 1024 + 1) },
+        body: new Uint8Array([1]),
+      }),
+      service,
+    );
+    expect(oversizedImage.status).toBe(413);
+    expect(problemInHeader(oversizedImage.headers.get(PROBLEM_HEADER))).toEqual({
+      code: "media-reference-at-most",
+      kind: "image",
+      megabytes: 20,
+    });
+
+    const oversizedAudio = await handleMediaReferenceUpload(
+      new Request("http://127.0.0.1/media-library/reference?kind=audio", {
+        method: "POST",
+        headers: { "Content-Length": String(50 * 1024 * 1024 + 1) },
+        body: new Uint8Array([1]),
+      }),
+      service,
+    );
+    expect(oversizedAudio.status).toBe(413);
+    expect(problemInHeader(oversizedAudio.headers.get(PROBLEM_HEADER))).toEqual({
+      code: "media-reference-at-most",
+      kind: "audio",
+      megabytes: 50,
+    });
+
+    const heicAsVideo = await handleMediaReferenceUpload(
+      new Request("http://127.0.0.1/media-library/reference?kind=video", { method: "POST", body: ftyp("heic") }),
+      service,
+    );
+    expect(heicAsVideo.status).toBe(400);
+
+    const m4aAsVideo = await handleMediaReferenceUpload(
+      new Request("http://127.0.0.1/media-library/reference?kind=video", { method: "POST", body: ftyp("M4A ") }),
+      service,
+    );
+    expect(m4aAsVideo.status).toBe(400);
+  });
+
+  test("mixed-source reference order is preserved for Edit and ref2va, and negative guideFrame is sent", async () => {
+    const seenEditTypes: string[][] = [];
+    const seenRefImageTypes: string[][] = [];
+    const seenGuide = { frame: null as string | null };
+    const server = serve(async (req) => {
+      const url = new URL(req.url);
+      if (url.pathname === "/v1/models") {
+        return Response.json({
+          data: [
+            { id: "krea-2", capabilities: { image_generation: true, image_edit: true, image_max_ref_images: 4 } },
+            { id: "minimax-h3", capabilities: { video_generation: true, video_keyframes: true, video_image_cond: false, video_max_ref_images: 4, video_guide_audio: true } },
+          ],
+        });
+      }
+      if (url.pathname === "/v1/images/generations") {
+        return Response.json({ data: [{ b64_json: b64(PNG_BYTES) }] });
+      }
+      if (url.pathname === "/v1/images/edits") {
+        const form = await req.formData();
+        const files = form.getAll("image[]") as File[];
+        seenEditTypes.push(files.map((f) => f.type));
+        return Response.json({ data: [{ b64_json: b64(PNG_BYTES) }] });
+      }
+      if (url.pathname === "/v1/videos" && req.method === "POST") {
+        const form = await req.formData();
+        seenRefImageTypes.push(
+          [1, 2, 3].map((i) => (form.get(`ref_image_${i}`) as File | null)?.type ?? ""),
+        );
+        seenGuide.frame = form.get("guide_frame") as string | null;
+        return Response.json({ id: "vid_ord", status: "queued", progress: 0 });
+      }
+      if (url.pathname === "/v1/videos/vid_ord") {
+        return Response.json({ id: "vid_ord", status: "completed", progress: 100 });
+      }
+      if (url.pathname === "/v1/videos/vid_ord/content") {
+        return new Response(MP4_BYTES, { headers: { "Content-Type": "video/mp4" } });
+      }
+      return new Response("not found", { status: 404 });
+    });
+
+    const { service, workspace, workspaceDir } = setupEnv({ pollIntervalMs: 10 });
+    service.saveSettings({
+      server: { provider: "openai", url: `http://127.0.0.1:${server.port}`, apiKey: "" },
+      videoServer: null,
+      defaultImageModel: "",
+      defaultVideoModel: "",
+      defaultAudioModel: "",
+    });
+    await service.discoverModels();
+
+    const gallery = await service.startGeneration({ kind: "image", prompt: "gallery png" });
+    await service.awaitGeneration(gallery.id, 5000);
+    const uploadJpg = await service.storeUploadedReference(JPEG_BYTES, "image");
+    writeFileSync(join(workspaceDir, "ws.webp"), WEBP_BYTES);
+    const guideRef = await service.storeUploadedReference(silentWav(8000, 16), "audio");
+
+    // Legacy path: uploaded primary MUST come before gallery secondary.
+    const legacyEdit = await service.startGeneration({
+      kind: "image",
+      mode: "edit",
+      prompt: "legacy order",
+      referenceUploadId: uploadJpg.refId,
+      referenceMediaIds: [gallery.id],
+    });
+    await service.awaitGeneration(legacyEdit.id, 5000);
+    expect(seenEditTypes[0]).toEqual(["image/jpeg", "image/png"]);
+
+    // Ordered path: [upload(jpg), gallery(png), workspace(webp)].
+    const orderedEdit = await service.startGeneration(
+      { kind: "image", mode: "edit", prompt: "ordered edit" },
+      {
+        workspace,
+        orderedWorkspaceImageRefs: [
+          { uploadId: uploadJpg.refId },
+          { mediaId: gallery.id },
+          { workspacePath: "ws.webp" },
+        ],
+      },
+    );
+    await service.awaitGeneration(orderedEdit.id, 5000);
+    expect(seenEditTypes[1]).toEqual(["image/jpeg", "image/png", "image/webp"]);
+
+    // ref2va preserves mixed order [gallery(png), workspace(webp), upload(jpg)], leaves sourceMediaId null, and sends negative guide_frame.
+    const ref2va = await service.startGeneration(
+      {
+        kind: "video",
+        prompt: "ordered ref2va",
+        guideAudioUploadId: guideRef.refId,
+        guideFrame: -8,
+      },
+      {
+        workspace,
+        orderedWorkspaceImageRefs: [
+          { mediaId: gallery.id },
+          { workspacePath: "ws.webp" },
+          { uploadId: uploadJpg.refId },
+        ],
+      },
+    );
+    expect(ref2va.sourceMediaId).toBeNull();
+    expect(ref2va.guideFrame).toBe(-8);
+    await service.awaitGeneration(ref2va.id, 5000);
+    expect(seenRefImageTypes[0]).toEqual(["image/png", "image/webp", "image/jpeg"]);
+    expect(seenGuide.frame).toBe("-8");
+  });
+
+  test("server-side early rejections enforce fixedSteps, maxRefImages, ref2va/keyframe conflict, and Gemini limits", async () => {
+    const seenGenSteps: (number | undefined)[] = [];
+    const server = serve(async (req) => {
+      const url = new URL(req.url);
+      if (url.pathname === "/v1/models") {
+        return Response.json({
+          data: [
+            { id: "fixed-img", capabilities: { image_generation: true, image_edit: true, image_fixed_steps: 4, image_max_ref_images: 2 } },
+            { id: "minimax-h3", capabilities: { video_generation: true, video_keyframes: true, video_image_cond: false, video_fixed_steps: 8 } },
+          ],
+        });
+      }
+      if (url.pathname === "/v1/images/generations") {
+        const body = (await req.json()) as { num_inference_steps?: number };
+        seenGenSteps.push(body.num_inference_steps);
+        return Response.json({ data: [{ b64_json: b64(PNG_BYTES) }] });
+      }
+      return new Response("not found", { status: 404 });
+    });
+
+    const { service, store } = setupEnv();
+    service.saveSettings({
+      server: { provider: "openai", url: `http://127.0.0.1:${server.port}`, apiKey: "" },
+      videoServer: null,
+      defaultImageModel: "",
+      defaultVideoModel: "",
+      defaultAudioModel: "",
+    });
+    await service.discoverModels();
+
+    const ref1 = await service.storeUploadedReference(PNG_BYTES, "image");
+    const ref2 = await service.storeUploadedReference(JPEG_BYTES, "image");
+    const ref3 = await service.storeUploadedReference(WEBP_BYTES, "image");
+    const vidRef = await service.storeUploadedReference(MP4_BYTES, "video");
+    const audRef = await service.storeUploadedReference(silentWav(8000, 16), "audio");
+
+    const beforeCount = store.listMediaGenerations().length;
+
+    await expect(service.startGeneration({ kind: "image", prompt: "wrong steps", steps: 10 })).rejects.toThrow(/fixed step count of 4/i);
+    await expect(service.startGeneration({ kind: "video", prompt: "wrong video steps", steps: 12 })).rejects.toThrow(/fixed step count of 8/i);
+    await expect(
+      service.startGeneration({
+        kind: "image",
+        mode: "edit",
+        prompt: "too many refs",
+        orderedReferenceImages: [{ uploadId: ref1.refId }, { uploadId: ref2.refId }, { uploadId: ref3.refId }],
+      }),
+    ).rejects.toThrow(/at most 2 reference images/i);
+    await expect(
+      service.startGeneration({
+        kind: "video",
+        mode: "i2v",
+        prompt: "conflict",
+        referenceUploadId: ref1.refId,
+        referenceVideoUploadIds: [vidRef.refId],
+      }),
+    ).rejects.toThrow(/cannot mix keyframe/i);
+
+    expect(store.listMediaGenerations().length).toBe(beforeCount);
+
+    // Exact fixed step count is accepted and omitted cleanly from outbound payload.
+    const exact = await service.startGeneration({ kind: "image", prompt: "exact fixed steps", steps: 4 });
+    await service.awaitGeneration(exact.id, 5000);
+    expect(seenGenSteps[0]).toBeUndefined();
+
+    // Gemini rejects ref videos / ref audio / guide audio early.
+    service.saveSettings({
+      server: { provider: "gemini", url: "https://generativelanguage.googleapis.com/v1beta", apiKey: "k" },
+      videoServer: null,
+      defaultImageModel: "",
+      defaultVideoModel: "veo-3.1-generate-preview",
+      defaultAudioModel: "",
+    });
+    const afterExact = store.listMediaGenerations().length;
+    await expect(
+      service.startGeneration({ kind: "video", prompt: "gem vid", referenceVideoUploadIds: [vidRef.refId] }),
+    ).rejects.toThrow(/gemini video models do not support/i);
+    await expect(
+      service.startGeneration({ kind: "video", prompt: "gem guide", guideAudioUploadId: audRef.refId }),
+    ).rejects.toThrow(/gemini video models do not support/i);
+    expect(store.listMediaGenerations().length).toBe(afterExact);
   });
 });

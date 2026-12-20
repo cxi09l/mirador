@@ -3,7 +3,7 @@ import * as z from "zod/v4";
 import { isMediaId, type MediaGeneration } from "../../shared/media-gen.ts";
 import type { HarnessId } from "../../shared/model.ts";
 import { ANTIGRAVITY_ASK_WAIT_MS, DEEPSEEK_ASK_WAIT_MS } from "../config.ts";
-import type { MediaGenService } from "../media-gen.ts";
+import type { MediaGenService, MediaWorkspaceReferenceItem } from "../media-gen.ts";
 import type { Store } from "../store.ts";
 import { withProgressHeartbeat } from "./progress-heartbeat.ts";
 import { EDIT_IMAGE_TOOL, GENERATE_AUDIO_TOOL, GENERATE_IMAGE_TOOL, GENERATE_VIDEO_TOOL } from "./tool-names.ts";
@@ -27,6 +27,17 @@ const imageWaitMs = (harness: HarnessId | undefined): number => {
 
 const isExistingMediaFile = (mediaGen: MediaGenService, ref: string): boolean =>
   isMediaId(ref) && mediaGen.mediaFile(ref, "main") !== null;
+
+const REBALANCE_SCHEMA = z
+  .enum(["off", "on", "legacy", "balanced", "detail", "subtle"])
+  .optional()
+  .describe("Optional rebalance mode for models that support it (such as Krea 2). Use \"off\" or \"on\" for boolean rebalance.");
+
+const parseToolRebalance = (value: z.infer<typeof REBALANCE_SCHEMA>): boolean | string | undefined => {
+  if (value === "off") return false;
+  if (value === "on") return true;
+  return value;
+};
 
 const formatImageReady = (gen: MediaGeneration): string => {
   const details = [`mediaId ${gen.id}`, `model ${gen.model}`];
@@ -114,6 +125,7 @@ export function registerMediaTools(
           seed: z.number().int().optional().describe("Optional integer seed for reproducibility."),
           background: z.enum(["auto", "transparent", "opaque"]).optional().describe("Optional background mode."),
           output_format: z.enum(["png", "webp", "jpeg"]).optional().describe("Optional output image format."),
+          rebalance: REBALANCE_SCHEMA,
           save_to: z.string().optional().describe("Relative workspace path to save the generated image; will not overwrite existing files."),
           title: z.string().optional().describe("Optional short title for the canvas preview."),
         }),
@@ -138,6 +150,7 @@ export function registerMediaTools(
               seed: input.seed,
               background: input.background,
               outputFormat: input.output_format,
+              rebalance: parseToolRebalance(input.rebalance),
               saveTo: input.save_to,
               title: input.title,
               caller: "agent",
@@ -158,7 +171,7 @@ export function registerMediaTools(
         inputSchema: z.object({
           prompt: z.string().min(1).describe("Instructions describing how to edit the image."),
           image: z.string().min(1).describe("Primary image to edit: an existing mediaId or a workspace-relative image path."),
-          additional_images: z.array(z.string().min(1)).max(8).optional().describe("Optional additional reference images (mediaIds or workspace-relative paths)."),
+          additional_images: z.array(z.string().min(1)).max(15).optional().describe("Optional additional reference images (mediaIds or workspace-relative paths)."),
           mask: z.string().min(1).optional().describe("Optional mask image (mediaId or workspace-relative path)."),
           model: z.string().optional().describe("Optional model ID; defaults to the configured/discovered image model."),
           size: z.string().optional().describe("Optional output pixel size such as 1024x1024."),
@@ -168,6 +181,7 @@ export function registerMediaTools(
           seed: z.number().int().optional().describe("Optional integer seed for reproducibility."),
           background: z.enum(["auto", "transparent", "opaque"]).optional().describe("Optional background mode."),
           output_format: z.enum(["png", "webp", "jpeg"]).optional().describe("Optional output image format."),
+          rebalance: REBALANCE_SCHEMA,
           save_to: z.string().optional().describe("Relative workspace path to save the edited image; will not overwrite existing files."),
           title: z.string().optional().describe("Optional short title for the canvas preview."),
         }),
@@ -179,15 +193,11 @@ export function registerMediaTools(
         if (refused) return refused;
 
         const allRefs = [input.image, ...(input.additional_images ?? [])];
-        const referenceMediaIds: string[] = [];
-        const workspaceImagePaths: string[] = [];
-        for (const ref of allRefs) {
-          if (isExistingMediaFile(mediaGen, ref)) referenceMediaIds.push(ref);
-          else workspaceImagePaths.push(ref);
-        }
-
+        const orderedWorkspaceImageRefs: MediaWorkspaceReferenceItem[] = allRefs.map((ref) =>
+          isExistingMediaFile(mediaGen, ref) ? { mediaId: ref } : { workspacePath: ref },
+        );
         const primaryIsMedia = isExistingMediaFile(mediaGen, input.image);
-        const referenceMediaId = primaryIsMedia ? referenceMediaIds.shift() : undefined;
+        const referenceMediaId = primaryIsMedia ? input.image : undefined;
         const maskMediaId = input.mask && isExistingMediaFile(mediaGen, input.mask) ? input.mask : undefined;
         const maskWorkspacePath = input.mask && !maskMediaId ? input.mask : undefined;
 
@@ -205,8 +215,8 @@ export function registerMediaTools(
               seed: input.seed,
               background: input.background,
               outputFormat: input.output_format,
+              rebalance: parseToolRebalance(input.rebalance),
               referenceMediaId,
-              referenceMediaIds: referenceMediaIds.length > 0 ? referenceMediaIds : undefined,
               maskMediaId,
               saveTo: input.save_to,
               title: input.title,
@@ -218,7 +228,7 @@ export function registerMediaTools(
             {
               workspace,
               conversation,
-              workspaceImagePaths: workspaceImagePaths.length > 0 ? workspaceImagePaths : undefined,
+              orderedWorkspaceImageRefs,
               maskWorkspacePath,
             },
           ),
@@ -238,6 +248,11 @@ export function registerMediaTools(
           model: z.string().optional().describe("Optional model ID; defaults to the configured/discovered video model."),
           input_image: z.string().min(1).optional().describe("Optional starting image (mediaId from generate_image/edit_image, or workspace-relative path) for image-to-video."),
           last_frame: z.string().min(1).optional().describe("Optional ending keyframe image (mediaId or workspace-relative path)."),
+          reference_images: z.array(z.string().min(1)).max(9).optional().describe("Optional reference images for ref2va models (mediaIds or workspace-relative paths). Cannot be combined with input_image or last_frame."),
+          reference_videos: z.array(z.string().min(1)).max(3).optional().describe("Optional reference videos for ref2va models (mediaIds or workspace-relative paths). Cannot be combined with input_image or last_frame."),
+          reference_audios: z.array(z.string().min(1)).max(3).optional().describe("Optional reference audio clips for ref2va models (mediaIds or workspace-relative paths). Cannot be combined with input_image or last_frame."),
+          guide_audio: z.string().min(1).optional().describe("Optional guide audio track (mediaId or workspace-relative path) for song-guided or lip-sync video models."),
+          guide_frame: z.number().int().optional().describe("Optional starting frame index for guide_audio. Negative values count from the end of the clip."),
           seconds: z.number().min(0.1).optional().describe("Video duration in seconds. Omit for the model's default or automatic duration."),
           size: z.string().optional().describe("Optional pixel size such as 1280x720."),
           aspect_ratio: z.string().optional().describe("Optional aspect ratio such as 16:9."),
@@ -246,7 +261,9 @@ export function registerMediaTools(
           negative_prompt: z.string().optional().describe("Optional negative prompt describing what to avoid."),
           seed: z.number().int().optional().describe("Optional integer seed for reproducibility."),
           decoder: z.string().optional().describe("Optional video decoder name."),
+          sampler: z.string().optional().describe("Optional sampler name for models that support multiple samplers."),
           latent_upscale: z.number().min(0.1).optional().describe("Optional latent upscale factor."),
+          upscale_refine_steps: z.number().int().min(1).optional().describe("Optional refinement step count when latent_upscale is greater than 1."),
           save_to: z.string().optional().describe("Relative workspace path to save the generated video; will not overwrite existing files."),
           resume: z.boolean().optional().describe("When true (default), Mirador messages you when generation finishes or fails. Set false to update only the canvas."),
           title: z.string().optional().describe("Optional short title for the canvas preview."),
@@ -258,17 +275,37 @@ export function registerMediaTools(
         const refused = refuseReadOnlySave(input.save_to, conversation);
         if (refused) return refused;
 
+        const hasKeyframes = Boolean(input.input_image || input.last_frame);
+        const hasRef2va = Boolean(
+          (input.reference_images?.length ?? 0) > 0 ||
+            (input.reference_videos?.length ?? 0) > 0 ||
+            (input.reference_audios?.length ?? 0) > 0,
+        );
+        if (hasKeyframes && hasRef2va) {
+          return toolError("Cannot mix keyframe images (input_image/last_frame) with reference media (ref2va).");
+        }
+
         const inputImageMediaId = input.input_image && isExistingMediaFile(mediaGen, input.input_image) ? input.input_image : undefined;
         const inputImageWorkspacePath = input.input_image && !inputImageMediaId ? input.input_image : undefined;
         const lastFrameMediaId = input.last_frame && isExistingMediaFile(mediaGen, input.last_frame) ? input.last_frame : undefined;
         const lastFrameWorkspacePath = input.last_frame && !lastFrameMediaId ? input.last_frame : undefined;
+
+        const toOrderedRefs = (refs: string[] | undefined): MediaWorkspaceReferenceItem[] | undefined =>
+          refs && refs.length > 0
+            ? refs.map((ref) => (isExistingMediaFile(mediaGen, ref) ? { mediaId: ref } : { workspacePath: ref }))
+            : undefined;
+        const orderedWorkspaceImageRefs = toOrderedRefs(input.reference_images);
+        const orderedWorkspaceVideoRefs = toOrderedRefs(input.reference_videos);
+        const orderedWorkspaceAudioRefs = toOrderedRefs(input.reference_audios);
+        const guideAudioMediaId = input.guide_audio && isExistingMediaFile(mediaGen, input.guide_audio) ? input.guide_audio : undefined;
+        const guideAudioWorkspacePath = input.guide_audio && !guideAudioMediaId ? input.guide_audio : undefined;
         const resume = input.resume ?? true;
 
         try {
           const gen = await mediaGen.startGeneration(
             {
               kind: "video",
-              mode: input.input_image || input.last_frame ? "i2v" : "t2v",
+              mode: hasKeyframes ? "i2v" : "t2v",
               prompt: input.prompt,
               model: input.model,
               size: input.size,
@@ -279,8 +316,12 @@ export function registerMediaTools(
               negativePrompt: input.negative_prompt,
               seed: input.seed,
               decoder: input.decoder,
+              sampler: input.sampler,
               latentUpscale: input.latent_upscale,
+              upscaleRefineSteps: input.upscale_refine_steps,
               referenceMediaId: inputImageMediaId,
+              guideAudioMediaId,
+              guideFrame: input.guide_frame,
               lastFrameMediaId,
               saveTo: input.save_to,
               title: input.title,
@@ -293,6 +334,10 @@ export function registerMediaTools(
               workspace,
               conversation,
               workspaceImagePaths: inputImageWorkspacePath ? [inputImageWorkspacePath] : undefined,
+              orderedWorkspaceImageRefs,
+              orderedWorkspaceVideoRefs,
+              orderedWorkspaceAudioRefs,
+              guideAudioWorkspacePath,
               lastFrameWorkspacePath,
             },
           );
