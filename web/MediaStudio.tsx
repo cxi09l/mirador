@@ -691,7 +691,9 @@ export function MediaStudio({
     }
     if (intent.referenceMediaId) {
       setReference({ mediaId: intent.referenceMediaId, uploadId: null, previewUrl: null });
-      setShowRefInTextMode(true);
+      setLastFrame(EMPTY_IMAGE_INPUT);
+      setMask(EMPTY_IMAGE_INPUT);
+      setShowRefInTextMode(intent.mode === "generate" || intent.mode === "t2v");
       setTimeout(() => promptRef.current?.focus(), 0);
     }
     if (intent.selectedGenerationId) {
@@ -802,6 +804,7 @@ export function MediaStudio({
 
   const switchMode = (next: MediaGenerationMode) => {
     if (next === mode) return;
+    if (next === "generate" || next === "t2v") setShowRefInTextMode(false);
     const prevKind = kindOfMode(mode);
     const nextKind = kindOfMode(next);
     setMode(next);
@@ -879,8 +882,10 @@ export function MediaStudio({
     }
     if (showNegativePrompt && negativePrompt.trim()) input.negativePrompt = negativePrompt.trim();
 
-    if (reference.mediaId) input.referenceMediaId = reference.mediaId;
-    else if (reference.uploadId) input.referenceUploadId = reference.uploadId;
+    if (showReferenceZone) {
+      if (reference.mediaId) input.referenceMediaId = reference.mediaId;
+      else if (reference.uploadId) input.referenceUploadId = reference.uploadId;
+    }
 
     if (showLastFrame) {
       if (lastFrame.mediaId) input.lastFrameMediaId = lastFrame.mediaId;
@@ -928,9 +933,12 @@ export function MediaStudio({
   };
 
   const handleReuse = (gen: MediaGeneration) => {
-    setMode(gen.mode);
+    const nextMode = gen.mode;
+    setMode(nextMode);
     setPrompt(gen.prompt);
     setNegativePrompt(gen.negativePrompt ?? "");
+    setLastFrame(EMPTY_IMAGE_INPUT);
+    setMask(EMPTY_IMAGE_INPUT);
     const known = (models?.models ?? []).some((m) => m.id === gen.model && m.kinds.includes(gen.kind));
     setModelValue(gen.model);
     setCustomModelMode(Boolean(gen.model) && !known);
@@ -966,7 +974,10 @@ export function MediaStudio({
     setSeed(gen.seed !== null ? String(gen.seed) : "");
     if (gen.sourceMediaId) {
       setReference({ mediaId: gen.sourceMediaId, uploadId: null, previewUrl: null });
-      setShowRefInTextMode(true);
+      setShowRefInTextMode(nextMode === "generate" || nextMode === "t2v");
+    } else {
+      setReference(EMPTY_IMAGE_INPUT);
+      setShowRefInTextMode(false);
     }
     promptRef.current?.focus();
   };
@@ -1349,13 +1360,17 @@ export function MediaStudio({
             onAnimate={(gen) => {
               setMode("i2v");
               setReference({ mediaId: gen.id, uploadId: null, previewUrl: null });
-              setShowRefInTextMode(true);
+              setLastFrame(EMPTY_IMAGE_INPUT);
+              setMask(EMPTY_IMAGE_INPUT);
+              setShowRefInTextMode(false);
               promptRef.current?.focus();
             }}
             onEdit={(gen) => {
               setMode("edit");
               setReference({ mediaId: gen.id, uploadId: null, previewUrl: null });
-              setShowRefInTextMode(true);
+              setLastFrame(EMPTY_IMAGE_INPUT);
+              setMask(EMPTY_IMAGE_INPUT);
+              setShowRefInTextMode(false);
               promptRef.current?.focus();
             }}
             onReuse={handleReuse}

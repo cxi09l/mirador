@@ -691,4 +691,76 @@ test.describe.serial("Media generation workflows", () => {
     expect(editOptions.some((text) => text.includes("imagen-3.0-generate-002"))).toBe(false);
     errors.assertNone();
   });
+
+  test("hidden references are never sent during generation or settings reuse", async ({ page }) => {
+    test.setTimeout(180_000);
+    const errors = watchErrors(page);
+    await signIn(page, host);
+    await page.goto(conversationUrl);
+    radianceRequests.length = 0;
+    radianceHasVideo = true;
+
+    const settings = await openSettings(page, "Media");
+    await settings.getByRole("radiogroup", { name: "Provider", exact: true }).getByRole("radio", { name: /OpenAI-compatible/ }).click();
+    await settings.locator("#media-primary-url").fill(serverOrigin(radianceServer));
+    const separateVideo = settings.getByRole("checkbox", { name: /Use a separate server for video/ });
+    if (await separateVideo.isChecked()) await separateVideo.uncheck();
+    await settings.getByRole("button", { name: "Test & discover models" }).click();
+    await expect(settings.locator(".media-settings-models").getByText("qwen-image-2.1")).toBeVisible();
+    await settings.getByRole("button", { name: "Save", exact: true }).click();
+    await expect(settings.getByRole("status")).toHaveText("Saved.");
+    await settings.getByRole("button", { name: "Close" }).click();
+
+    const canvas = page.locator(".canvas-panel:visible");
+    const mediaTab = canvas.getByRole("button", { name: "Media", exact: true });
+    await expect(mediaTab).toBeVisible();
+    const studio = canvas.locator(".media-studio");
+    if (!(await studio.isVisible().catch(() => false))) await mediaTab.click();
+    await expect(studio).toBeVisible();
+    await studio.getByRole("tab", { name: "Generate", exact: true }).click();
+
+    const imageRequests = () =>
+      radianceRequests.filter(
+        (request) => request.method === "POST" && (request.path === "/v1/images/generations" || request.path === "/v1/images/edits"),
+      );
+    const generate = async (prompt: string) => {
+      const before = imageRequests().length;
+      await studio.locator(".media-studio-prompt").fill(prompt);
+      await studio.getByRole("button", { name: "Generate", exact: true }).click();
+      await expect.poll(() => imageRequests().length).toBe(before + 1);
+      await expect(studio.locator(".media-studio-stage-card")).toHaveAttribute("data-media-state", "ready", { timeout: 20_000 });
+      return imageRequests().at(-1)!;
+    };
+    const expectNoReference = (request: (typeof radianceRequests)[number]) => {
+      expect(request.path).toBe("/v1/images/generations");
+      expect(request.body).not.toHaveProperty("image");
+      expect(request.body).not.toHaveProperty("images");
+      expect(request.body).not.toHaveProperty("input_reference");
+      expect(request.body).not.toHaveProperty("first_frame");
+      expect(request.body).not.toHaveProperty("last_frame");
+      expect(request.body).not.toHaveProperty("mask");
+    };
+
+    await generate("reference source");
+    await studio.getByRole("tab", { name: "Edit", exact: true }).click();
+    await studio.locator(".media-studio-dropzone").first().getByRole("button", { name: "Pick from gallery" }).click();
+    await studio.locator(".media-studio-picker-tile[title='reference source']").last().click();
+    await expect(studio.locator(".media-studio-dropzone img.media-studio-ref-thumb").first()).toBeVisible();
+    await studio.getByRole("tab", { name: "Generate", exact: true }).click();
+    await expect(studio.locator(".media-studio-refs")).toHaveCount(0);
+    expectNoReference(await generate("hidden after mode switch"));
+
+    await studio.getByRole("button", { name: "Add reference image", exact: true }).click();
+    await expect(studio.locator(".media-studio-refs")).toBeVisible();
+    await studio.getByRole("button", { name: "Hide reference image", exact: true }).click();
+    await expect(studio.locator(".media-studio-refs")).toHaveCount(0);
+    expectNoReference(await generate("hidden after toggle"));
+
+    await studio.getByRole("button", { name: "Add reference image", exact: true }).click();
+    await studio.locator(".media-studio-tile[title='hidden after mode switch']").first().click();
+    await studio.locator(".media-studio-stage-card").getByRole("button", { name: "Reuse settings", exact: true }).click();
+    await expect(studio.locator(".media-studio-refs")).toHaveCount(0);
+    expectNoReference(await generate("hidden after reuse"));
+    errors.assertNone();
+  });
 });
