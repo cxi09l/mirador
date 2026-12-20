@@ -10,6 +10,8 @@ import {
   mediaFilenameSlug,
   mediaGenSettingsProblem,
   mediaGenSettingsWithoutKeys,
+  mediaImageEditAvailable,
+  mediaImageToVideoAvailable,
   mediaProviderBaseUrl,
   modelsForMediaKind,
   parseMediaSlashArgs,
@@ -177,6 +179,46 @@ describe("media-gen configuration helpers", () => {
     expect(activeMediaEndpointSource(videoOnly, "video")).toBe("video");
     expect(modelsForMediaKind(videoOnly, snapshot, "image")).toEqual([]);
     expect(modelsForMediaKind(videoOnly, snapshot, "video").map((entry) => entry.id)).toEqual(["video-model"]);
+  });
+
+  test("mediaImageEditAvailable follows the configured image server and its shared image models", () => {
+    const settings: MediaGenSettings = {
+      server: { provider: "openai", url: "http://127.0.0.1:8000", apiKey: "" },
+      videoServer: { provider: "openai", url: "http://127.0.0.1:8001", apiKey: "" },
+      defaultImageModel: "",
+      defaultVideoModel: "",
+    };
+    const snapshotWith = (capabilities: DiscoveredMediaModel["capabilities"]): MediaModelsSnapshot => ({
+      models: [
+        { id: "shared-image", provider: "openai", source: "shared", kinds: ["image"], capabilities },
+        { id: "video-image", provider: "openai", source: "video", kinds: ["image"], capabilities: { imageEdit: true } },
+      ],
+      fetchedAt: 1,
+      error: null,
+    });
+
+    expect(mediaImageEditAvailable(settings, null)).toBe(true);
+    expect(mediaImageEditAvailable({ ...settings, server: null }, snapshotWith({ imageEdit: true }))).toBe(false);
+    expect(mediaImageEditAvailable(settings, snapshotWith({ imageEdit: false }))).toBe(false);
+    expect(mediaImageEditAvailable(settings, snapshotWith({ imageEdit: true }))).toBe(true);
+
+    const videoSnapshotWith = (
+      sharedCapabilities: DiscoveredMediaModel["capabilities"],
+      videoCapabilities: DiscoveredMediaModel["capabilities"],
+    ): MediaModelsSnapshot => ({
+      models: [
+        { id: "shared-video", provider: "openai", source: "shared", kinds: ["video"], capabilities: sharedCapabilities },
+        { id: "video-model", provider: "openai", source: "video", kinds: ["video"], capabilities: videoCapabilities },
+      ],
+      fetchedAt: 1,
+      error: null,
+    });
+    expect(mediaImageToVideoAvailable(settings, null)).toBe(true);
+    expect(mediaImageToVideoAvailable({ ...settings, server: null, videoServer: null }, videoSnapshotWith({}, {}))).toBe(false);
+    expect(mediaImageToVideoAvailable(settings, videoSnapshotWith({ videoImageCond: true }, { videoImageCond: true }))).toBe(true);
+    expect(mediaImageToVideoAvailable(settings, videoSnapshotWith({ videoImageCond: true }, { videoImageCond: false }))).toBe(false);
+    expect(mediaImageToVideoAvailable({ ...settings, videoServer: null }, videoSnapshotWith({ videoImageCond: false }, { videoImageCond: true }))).toBe(false);
+    expect(mediaImageToVideoAvailable({ ...settings, videoServer: null }, videoSnapshotWith({ videoImageCond: true }, { videoImageCond: false }))).toBe(true);
   });
 });
 

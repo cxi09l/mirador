@@ -4,6 +4,9 @@ import {
   isMediaGenConfigured,
   isMediaProviderConfigured,
   mediaFilenameSlug,
+  mediaImageEditAvailable,
+  mediaImageToVideoAvailable,
+  modelsForMediaKind,
   type DiscoveredMediaModel,
   type MediaGenerateInput,
   type MediaGeneration,
@@ -287,6 +290,7 @@ function StageViewer({
   onReuse,
   onDeleted,
   canEditImage,
+  canAnimateImage,
 }: {
   generation: MediaGeneration;
   livePreview?: string;
@@ -297,6 +301,7 @@ function StageViewer({
   onReuse: (gen: MediaGeneration) => void;
   onDeleted: (id: string) => void;
   canEditImage: boolean;
+  canAnimateImage: boolean;
 }) {
   const mediaWords = t.canvas.media;
   const videoRef = useRef<HTMLVideoElement>(null);
@@ -541,9 +546,11 @@ function StageViewer({
           )}
           {generation.state === "ready" && generation.kind === "image" && (
             <>
-              <button type="button" className="media-canvas-btn" onClick={() => onAnimate(generation)}>
-                {mediaWords.animateToVideo}
-              </button>
+              {canAnimateImage && (
+                <button type="button" className="media-canvas-btn" onClick={() => onAnimate(generation)}>
+                  {mediaWords.animateToVideo}
+                </button>
+              )}
               {canEditImage && (
                 <button type="button" className="media-canvas-btn" onClick={() => onEdit(generation)}>
                   {mediaWords.editImage}
@@ -687,40 +694,30 @@ export function MediaStudio({
     if (!intent || metStudioIntents.has(intent)) return;
     metStudioIntents.add(intent);
     if (intent.mode) {
-      setMode(intent.mode);
+      switchMode(intent.mode);
       setComposerError(null);
     }
     if (intent.referenceMediaId) {
+      const nextMode = intent.mode ?? mode;
       setReference({ mediaId: intent.referenceMediaId, uploadId: null, previewUrl: null });
       setLastFrame(EMPTY_IMAGE_INPUT);
       setMask(EMPTY_IMAGE_INPUT);
-      setShowRefInTextMode(intent.mode === "generate" || intent.mode === "t2v");
+      setShowRefInTextMode(nextMode === "generate" || nextMode === "t2v");
       setTimeout(() => promptRef.current?.focus(), 0);
     }
     if (intent.selectedGenerationId) {
       setSelectedId(intent.selectedGenerationId);
     }
-  }, [intent]);
+  }, [intent, mode]);
 
-  useEffect(() => {
-    if (!imageAvailable && kind === "image") setMode("t2v");
-  }, [imageAvailable, kind]);
-
-  const endpointSource = activeMediaEndpointSource(settings, kind);
-  const sourceModelsForKind = useMemo(
-    () => (models?.models ?? []).filter((model) => model.source === endpointSource && model.kinds.includes(kind)),
-    [models, kind, endpointSource],
-  );
+  const sourceModelsForKind = useMemo(() => modelsForMediaKind(settings, models, kind), [settings, models, kind]);
   const modelsForKind = useMemo(() => {
     if (mode === "edit") return sourceModelsForKind.filter((model) => model.capabilities.imageEdit !== false);
     if (mode === "i2v") return sourceModelsForKind.filter((model) => model.capabilities.videoImageCond !== false);
     return sourceModelsForKind;
   }, [mode, sourceModelsForKind]);
-  const sourceImageModels = useMemo(
-    () => (models?.models ?? []).filter((model) => model.source === "shared" && model.kinds.includes("image")),
-    [models],
-  );
-  const editTabDisabled = !customModelMode && sourceImageModels.length > 0 && sourceImageModels.every((model) => model.capabilities.imageEdit === false);
+  const editTabDisabled = !(kind === "image" && customModelMode) && !mediaImageEditAvailable(settings, models);
+  const i2vTabDisabled = !(kind === "video" && customModelMode) && !mediaImageToVideoAvailable(settings, models);
 
   useEffect(() => {
     if (!customModelMode && modelValue.trim() !== "" && !modelsForKind.some((model) => model.id === modelValue)) {
@@ -728,12 +725,32 @@ export function MediaStudio({
     }
   }, [customModelMode, modelValue, modelsForKind]);
 
-  const configuredDefaultModel = kind === "video" ? settings.defaultVideoModel : settings.defaultImageModel;
+  useEffect(() => {
+    if (!imageAvailable && kind === "image") {
+      switchMode("t2v");
+    } else if (mode === "edit" && editTabDisabled) {
+      switchMode("generate");
+    } else if (mode === "i2v" && i2vTabDisabled) {
+      switchMode("t2v");
+    }
+  }, [imageAvailable, kind, mode, editTabDisabled, i2vTabDisabled]);
+
+  const configuredDefaultModel = (kind === "video" ? settings.defaultVideoModel : settings.defaultImageModel).trim();
+  const needsReference = mode === "edit" || mode === "i2v";
   const activeModelObj = useMemo(() => {
-    const id = modelValue.trim() || configuredDefaultModel.trim();
-    if (id) return modelsForKind.find((m) => m.id === id) ?? null;
+    const requested = modelValue.trim();
+    if (requested) return sourceModelsForKind.find((model) => model.id === requested) ?? null;
+    const defaultModel = configuredDefaultModel ? sourceModelsForKind.find((model) => model.id === configuredDefaultModel) : undefined;
+    if (needsReference) {
+      if (configuredDefaultModel) {
+        if (!defaultModel) return null;
+        if (modelsForKind.some((model) => model.id === configuredDefaultModel)) return defaultModel;
+      }
+      return modelsForKind[0] ?? defaultModel ?? sourceModelsForKind[0] ?? null;
+    }
+    if (configuredDefaultModel) return modelsForKind.find((model) => model.id === configuredDefaultModel) ?? null;
     return modelsForKind[0] ?? null;
-  }, [modelsForKind, modelValue, configuredDefaultModel]);
+  }, [modelsForKind, sourceModelsForKind, modelValue, configuredDefaultModel, needsReference]);
 
   const effectiveProvider =
     activeModelObj?.provider ??
@@ -773,7 +790,7 @@ export function MediaStudio({
     [generations, selectedId],
   );
 
-  const showReferenceZone = mode === "edit" || mode === "i2v" || showRefInTextMode;
+  const showReferenceZone = mode === "edit" || mode === "i2v" || (showRefInTextMode && canAddReferenceInTextMode);
   const showLastFrame = mode === "i2v" && Boolean(activeModelObj?.capabilities.videoKeyframes);
   const showMask = mode === "edit" && Boolean(activeModelObj?.capabilities.imageEditMask);
   const showBackground = kind === "image" && (Boolean(activeModelObj?.capabilities.imageTransparent) || effectiveProvider === "openai");
@@ -816,6 +833,7 @@ export function MediaStudio({
       setSize("");
       setCustomSizeMode(false);
       setAspectRatio("");
+      setBackground("auto");
     }
   };
 
@@ -934,16 +952,43 @@ export function MediaStudio({
   };
 
   const handleReuse = (gen: MediaGeneration) => {
-    const nextMode = gen.mode;
+    const nextMode: MediaGenerationMode = gen.kind === "image" && !imageAvailable ? "t2v" : gen.mode;
+    const sameKind = kindOfMode(nextMode) === gen.kind;
     setMode(nextMode);
     setPrompt(gen.prompt);
     setNegativePrompt(gen.negativePrompt ?? "");
     setLastFrame(EMPTY_IMAGE_INPUT);
     setMask(EMPTY_IMAGE_INPUT);
-    const known = (models?.models ?? []).some((m) => m.id === gen.model && m.kinds.includes(gen.kind));
-    setModelValue(gen.model);
-    setCustomModelMode(Boolean(gen.model) && !known);
-    if (gen.kind === "image") {
+    if (sameKind) {
+      const discovered = modelsForMediaKind(settings, models, gen.kind).find((model) => model.id === gen.model);
+      const capable =
+        discovered !== undefined &&
+        (nextMode === "edit"
+          ? discovered.capabilities.imageEdit !== false
+          : nextMode === "i2v"
+            ? discovered.capabilities.videoImageCond !== false
+            : true);
+      const source = activeMediaEndpointSource(settings, gen.kind);
+      const activeProvider = source === "video" ? settings.videoServer?.provider : source === "shared" ? settings.server?.provider : null;
+      if (discovered !== undefined) {
+        setModelValue(capable ? gen.model : "");
+        setCustomModelMode(false);
+      } else if (gen.model !== "" && activeProvider === gen.provider) {
+        setModelValue(gen.model);
+        setCustomModelMode(true);
+      } else {
+        setModelValue("");
+        setCustomModelMode(false);
+      }
+    } else {
+      setModelValue("");
+      setCustomModelMode(false);
+      setAspectRatio("");
+      setSize("");
+      setCustomSizeMode(false);
+      setBackground("auto");
+    }
+    if (sameKind && gen.kind === "image") {
       if (gen.aspectRatio) setAspectRatio(gen.aspectRatio);
       if (gen.size) {
         setSize(gen.size);
@@ -953,7 +998,7 @@ export function MediaStudio({
         setCustomSizeMode(false);
       }
       setBackground(gen.background ?? "auto");
-    } else {
+    } else if (sameKind) {
       const targetSize = gen.size ?? gen.aspectRatio ?? "";
       setSize(targetSize);
       setCustomSizeMode(Boolean(targetSize) && !(VIDEO_SIZE_PRESETS as readonly string[]).includes(targetSize));
@@ -1033,6 +1078,7 @@ export function MediaStudio({
                 role="tab"
                 aria-selected={mode === each}
                 className={mode === each ? "active" : undefined}
+                disabled={each === "i2v" && i2vTabDisabled}
                 onClick={() => switchMode(each)}
               >
                 {words.modes[each]}
@@ -1359,7 +1405,7 @@ export function MediaStudio({
             conversationId={conversationId}
             workspaceId={workspaceId}
             onAnimate={(gen) => {
-              setMode("i2v");
+              switchMode("i2v");
               setReference({ mediaId: gen.id, uploadId: null, previewUrl: null });
               setLastFrame(EMPTY_IMAGE_INPUT);
               setMask(EMPTY_IMAGE_INPUT);
@@ -1367,7 +1413,7 @@ export function MediaStudio({
               promptRef.current?.focus();
             }}
             onEdit={(gen) => {
-              setMode("edit");
+              switchMode("edit");
               setReference({ mediaId: gen.id, uploadId: null, previewUrl: null });
               setLastFrame(EMPTY_IMAGE_INPUT);
               setMask(EMPTY_IMAGE_INPUT);
@@ -1375,7 +1421,8 @@ export function MediaStudio({
               promptRef.current?.focus();
             }}
             onReuse={handleReuse}
-            canEditImage={imageAvailable}
+            canEditImage={imageAvailable && !editTabDisabled}
+            canAnimateImage={!i2vTabDisabled}
             onDeleted={(id) => {
               if (selectedId === id) setSelectedId(null);
             }}

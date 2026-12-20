@@ -994,8 +994,9 @@ export class MediaGenService {
     });
 
     completed = await this.maybeAutoSaveToWorkspace(completed);
-    this.notifyVideoFinished(completed);
-    return completed;
+    const persisted = this.store.findMediaGeneration(completed.id);
+    if (persisted) this.notifyVideoFinished(persisted);
+    return persisted ?? completed;
   }
 
   private async maybeAutoSaveToWorkspace(gen: MediaGeneration): Promise<MediaGeneration> {

@@ -57,6 +57,8 @@ export function MediaCanvasView({
   conversationId,
   workspaceId,
   readOnly = false,
+  canEditImage = true,
+  canAnimateImage = true,
   onOpenInStudio,
 }: {
   item: MediaCanvasItem;
@@ -64,6 +66,8 @@ export function MediaCanvasView({
   conversationId?: string;
   workspaceId?: string;
   readOnly?: boolean;
+  canEditImage?: boolean;
+  canAnimateImage?: boolean;
   onOpenInStudio?: (generation: MediaGeneration, mode?: MediaGenerationMode) => void;
 }) {
   const words = t.canvas.media;
@@ -297,12 +301,16 @@ export function MediaCanvasView({
             )}
             {gen.kind === "image" && onOpenInStudio && (
               <>
-                <button type="button" className="media-canvas-btn" onClick={() => onOpenInStudio(gen, "i2v")}>
-                  {words.animateToVideo}
-                </button>
-                <button type="button" className="media-canvas-btn" onClick={() => onOpenInStudio(gen, "edit")}>
-                  {words.editImage}
-                </button>
+                {canAnimateImage && (
+                  <button type="button" className="media-canvas-btn" onClick={() => onOpenInStudio(gen, "i2v")}>
+                    {words.animateToVideo}
+                  </button>
+                )}
+                {canEditImage && (
+                  <button type="button" className="media-canvas-btn" onClick={() => onOpenInStudio(gen, "edit")}>
+                    {words.editImage}
+                  </button>
+                )}
               </>
             )}
             {workspaceId && !readOnly && (

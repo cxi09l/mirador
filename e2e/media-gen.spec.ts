@@ -62,6 +62,7 @@ async function expectImageLoaded(image: Locator) {
 const host = new TestHost();
 
 let radianceHasVideo = false;
+let radianceVideoImageCond = true;
 let radianceVideoCounter = 0;
 const radianceVideoPolls = new Map<string, number>();
 const radianceRequests: { method: string; path: string; body?: unknown }[] = [];
@@ -93,7 +94,7 @@ const radianceServer = createServer(async (request, response) => {
         id: "ltx-2.5",
         capabilities: {
           video_generation: true,
-          video_image_cond: true,
+          video_image_cond: radianceVideoImageCond,
           video_keyframes: true,
           video_guide_audio: true,
           video_default_size: "1280x704",
@@ -436,6 +437,27 @@ test.describe.serial("Media generation workflows", () => {
     await page.locator(".pasted-images:visible button.icon").first().click();
     await composer.fill("");
 
+    radianceVideoImageCond = false;
+    await studio.getByRole("button", { name: "Refresh" }).click();
+    await expect(studio.getByRole("button", { name: "Refresh" })).toBeEnabled();
+    await expect(studio.getByRole("tab", { name: "Image to video" })).toBeDisabled();
+    await expect(studio.getByRole("tab", { name: "Text to video" })).toHaveAttribute("aria-selected", "true");
+
+    await studio.locator(".media-studio-stage-card").getByRole("button", { name: "Reuse settings", exact: true }).click();
+    await expect(studio.getByRole("tab", { name: "Image to video" })).toBeDisabled();
+    await expect(studio.getByRole("tab", { name: "Text to video" })).toHaveAttribute("aria-selected", "true");
+    await expect(studio.locator(".media-studio-model-row select").first()).toHaveValue("");
+    await expect(studio.locator(".media-studio-custom-input")).toHaveCount(0);
+
+    await studio.locator(".media-studio-tile[title='A sunset lighthouse']").first().click();
+    await expect(stage.getByRole("button", { name: "Animate to video", exact: true })).toHaveCount(0);
+
+    radianceVideoImageCond = true;
+    await studio.getByRole("button", { name: "Refresh" }).click();
+    await expect(studio.getByRole("button", { name: "Refresh" })).toBeEnabled();
+    await expect(studio.getByRole("tab", { name: "Image to video" })).toBeEnabled();
+    await expect(stage.getByRole("button", { name: "Animate to video", exact: true })).toHaveCount(1);
+
     errors.assertNone();
   });
 
@@ -635,6 +657,18 @@ test.describe.serial("Media generation workflows", () => {
 
     await videoOnlyStudio.locator(".media-studio-tile[title='primary image']").first().click();
     await expect(videoOnlyStudio.locator(".media-studio-stage-card").getByRole("button", { name: "Edit image", exact: true })).toHaveCount(0);
+
+    await videoOnlyStudio.locator(".media-studio-stage-card").getByRole("button", { name: "Reuse settings", exact: true }).click();
+    await expect(videoOnlyStudio.getByRole("tab", { name: "Text to video", exact: true })).toHaveAttribute("aria-selected", "true");
+    await expect(videoOnlyStudio.locator(".media-studio-model-row select").first()).toHaveValue("");
+    await expect(videoOnlyStudio.locator(".media-studio-custom-input")).toHaveCount(0);
+    await expect(videoOnlyStudio.locator(".media-studio-prompt")).toHaveValue("primary image");
+    const videoPostsBeforeReuse = geminiRequests.filter((request) => request.method === "POST" && request.path.endsWith(":predictLongRunning")).length;
+    await videoOnlyStudio.getByRole("button", { name: "Generate", exact: true }).click();
+    await expect
+      .poll(() => geminiRequests.filter((request) => request.method === "POST" && request.path.endsWith(":predictLongRunning")).length)
+      .toBe(videoPostsBeforeReuse + 1);
+    await expect(videoOnlyStudio.locator(".media-studio-stage-card")).toHaveAttribute("data-media-state", "ready", { timeout: 25_000 });
     errors.assertNone();
   });
 
@@ -654,9 +688,23 @@ test.describe.serial("Media generation workflows", () => {
     await settings.getByRole("button", { name: "Test & discover models" }).click();
     await expect(settings.locator(".media-settings-models").getByText("imagen-3.0-generate-002")).toBeVisible();
     await expect(settings.locator(".media-settings-models").getByText("gemini-2.5-flash-image")).toHaveCount(0);
+    await settings
+      .locator(".media-settings-defaults-grid .media-settings-field")
+      .filter({ hasText: "Default image model" })
+      .locator("select")
+      .selectOption("imagen-3.0-generate-002");
     await settings.getByRole("button", { name: "Save", exact: true }).click();
     await expect(settings.getByRole("status")).toHaveText("Saved.");
     await settings.getByRole("button", { name: "Close" }).click();
+
+    const composer = page.locator(".composer:visible textarea");
+    await composer.fill("/image imagen slash");
+    await composer.press("Enter");
+    const canvasMedia = page.locator(".canvas-panel:visible .media-canvas-view");
+    await expect(canvasMedia).toBeVisible({ timeout: 20_000 });
+    await expect(canvasMedia).toHaveAttribute("data-media-state", "ready", { timeout: 20_000 });
+    await expect(canvasMedia.getByRole("button", { name: "Edit image", exact: true })).toHaveCount(0);
+    await expect(canvasMedia.getByRole("button", { name: "Animate to video", exact: true })).toHaveCount(1);
 
     const canvas = page.locator(".canvas-panel:visible");
     const mediaTab = canvas.getByRole("button", { name: "Media", exact: true });
@@ -675,6 +723,12 @@ test.describe.serial("Media generation workflows", () => {
     await expect(params.getByText(/Guidance/)).toHaveCount(0);
     await expect(params.getByText("Output format", { exact: true })).toHaveCount(0);
 
+    const stage = studio.locator(".media-studio-stage-card");
+    await studio.locator(".media-studio-prompt").fill("imagen only image");
+    await studio.getByRole("button", { name: "Generate", exact: true }).click();
+    await expect(stage).toHaveAttribute("data-media-state", "ready", { timeout: 20_000 });
+    await expect(stage.getByRole("button", { name: "Edit image", exact: true })).toHaveCount(0);
+
     geminiIncludeNativeImage = true;
     await studio.getByRole("button", { name: "Refresh", exact: true }).click();
     await expect(studio.locator(".media-studio-model-row select option", { hasText: "gemini-2.5-flash-image" })).toHaveCount(1);
@@ -685,10 +739,38 @@ test.describe.serial("Media generation workflows", () => {
     await expect(params.getByText("Output format", { exact: true })).toHaveCount(0);
     await expect(params.getByText("Negative prompt", { exact: true })).toHaveCount(0);
 
+    await studio.getByRole("button", { name: "Add reference image", exact: true }).click();
+    await expect(studio.locator(".media-studio-refs")).toBeVisible();
+    await studio.locator(".media-studio-dropzone").first().getByRole("button", { name: "Pick from gallery" }).click();
+    await studio.locator(".media-studio-picker-tile[title='imagen only image']").last().click();
+    await expect(studio.locator(".media-studio-dropzone img.media-studio-ref-thumb").first()).toBeVisible();
+    await modelSelect.selectOption("imagen-3.0-generate-002");
+    await expect(studio.locator(".media-studio-refs")).toHaveCount(0);
+    await expect(studio.getByRole("button", { name: "Hide reference image", exact: true })).toHaveCount(0);
+
+    await modelSelect.selectOption("");
     await studio.getByRole("tab", { name: "Edit", exact: true }).click();
+    await expect(studio.locator(".media-settings-pills").getByText("Edit", { exact: true })).toBeVisible();
     const editOptions = await modelSelect.locator("option").allTextContents();
     expect(editOptions.some((text) => text.includes("gemini-2.5-flash-image"))).toBe(true);
     expect(editOptions.some((text) => text.includes("imagen-3.0-generate-002"))).toBe(false);
+
+    await expect(stage.getByRole("button", { name: "Edit image", exact: true })).toHaveCount(1);
+    geminiIncludeNativeImage = false;
+    await studio.getByRole("button", { name: "Refresh", exact: true }).click();
+    await expect(studio.getByRole("tab", { name: "Edit", exact: true })).toBeDisabled();
+    await expect(studio.getByRole("tab", { name: "Generate", exact: true })).toHaveAttribute("aria-selected", "true");
+    await expect(stage.getByRole("button", { name: "Edit image", exact: true })).toHaveCount(0);
+
+    const restoreSettings = await openSettings(page, "Media");
+    await restoreSettings
+      .locator(".media-settings-defaults-grid .media-settings-field")
+      .filter({ hasText: "Default image model" })
+      .locator("select")
+      .selectOption("");
+    await restoreSettings.getByRole("button", { name: "Save", exact: true }).click();
+    await expect(restoreSettings.getByRole("status")).toHaveText("Saved.");
+    await restoreSettings.getByRole("button", { name: "Close" }).click();
     errors.assertNone();
   });
 

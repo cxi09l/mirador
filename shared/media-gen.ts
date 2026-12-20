@@ -173,6 +173,24 @@ export function modelsForMediaKind(
   return snapshot.models.filter((model) => model.source === source && model.kinds.includes(kind));
 }
 
+export function mediaImageEditAvailable(
+  settings: MediaGenSettings,
+  snapshot: MediaModelsSnapshot | null | undefined,
+): boolean {
+  if (!isMediaProviderConfigured(settings.server)) return false;
+  const models = modelsForMediaKind(settings, snapshot, "image");
+  return models.length === 0 || models.some((model) => model.capabilities.imageEdit !== false);
+}
+
+export function mediaImageToVideoAvailable(
+  settings: MediaGenSettings,
+  snapshot: MediaModelsSnapshot | null | undefined,
+): boolean {
+  if (!activeMediaEndpointSource(settings, "video")) return false;
+  const models = modelsForMediaKind(settings, snapshot, "video");
+  return models.length === 0 || models.some((model) => model.capabilities.videoImageCond !== false);
+}
+
 export type MediaGenerationCaller = "studio" | "agent" | "slash";
 
 export interface MediaGeneration {

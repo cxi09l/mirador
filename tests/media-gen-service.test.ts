@@ -802,6 +802,56 @@ describe("MediaGenService generation & lifecycle", () => {
     expectNoMediaFiles(service, dataDir, started.id);
   });
 
+  test("a video deleted during auto-save is not announced as finished", async () => {
+    const server = serve(async (req) => {
+      const url = new URL(req.url);
+      if (req.method === "POST" && url.pathname === "/v1/videos") {
+        return Response.json({ id: "vid_auto_save_delete", status: "queued", progress: 0 });
+      }
+      if (req.method === "GET" && url.pathname === "/v1/videos/vid_auto_save_delete") {
+        return Response.json({ id: "vid_auto_save_delete", status: "completed", progress: 100 });
+      }
+      if (req.method === "GET" && url.pathname === "/v1/videos/vid_auto_save_delete/content") {
+        if (url.searchParams.get("variant") === "thumbnail") {
+          return new Response(WEBP_BYTES, { headers: { "Content-Type": "image/webp" } });
+        }
+        return new Response(MP4_BYTES, { headers: { "Content-Type": "video/mp4" } });
+      }
+      return new Response("not found", { status: 404 });
+    });
+
+    const woken: string[] = [];
+    const { service, store, dataDir, workspace, conversation, hub } = setupEnv({ onVideoFinished: (id) => woken.push(id) });
+    service.saveSettings({
+      server: { provider: "openai", url: `http://127.0.0.1:${server.port}`, apiKey: "" },
+      videoServer: null,
+      defaultImageModel: "",
+      defaultVideoModel: "ltx-2.5",
+    });
+    let deleted = false;
+    const broadcast = hub.broadcast.bind(hub);
+    hub.broadcast = (message) => {
+      broadcast(message);
+      if (!deleted && message.type === "media.update" && message.generation.state === "ready") {
+        deleted = true;
+        void service.delete(message.generation.id);
+      }
+    };
+    const started = await service.startGeneration({
+      kind: "video",
+      prompt: "delete during auto save",
+      conversationId: conversation.id,
+      workspaceId: workspace.id,
+      saveTo: "saved.mp4",
+      resume: true,
+    });
+    await service.awaitGeneration(started.id, 5000);
+
+    expect(store.findMediaGeneration(started.id)).toBeNull();
+    expect(woken).toEqual([]);
+    expectNoMediaFiles(service, dataDir, started.id);
+  });
+
   test("cancel during Gemini video download stays cancelled without files", async () => {
     let releaseDownload!: () => void;
     let markDownloadStarted!: () => void;
