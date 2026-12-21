@@ -3263,7 +3263,21 @@ button.icon.header-icon svg {
   white-space: nowrap;
 }
 
-.conversation-plugin-reset {
+.conversation-plugin-follows-row,
+.conversation-plugin-panel-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 12px;
+}
+
+.conversation-plugin-follows-row {
+  align-items: baseline;
+  justify-content: space-between;
+  margin: -4px 0 10px;
+}
+
+.conversation-plugin-reset,
+.conversation-plugin-save-default {
   flex: none;
   font-size: calc(11.5px * var(--font-scale));
 }
@@ -3402,7 +3416,7 @@ button.icon.header-icon svg {
 }
 
 .conversation-plugin-follows {
-  margin: -4px 0 10px;
+  margin: 0;
   color: var(--muted);
   font-size: calc(11.5px * var(--font-scale));
 }

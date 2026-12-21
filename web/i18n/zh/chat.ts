@@ -34,6 +34,7 @@ export const chat: Messages["chat"] = {
     plugins: "插件",
     backToSettings: "返回设置",
     resetToProfile: "恢复为配置默认值",
+    saveAsDefault: "保存为默认值",
     overriddenCount: (count) => `已覆盖 ${count} 项`,
     closePluginSettings: "关闭插件设置",
     pluginSettingsOf: (plugin) => `${plugin} 设置`,

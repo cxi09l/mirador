@@ -2950,6 +2950,14 @@ export class ConversationService {
     this.save({ ...this.get(conversationId), askMode });
   }
 
+  /** Drops all of the conversation's own choices for the plugin, so it follows its profile for each. */
+  followProfileForPlugin(conversationId: string, plugin: string) {
+    const conversation = this.get(conversationId);
+    if (!conversation.pluginSettings?.[plugin]) return;
+    const { [plugin]: _plugin, ...otherPlugins } = conversation.pluginSettings;
+    this.save({ ...conversation, pluginSettings: Object.keys(otherPlugins).length > 0 ? otherPlugins : undefined });
+  }
+
   /** Null follows the profile again. */
   setPluginSetting(conversationId: string, plugin: string, setting: string, value: string | null, legacyId?: string) {
     const conversation = this.get(conversationId);

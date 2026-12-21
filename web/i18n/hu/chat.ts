@@ -34,6 +34,7 @@ export const chat: Messages["chat"] = {
     plugins: "Bővítmények",
     backToSettings: "Vissza a beállításokhoz",
     resetToProfile: "Vissza a profilra",
+    saveAsDefault: "Mentés alapértelmezettként",
     overriddenCount: (count) => `${count} felülírva`,
     closePluginSettings: "Bővítmény beállításainak bezárása",
     pluginSettingsOf: (plugin) => `Bővítmény beállításai: ${plugin}`,

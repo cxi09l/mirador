@@ -1195,6 +1195,31 @@ export const conversationSettingValue = (
   (isChoiceSetting(setting) ? storedSettingValue(conversation?.pluginSettings?.[plugin], setting) : undefined) ??
   settingValueFollowingProfile(conversation, profile, plugin, setting, settingsOfPlugin);
 
+/**
+ * The profile with the conversation's own choices for one plugin made its own, so the conversation keeps what it has
+ * once it follows the profile again. A model or effort under a profile the conversation chose takes the value it has
+ * there, its default unless the conversation chose it too, as choosing that profile on the profile would leave it.
+ */
+export function withConversationChoices<Settings extends { pluginSettings?: Record<string, Record<string, string>> }>(
+  profile: Settings,
+  conversation: WithPluginSettings,
+  plugin: string,
+  settingsOfPlugin: readonly PluginProfileSetting[],
+): Settings {
+  const chosenHere = (setting: PluginProfileSetting) => isChoiceSetting(setting) && storedSettingValue(conversation?.pluginSettings?.[plugin], setting) !== undefined;
+  const underAChosenProfile = (setting: PluginProfileSetting) => {
+    const parentId = parentProfileSettingOf(setting);
+    const parent = parentId !== null ? settingsOfPlugin.find(({ id }) => id === parentId) : undefined;
+    return parent !== undefined && chosenHere(parent);
+  };
+  const taken = settingsOfPlugin.filter((setting) => isChoiceSetting(setting) && (chosenHere(setting) || underAChosenProfile(setting)));
+  if (taken.length === 0) return profile;
+  const replacedIds = new Set(taken.flatMap(({ id, legacyId }) => (legacyId ? [id, legacyId] : [id])));
+  const kept = Object.entries(profile.pluginSettings?.[plugin] ?? {}).filter(([id]) => !replacedIds.has(id));
+  const takenValues = taken.map((setting) => [setting.id, conversationSettingValue(conversation, profile, plugin, setting, settingsOfPlugin)] as const);
+  return { ...profile, pluginSettings: { ...profile.pluginSettings, [plugin]: Object.fromEntries([...kept, ...takenValues]) } };
+}
+
 export const settingValue = (settings: PluginSettings | undefined, id: string): string | undefined =>
   settings?.chosen[id] ?? settings?.settings.find((setting) => setting.id === id)?.default;
 

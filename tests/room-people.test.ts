@@ -174,6 +174,7 @@ const EVERY_CLIENT_MESSAGE: Record<ClientMessage["type"], true> = {
   "async-task.output.get": true,
   "conversation.set-ask-mode": true,
   "conversation.set-plugin-setting": true,
+  "conversation.save-plugin-settings-to-profile": true,
   "conversation.set-bypass-permissions": true,
   "conversation.set-sandboxed": true,
   "conversation.set-config": true,

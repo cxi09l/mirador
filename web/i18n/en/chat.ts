@@ -41,6 +41,7 @@ export const chat = {
     plugins: "Plugins",
     backToSettings: "Back to settings",
     resetToProfile: "Reset to profile",
+    saveAsDefault: "Save as default",
     overriddenCount: (count: number) => plural(count, "1 overridden", `${count} overridden`),
     closePluginSettings: "Close plugin settings",
     pluginSettingsOf: (plugin: string) => `${plugin} settings`,

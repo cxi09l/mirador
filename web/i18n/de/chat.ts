@@ -37,6 +37,7 @@ export const chat: Messages["chat"] = {
     plugins: "Plugins",
     backToSettings: "Zurück zu den Einstellungen",
     resetToProfile: "Auf Profil zurücksetzen",
+    saveAsDefault: "Als Standard speichern",
     overriddenCount: (count) => plural(count, "1 überschrieben", `${count} überschrieben`),
     closePluginSettings: "Plugin-Einstellungen schließen",
     pluginSettingsOf: (plugin) => `Einstellungen: ${plugin}`,

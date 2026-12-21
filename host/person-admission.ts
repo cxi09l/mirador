@@ -263,6 +263,7 @@ const admissions: { [K in ClientMessage["type"]]: K extends PersonMessageType ? 
   "async-task.output.get": OWNER_ONLY,
   "conversation.set-ask-mode": OWNER_ONLY,
   "conversation.set-plugin-setting": OWNER_ONLY,
+  "conversation.save-plugin-settings-to-profile": OWNER_ONLY,
   "conversation.set-bypass-permissions": OWNER_ONLY,
   "conversation.set-sandboxed": OWNER_ONLY,
   "conversation.set-config": OWNER_ONLY,

@@ -416,6 +416,8 @@ export type ClientMessage =
   | { type: "conversation.set-ask-mode"; conversationId: string; askMode: AskMode }
   /** Null follows the profile again. */
   | { type: "conversation.set-plugin-setting"; conversationId: string; plugin: string; setting: string; value: string | null }
+  /** Makes the conversation's own choices for the plugin its profile's, then has the conversation follow the profile for them. */
+  | { type: "conversation.save-plugin-settings-to-profile"; conversationId: string; plugin: string }
   | { type: "conversation.set-bypass-permissions"; conversationId: string; bypassPermissions: boolean }
   /** Whether a workspace's conversation runs its agent, and its side chats', in the workspace's sandbox or on this computer; it starts afresh. */
   | { type: "conversation.set-sandboxed"; conversationId: string; sandboxed: boolean; allowsSharedKernel?: boolean }

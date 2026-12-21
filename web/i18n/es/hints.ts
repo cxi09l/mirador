@@ -58,6 +58,8 @@ export const hints: Messages["hints"] = {
     "Solo para esta conversación. “Del perfil” sigue lo que el perfil define en Perfiles. Lo elegido en “Solo esta conversación” se mantiene hasta que cambies de perfil o pulses ×.",
   conversationPluginSwitch:
     "Solo para esta conversación. Elegir lo que el perfil define en Perfiles vuelve a seguir al perfil. Otra opción se mantiene hasta que cambies de perfil o pulses ×.",
+  saveConversationPluginSettings:
+    "Guarda en el perfil lo que esta conversación eligió para este plugin. Las demás conversaciones del perfil también lo adoptan, salvo donde eligieron algo propio.",
   configOption:
     "El agente ofrece este ajuste para la sesión. Cambiarlo envía el nuevo valor al agente (ACP session/set_config_option), que lo aplica a esta conversación.",
   dismissNewerVersion: "Lo oculta hasta que haya algo aún más nuevo. Configuración › Acerca de lo sigue mostrando.",

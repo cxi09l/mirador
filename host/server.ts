@@ -2967,6 +2967,12 @@ export function startServer(services: HostServices) {
         if (canvasPlugins.directToolsFor(message.conversationId).join("\n") !== directToolsBefore) mcp.toolsChangedForConversation(message.conversationId);
         return;
       }
+      case "conversation.save-plugin-settings-to-profile": {
+        const settingsOfPlugin = pluginSettings.profileSettingsOf(message.plugin);
+        if (settingsOfPlugin.length === 0) return;
+        profiles.takeConversationChoices(conversations.get(message.conversationId), message.plugin, settingsOfPlugin);
+        return conversations.followProfileForPlugin(message.conversationId, message.plugin);
+      }
       case "conversation.set-bypass-permissions":
         return conversations.setBypassPermissions(message.conversationId, message.bypassPermissions);
       case "conversation.set-sandboxed":

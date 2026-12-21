@@ -54,6 +54,8 @@ export const hints = {
     "For this conversation only. “From the profile” follows what the profile sets in Profiles. A choice under “This conversation only” holds until you switch profile or press ×.",
   conversationPluginSwitch:
     "For this conversation only. Picking what the profile sets in Profiles follows the profile again. Another choice holds until you switch profile or press ×.",
+  saveConversationPluginSettings:
+    "Saves this conversation's choices for this plugin in its profile. The profile's other conversations get them too, except where they made their own choice.",
   configOption:
     "The agent offers this setting for the session. Changing it sends the new value to the agent (ACP session/set_config_option), which applies it to this conversation.",
   dismissNewerVersion: "Hides this until there is something newer still. Settings › About keeps showing it.",

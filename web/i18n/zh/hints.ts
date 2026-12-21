@@ -53,6 +53,7 @@ export const hints: Messages["hints"] = {
   pluginTextSetting: "写 $NAME 即可使用此配置环境中的变量，例如 $LLM_GATEWAY_KEY。",
   conversationPluginSetting: "仅对这个对话生效。“来自配置”沿用配置在“配置”中的设置。“仅这个对话”下的选择会一直保留，直到你切换配置或按下 ×。",
   conversationPluginSwitch: "仅对这个对话生效。选择配置在“配置”中的设置，就会重新沿用配置。其他选择会一直保留，直到你切换配置或按下 ×。",
+  saveConversationPluginSettings: "将这个对话对此插件的选择保存到它的配置中。使用该配置的其他对话也会采用这些选择，除非它们自己另有选择。",
   configOption:
     "Agent 为这个会话提供的设置。更改它会把新值发送给 Agent（ACP session/set_config_option），由 Agent 应用到这个对话。",
   dismissNewerVersion: "隐藏此提示，直到出现更新的版本。设置 › 关于 仍会继续显示它。",

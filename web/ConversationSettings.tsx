@@ -468,6 +468,7 @@ function ConversationPluginPanel({
       connection.send({ type: "conversation.set-plugin-setting", conversationId: conversation.id, plugin: entry.plugin, setting: setting.id, value: null });
     }
   };
+  const saveAsDefault = () => connection.send({ type: "conversation.save-plugin-settings-to-profile", conversationId: conversation.id, plugin: entry.plugin });
   const renderSetting = (setting: PluginChoiceProfileSetting) => {
     const segmented = segmentedOptionsOf(setting);
     const props = { conversation, profiles, plugin: entry.plugin, setting, settingsOfPlugin: entry.allSettings, groups: entry.groups };
@@ -493,16 +494,25 @@ function ConversationPluginPanel({
       <div className="conversation-plugin-panel-head">
         <PluginIcon name={entry.plugin} title={entry.title} icon={entry.icon} />
         <h4>{entry.title}</h4>
-        {overrideCount > 0 && (
-          <button type="button" className="link conversation-plugin-reset" onClick={resetPlugin}>
-            {words.header.resetToProfile}
-          </button>
-        )}
         <button type="button" className="icon conversation-plugin-close" aria-label={words.header.closePluginSettings} onClick={onClose}>
           ×
         </button>
       </div>
-      {profile && <p className="conversation-plugin-follows">{words.header.followsProfile(profile.name, overrideCount)}</p>}
+      <div className="conversation-plugin-follows-row">
+        {profile && <p className="conversation-plugin-follows">{words.header.followsProfile(profile.name, overrideCount)}</p>}
+        {overrideCount > 0 && (
+          <div className="conversation-plugin-panel-actions">
+            <button type="button" className="link conversation-plugin-reset" onClick={resetPlugin}>
+              {words.header.resetToProfile}
+            </button>
+            {profile && (
+              <button type="button" className="link conversation-plugin-save-default" data-hint={hints.saveConversationPluginSettings} onClick={saveAsDefault}>
+                {words.header.saveAsDefault}
+              </button>
+            )}
+          </div>
+        )}
+      </div>
       <div className="conversation-plugin-panel-body">
         {description === null ? renderedParts : [...renderedParts.slice(0, descriptionAt), <WhatHappens key="what-happens" text={description} />, ...renderedParts.slice(descriptionAt)]}
       </div>
