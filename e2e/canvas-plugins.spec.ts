@@ -362,9 +362,7 @@ test("a plugin's tools show its items on the canvas and in the tab, its view tak
     await expect(toggle).toHaveAttribute("aria-expanded", "false");
     await expect(group.locator(".delegated-group-items")).toHaveCount(0);
 
-    const clearTop = page.locator(".delegated-tasks-header:visible button", { hasText: "Clear finished" });
-    await expect(clearTop).toBeVisible();
-
+    await expect(page.locator(".delegated-tasks:visible").getByRole("button", { name: "Clear finished" }), "the group's own is the only one").toHaveCount(1);
     await group.locator("button.delegated-group-clear").click();
     await expect(page.locator(".delegated-tasks:visible")).toHaveCount(0);
 
@@ -372,7 +370,7 @@ test("a plugin's tools show its items on the canvas and in the tab, its view tak
     expect(await callCanvasTool(host, conversationId, "hand_over", { profile: "local", task: "SAY Batch task four" })).toMatch(/^Handed over to [0-9a-f-]+\.$/);
     await expect.poll(agentSaw).toContain("The handed-over task finished: Batch task four\n");
     await expect(page.locator(".delegated-tasks:visible .delegated-group")).toHaveCount(1);
-    await page.locator(".delegated-tasks-header:visible button", { hasText: "Clear finished" }).click();
+    await page.locator(".delegated-tasks:visible").getByRole("button", { name: "Clear finished" }).click();
     await expect(page.locator(".delegated-tasks:visible")).toHaveCount(0);
   });
 

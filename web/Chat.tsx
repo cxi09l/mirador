@@ -85,6 +85,7 @@ import { turnEnds, turnStarts } from "../shared/timeline-turns.ts";
 import { askedInBroughtTask, BROUGHT_AGENT_ROLE, parseRoomCatchUp, roomMessageSeqInBroughtTask } from "../shared/rooms.ts";
 import { awaitSpokenReply, forgetSpokenReply, readWhenSpokenTurnEnds, stopReading, stopReadingIn } from "./reply-player.ts";
 import { canFork } from "./actions.ts";
+import { delegatedGroups, drawnAsGroup, isFinishedDelegation, needsClearFinishedForAll } from "./delegated-groups.ts";
 import { hints, statusHints } from "./hints.ts";
 import { formatNumber, locale, t } from "./i18n/index.ts";
 import { useMentionMenu } from "./MentionMenu.tsx";
@@ -2003,8 +2004,6 @@ function AsyncTaskRow({ conversationId, task }: { conversationId: string; task: 
 
 const delegatedEndLabels: Record<DelegatedReply["ended"], string> = words.delegated.ended;
 
-const isFinishedDelegation = (task: Conversation) => Boolean(task.startedBy?.reply);
-
 const pluginDisplayName = (plugin: string) => {
   const titles = titlesOfPlugins();
   if (titles[plugin]) return titles[plugin];
@@ -2018,24 +2017,11 @@ const profileNameOf = (task: Conversation, profiles: Profile[]) =>
 
 /** The conversations this one's plugin tools started, such as delegated tasks, until the user dismisses them. */
 function DelegatedTasks({ conversationId, tasks, profiles }: { conversationId: string; tasks: Conversation[]; profiles: Profile[] }) {
-  const finishedTasks = tasks.filter(isFinishedDelegation);
-  const groups = useMemo(() => {
-    const map = new Map<string, Conversation[]>();
-    for (const task of tasks) {
-      const plugin = task.startedBy?.plugin ?? "";
-      const list = map.get(plugin);
-      if (list) list.push(task);
-      else map.set(plugin, [task]);
-    }
-    return Array.from(map.entries()).map(([plugin, groupTasks]) => ({
-      plugin,
-      tasks: groupTasks,
-    }));
-  }, [tasks]);
+  const groups = useMemo(() => delegatedGroups(tasks), [tasks]);
 
   return (
     <section className="delegated-tasks" aria-label={words.delegated.label}>
-      {finishedTasks.length >= 2 && (
+      {needsClearFinishedForAll(groups) && (
         <header className="delegated-tasks-header">
           <button
             type="button"
@@ -2049,7 +2035,7 @@ function DelegatedTasks({ conversationId, tasks, profiles }: { conversationId: s
       )}
       <ul>
         {groups.map((group) => {
-          if (group.tasks.length === 1 || !group.plugin) {
+          if (!drawnAsGroup(group)) {
             return group.tasks.map((task) => (
               <li key={task.id}>
                 <DelegatedTaskRow task={task} profile={profileNameOf(task, profiles)} />
@@ -2085,7 +2071,7 @@ function DelegatedGroupRow({
   const [open, setOpen] = useState(false);
   const name = pluginDisplayName(plugin);
   const workingCount = tasks.filter((task) => !task.startedBy?.reply).length;
-  const finishedCount = tasks.filter((task) => Boolean(task.startedBy?.reply)).length;
+  const finishedCount = tasks.filter(isFinishedDelegation).length;
 
   return (
     <li className="delegated-group">
