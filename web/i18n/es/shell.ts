@@ -344,6 +344,15 @@ export const shell: Messages["shell"] = {
     title: "Atajos de teclado",
     workInCanvas: "También funcionan mientras una página del lienzo tiene el foco, excepto los que crean cosas.",
     chromeKeeps: "En Chrome, ⌘T, ⌘W, ⌘⇧[ ⌘⇧] y ⌥⌘← ⌥⌘→ siguen siendo de Chrome.",
+    filter: "Filtrar atajos",
+    noMatch: (query) => `Ningún atajo coincide con «${query}».`,
+    groups: {
+      gettingAround: "Navegación",
+      conversation: "En una conversación",
+      messageBox: "En el cuadro de mensaje",
+      window: "Ventana y aplicación",
+      terminal: "En una terminal",
+    },
     help: {
       palette: "Paleta: ir a una conversación, iniciar una, abrir un diálogo (en una terminal, en cambio, la limpia)",
       conversations: "Conversación anterior / siguiente",

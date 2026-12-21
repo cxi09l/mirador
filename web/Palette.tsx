@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { t } from "./i18n/index.ts";
-import { shortcutHelp, terminalShortcutKeys } from "./shortcuts.ts";
+import { shortcutHelp, terminalShortcutKeys, type ShortcutGroup } from "./shortcuts.ts";
 import { useTypingAidAttributes } from "./typing-aids.ts";
 
 export interface PaletteEntry {
@@ -99,34 +99,51 @@ export function Palette({ entries, onClose }: { entries: PaletteEntry[]; onClose
   );
 }
 
+/** The groups' shortcuts whose keys or action hold every word of the query, leaving out a group with none. */
+export const shortcutsMatching = (query: string, groups: ShortcutGroup[]) =>
+  groups
+    .map(({ title, shortcuts }) => ({ title, shortcuts: shortcuts.filter(({ keys, action }) => matchesQuery(query, { label: action, detail: `${keys} ${title}` })) }))
+    .filter(({ shortcuts }) => shortcuts.length > 0);
+
 export function ShortcutHelp({ onClose }: { onClose: () => void }) {
+  const [query, setQuery] = useState("");
+  const typingAidAttributes = useTypingAidAttributes();
+  const words = t.shell.shortcuts;
   useEffect(() => {
     const closeOnEscape = (event: globalThis.KeyboardEvent) => event.key === "Escape" && onClose();
     window.addEventListener("keydown", closeOnEscape);
     return () => window.removeEventListener("keydown", closeOnEscape);
   }, [onClose]);
+  const groups = shortcutsMatching(query, shortcutHelp());
   return (
-    <Modal label={t.shell.shortcuts.title} className="shortcut-help" onClose={onClose}>
+    <Modal label={words.title} className="shortcut-help" onClose={onClose}>
       <header>
-        <h2>{t.shell.shortcuts.title}</h2>
+        <h2>{words.title}</h2>
         <button className="icon" title={t.shell.close} aria-label={t.shell.close} onClick={onClose}>
           ×
         </button>
       </header>
-      <table>
-        <tbody>
-          {shortcutHelp().map(({ keys, action }) => (
-            <tr key={keys}>
-              <td>
-                <kbd>{keys}</kbd>
-              </td>
-              <td>{action}</td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
-      <p className="hint">{t.shell.shortcuts.workInCanvas}</p>
-      {terminalShortcutKeys() && <p className="hint">{t.shell.shortcuts.chromeKeeps}</p>}
+      <input {...typingAidAttributes} autoFocus type="text" className="shortcut-filter" aria-label={words.filter} placeholder={words.filter} value={query} onChange={(event) => setQuery(event.target.value)} />
+      {groups.map(({ title, shortcuts }) => (
+        <section key={title} aria-label={title}>
+          <h3>{title}</h3>
+          <table>
+            <tbody>
+              {shortcuts.map(({ keys, action }) => (
+                <tr key={action}>
+                  <td>
+                    <kbd>{keys}</kbd>
+                  </td>
+                  <td>{action}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </section>
+      ))}
+      {groups.length === 0 && <p className="hint">{words.noMatch(query)}</p>}
+      <p className="hint">{words.workInCanvas}</p>
+      {terminalShortcutKeys() && <p className="hint">{words.chromeKeeps}</p>}
     </Modal>
   );
 }

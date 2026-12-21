@@ -169,6 +169,12 @@ export function shortcutKeys(mac = isMac) {
 export const terminalShortcutKeys = (mac = isMac) => (mac ? { splitRight: "⌘D", splitDown: "⌘⇧D", newTab: "⌘T", close: "⌘W", zoom: "⌘⇧↩" } : null);
 
 const actions = t.shell.shortcuts.help;
+const groupTitles = t.shell.shortcuts.groups;
+
+export interface ShortcutGroup {
+  title: string;
+  shortcuts: { keys: string; action: string }[];
+}
 
 const terminalHelp = (keys: NonNullable<ReturnType<typeof terminalShortcutKeys>>) => [
   { keys: `${keys.splitRight} / ${keys.splitDown}`, action: actions.terminalSplit },
@@ -178,41 +184,63 @@ const terminalHelp = (keys: NonNullable<ReturnType<typeof terminalShortcutKeys>>
   { keys: keys.zoom, action: actions.terminalZoom },
 ];
 
-export function shortcutHelp(mac = isMac): { keys: string; action: string }[] {
+export function shortcutHelp(mac = isMac): ShortcutGroup[] {
   const { primary, option, shift } = keyLabels(mac);
   const keys = shortcutKeys(mac);
   return [
-    { keys: keys.palette, action: actions.palette },
-    { keys: `${option}↑ / ${option}↓`, action: actions.conversations },
-    { keys: `${option}${shift}↑ / ${option}${shift}↓`, action: actions.workspaces },
-    { keys: `${option}1 … ${option}9`, action: actions.conversationByNumber },
-    { keys: keys.newConversation, action: actions.newConversation },
-    { keys: keys.newWorkspace, action: actions.newWorkspace },
-    { keys: keys.toggleSidebar, action: actions.toggleSidebar },
-    { keys: keys.toggleCanvas, action: actions.toggleCanvas },
-    { keys: keys.toggleTerminal, action: actions.toggleTerminal },
-    { keys: keys.search, action: actions.search },
-    { keys: keys.nextWaiting, action: actions.nextWaiting },
-    { keys: `${primary}↑ / ${primary}↓`, action: actions.ownMessages },
-    { keys: keys.markUnread, action: actions.markUnread },
-    { keys: keys.remind, action: t.reminders.shortcut },
-    { keys: keys.sideChat, action: actions.sideChat },
-    { keys: keys.find, action: actions.find },
-    { keys: keys.find, action: actions.findInReview },
-    { keys: keys.find, action: actions.findInCanvas },
-    { keys: mac ? keys.find : "Ctrl+Shift+F", action: actions.findInTerminal },
-    { keys: `${primary}V`, action: actions.pasteImage },
-    { keys: keys.templates, action: actions.templates },
-    { keys: `${keys.bold} / ${keys.italic} / ${keys.strikethrough} / ${keys.code}`, action: actions.format },
-    { keys: keys.dictate, action: actions.dictate },
-    { keys: `${primary}${shift}← / ${primary}${shift}→ / ${primary}${shift}↓`, action: actions.focus },
-    { keys: `${primary}+ / ${primary}−`, action: actions.zoom },
-    { keys: `${primary}0`, action: actions.resetZoom },
-    { keys: `${primary}R`, action: actions.reload },
-    { keys: keys.restartHost, action: actions.restartHost },
-    { keys: `${keys.send} / ${keys.sendTheOtherWay}`, action: actions.sendWhileBusy },
-    { keys: "Esc", action: actions.escape },
-    { keys: keys.help, action: actions.help },
-    ...(mac ? terminalHelp(terminalShortcutKeys(mac)!) : []),
+    {
+      title: groupTitles.gettingAround,
+      shortcuts: [
+        { keys: keys.palette, action: actions.palette },
+        { keys: keys.nextWaiting, action: actions.nextWaiting },
+        { keys: `${option}↑ / ${option}↓`, action: actions.conversations },
+        { keys: `${option}${shift}↑ / ${option}${shift}↓`, action: actions.workspaces },
+        { keys: `${option}1 … ${option}9`, action: actions.conversationByNumber },
+        { keys: keys.newConversation, action: actions.newConversation },
+        { keys: keys.newWorkspace, action: actions.newWorkspace },
+        { keys: keys.search, action: actions.search },
+        { keys: `${primary}${shift}← / ${primary}${shift}→ / ${primary}${shift}↓`, action: actions.focus },
+      ],
+    },
+    {
+      title: groupTitles.conversation,
+      shortcuts: [
+        { keys: `${primary}↑ / ${primary}↓`, action: actions.ownMessages },
+        { keys: keys.find, action: actions.find },
+        { keys: keys.find, action: actions.findInReview },
+        { keys: keys.find, action: actions.findInCanvas },
+        { keys: keys.sideChat, action: actions.sideChat },
+        { keys: keys.markUnread, action: actions.markUnread },
+        { keys: keys.remind, action: t.reminders.shortcut },
+      ],
+    },
+    {
+      title: groupTitles.messageBox,
+      shortcuts: [
+        { keys: `${keys.send} / ${keys.sendTheOtherWay}`, action: actions.sendWhileBusy },
+        { keys: "Esc", action: actions.escape },
+        { keys: `${primary}V`, action: actions.pasteImage },
+        { keys: keys.templates, action: actions.templates },
+        { keys: `${keys.bold} / ${keys.italic} / ${keys.strikethrough} / ${keys.code}`, action: actions.format },
+        { keys: keys.dictate, action: actions.dictate },
+      ],
+    },
+    {
+      title: groupTitles.window,
+      shortcuts: [
+        { keys: keys.toggleSidebar, action: actions.toggleSidebar },
+        { keys: keys.toggleCanvas, action: actions.toggleCanvas },
+        { keys: keys.toggleTerminal, action: actions.toggleTerminal },
+        { keys: `${primary}+ / ${primary}−`, action: actions.zoom },
+        { keys: `${primary}0`, action: actions.resetZoom },
+        { keys: `${primary}R`, action: actions.reload },
+        { keys: keys.restartHost, action: actions.restartHost },
+        { keys: keys.help, action: actions.help },
+      ],
+    },
+    {
+      title: groupTitles.terminal,
+      shortcuts: [{ keys: mac ? keys.find : "Ctrl+Shift+F", action: actions.findInTerminal }, ...(mac ? terminalHelp(terminalShortcutKeys(mac)!) : [])],
+    },
   ];
 }

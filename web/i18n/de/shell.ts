@@ -349,6 +349,15 @@ export const shell: Messages["shell"] = {
     title: "Tastenkürzel",
     workInCanvas: "Sie funktionieren auch, während eine Canvas-Seite den Fokus hat, außer denen, die etwas erstellen.",
     chromeKeeps: "In Chrome bleiben ⌘T, ⌘W, ⌘⇧[ ⌘⇧] und ⌥⌘← ⌥⌘→ bei Chrome.",
+    filter: "Tastenkürzel filtern",
+    noMatch: (query) => `Kein Tastenkürzel passt zu „${query}“.`,
+    groups: {
+      gettingAround: "Navigation",
+      conversation: "In einer Unterhaltung",
+      messageBox: "Im Nachrichtenfeld",
+      window: "Fenster und App",
+      terminal: "In einem Terminal",
+    },
     help: {
       palette: "Befehlspalette: zu einer Unterhaltung gehen, eine starten, einen Dialog öffnen (in einem Terminal leert es stattdessen das Terminal)",
       conversations: "Vorherige / nächste Unterhaltung",

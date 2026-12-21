@@ -302,6 +302,15 @@ export const shell: Messages["shell"] = {
     title: "键盘快捷键",
     workInCanvas: "画布页面获得焦点时它们也有效，创建内容的除外。",
     chromeKeeps: "在 Chrome 中，⌘T、⌘W、⌘⇧[ ⌘⇧] 和 ⌥⌘← ⌥⌘→ 仍归 Chrome 使用。",
+    filter: "筛选快捷键",
+    noMatch: (query) => `没有与“${query}”匹配的快捷键。`,
+    groups: {
+      gettingAround: "导航",
+      conversation: "在对话中",
+      messageBox: "在消息框中",
+      window: "窗口与应用",
+      terminal: "在终端中",
+    },
     help: {
       palette: "命令面板：跳转到某个对话、新建对话、打开对话框（在终端中则改为清屏）",
       conversations: "上一个 / 下一个对话",

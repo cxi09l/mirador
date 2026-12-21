@@ -8265,8 +8265,19 @@ button.jump-to-latest svg {
   width: min(560px, 100%);
 }
 
-.shortcut-help table {
+.shortcut-filter {
+  width: 100%;
   margin-top: 12px;
+}
+
+.shortcut-help h3 {
+  margin: 18px 0 6px;
+  color: var(--muted);
+  font-size: calc(12px * var(--font-scale));
+  font-weight: 600;
+}
+
+.shortcut-help table {
   border-collapse: collapse;
   width: 100%;
 }

@@ -347,6 +347,15 @@ export const shell = {
     title: "Keyboard shortcuts",
     workInCanvas: "They also work while a canvas page has focus, except those that create things.",
     chromeKeeps: "In Chrome, ⌘T, ⌘W, ⌘⇧[ ⌘⇧] and ⌥⌘← ⌥⌘→ stay Chrome's.",
+    filter: "Filter shortcuts",
+    noMatch: (query: string) => `No shortcut matches “${query}”.`,
+    groups: {
+      gettingAround: "Getting around",
+      conversation: "In a conversation",
+      messageBox: "In the message box",
+      window: "Window and app",
+      terminal: "In a terminal",
+    },
     help: {
       palette: "Palette: go to a conversation, start one, open a dialog (in a terminal, clears it instead)",
       conversations: "Previous / next conversation",

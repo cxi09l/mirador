@@ -112,6 +112,12 @@ test("conversations, workspaces, the canvas and the dialogs are all reachable fr
   await page.keyboard.press("?");
   const help = page.getByRole("dialog", { name: "Keyboard shortcuts" });
   await expect(help).toBeVisible();
+  await expect(help.getByRole("region")).toHaveCount(5);
+  await help.getByLabel("Filter shortcuts").fill("side chat");
+  await expect(help.getByRole("row")).toHaveCount(1);
+  await expect(help.getByRole("region", { name: "In a conversation" }).getByRole("row")).toContainText("Ask about the open conversation in a side chat");
+  await help.getByLabel("Filter shortcuts").fill("no such thing");
+  await expect(help.getByText("No shortcut matches “no such thing”.")).toBeVisible();
   await page.keyboard.press("Alt+ArrowDown");
   await page.keyboard.press("Escape");
   await expect(help).toHaveCount(0);
