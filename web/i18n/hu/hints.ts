@@ -459,6 +459,7 @@ export const hints: Messages["hints"] = {
   canvasNewer: "A vászon következő elemének megjelenítése.",
   canvasHistory: "Minden, amit az ágens ebben a beszélgetésben rajzolt vagy kérdezett, a legújabbal kezdve.",
   canvasPageTab: "Vissza ahhoz, amit az ágens a vásznon mutatott.",
+  canvasOtherTabs: "Lapok, amelyek nem férnek ki a sávra. Szélesítsd a vásznat, hogy visszakerüljenek.",
   canvasMore:
     "Amit a vászon tartalmával tehetsz: keresés az oldalon, másolás vagy mentés, megnyitás saját ablakban, lépés a régebbi vagy újabb elemre, vagy a vászon kiürítése (semmi sem törlődik: az elem az előzményekben marad). Keskeny panelen a sáv többi gombja is itt van, ahogy a munkaterület más beszélgetései által használt alkalmazások is.",
   canvasPoint:

@@ -23,6 +23,7 @@ import type { ShownFile } from "../shared/shown-file.ts";
 import { nextSelectionAfterSettle, nextSelectionOnArrival, waitingRoomAsks as waitingQuestions, type CanvasItemAuthor } from "../shared/room-canvas.ts";
 import { AppView } from "./AppView.tsx";
 import { BarMenu, type BarMenuEntry } from "./BarMenu.tsx";
+import { FOLDS, foldSteps, type BarFold, type BarTab } from "./canvas-bar-folds.ts";
 import { agentMarks } from "./Chat.tsx";
 import { connection } from "./connection.ts";
 import { tabAfterQuestions, tabInFront, type AppTab, type CoveringTab, type PluginTab, type TabsThere } from "./covering-tab.ts";
@@ -69,6 +70,14 @@ function MarkBatchIcon() {
     <svg viewBox="0 0 16 16" aria-hidden="true">
       <path d="M2.5 3.2h11v7.3H8.2l-3 2.5v-2.5h-2.7z" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinejoin="round" />
       <path d="M5 6h6M5 8h4" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" />
+    </svg>
+  );
+}
+
+function HideIcon() {
+  return (
+    <svg viewBox="0 0 16 16" aria-hidden="true">
+      <path d="m4 4 8 8M12 4l-8 8" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
     </svg>
   );
 }
@@ -906,50 +915,64 @@ function useReviewPlacement() {
   };
 }
 
-/** How much of the bar folds into its More menu as it narrows: the pop-out button first, then Point and ask, then the arrows and the tabs beside the page's. */
-const FOLDS = { none: 0, popOut: 1, pageTools: 2, tabs: 3 };
-const FOLD_LEVELS = Object.values(FOLDS);
 const SMALLEST_TITLE_REM = 4;
 
-/** Too full: the buttons run past the bar's end, or leave the title less room than it needs, down to a few letters. */
+const otherTabsLabel = (count: number) => `+${count}`;
+
+/** Too full: the buttons run past the bar's end, or leave a title less room than it needs, down to a few letters. */
 function crowded(bar: HTMLElement) {
-  const title = bar.querySelector<HTMLElement>(".canvas-title");
   const smallestTitle = SMALLEST_TITLE_REM * parseFloat(getComputedStyle(document.documentElement).fontSize);
-  return bar.scrollWidth > bar.clientWidth || (title !== null && title.clientWidth < Math.min(smallestTitle, title.scrollWidth));
+  const titles = [...bar.querySelectorAll<HTMLElement>(".canvas-title, .page-tab-title")];
+  return bar.scrollWidth > bar.clientWidth || titles.some((title) => title.clientWidth < Math.min(smallestTitle, title.scrollWidth));
+}
+
+/** Everything the fold changes, the +N button's words included, so that a step is measured as it will show. */
+function showFold(bar: HTMLElement, { level, foldedTabs }: BarFold, openKey: string | null) {
+  bar.dataset.fold = String(level);
+  bar.querySelectorAll<HTMLElement>("[data-tab-key]").forEach((tab) => tab.toggleAttribute("data-folded", foldedTabs.includes(tab.dataset.tabKey!)));
+  bar.querySelector(".other-tabs")!.toggleAttribute("data-folded", foldedTabs.length === 0);
+  const otherTabsButton = bar.querySelector(".other-tabs .bar-menu-toggle")!;
+  otherTabsButton.firstChild!.nodeValue = otherTabsLabel(foldedTabs.length);
+  otherTabsButton.classList.toggle("current", openKey !== null && foldedTabs.includes(openKey));
 }
 
 /**
- * Folds as few of the bar's buttons into its More menu as it takes for the rest to fit. Each level is tried on the bar
+ * Folds as few of the bar's buttons into its menus as it takes for the rest to fit. Each step is tried on the bar
  * itself, so whatever it holds and however large the font, the measure is of what shows.
  */
-function useFoldLevel(bar: RefObject<HTMLElement | null>) {
-  const [level, setLevel] = useState(FOLDS.none);
+function useBarFold(bar: RefObject<HTMLElement | null>, tabs: BarTab[], openKey: string | null): BarFold {
+  const steps = foldSteps(tabs, openKey);
+  const latest = useRef({ steps, openKey });
+  latest.current = { steps, openKey };
+  const [chosenStep, setChosenStep] = useState(0);
   const measuredFor = useRef("");
   const fit = () => {
     const element = bar.current;
-    if (!element) return;
-    const fitting = FOLD_LEVELS.find((candidate) => {
-      element.dataset.fold = String(candidate);
+    const isHidden = !element?.clientWidth;
+    if (isHidden) return;
+    const { steps: candidates, openKey: open } = latest.current;
+    const fitting = candidates.findIndex((candidate) => {
+      showFold(element, candidate, open);
       return !crowded(element);
     });
-    const chosen = fitting ?? FOLDS.tabs;
-    element.dataset.fold = String(chosen);
-    setLevel(chosen);
+    const chosen = fitting === -1 ? candidates.length - 1 : fitting;
+    showFold(element, candidates[chosen]!, open);
+    setChosenStep(chosen);
   };
-  // Only on a change of what the bar says: measuring makes the browser lay the page out, and the pane re-renders often.
-  // The bar's own resizing is the observer's to follow.
+  // Only on a change of what the bar says or has open: measuring makes the browser lay the page out, and the pane
+  // re-renders often. The bar's own resizing is the observer's to follow.
   useLayoutEffect(() => {
-    const contents = bar.current?.textContent ?? "";
-    if (contents === measuredFor.current) return;
-    measuredFor.current = contents;
+    const contents = () => JSON.stringify([openKey, tabs, bar.current?.textContent]);
+    if (contents() === measuredFor.current) return;
     fit();
+    measuredFor.current = contents();
   });
   useEffect(() => {
     const observer = new ResizeObserver(fit);
     observer.observe(bar.current!);
     return () => observer.disconnect();
   }, []);
-  return level;
+  return steps[Math.min(chosenStep, steps.length - 1)]!;
 }
 
 function ShownWorkspaceTab({ tab, viewPath, ...where }: { tab: WorkspacePluginTab; viewPath: string | undefined; assetsOrigin: string; workspaceId: string; conversationId: string }) {
@@ -1322,29 +1345,32 @@ export function CanvasPanel({
     pageFind.received(message);
   };
   const bar = useRef<HTMLDivElement>(null);
-  const foldLevel = useFoldLevel(bar);
   const checklistCountText = (tabItem || plan) && words.bar.checklist(String(tabCount(tabItem, plan)));
+  const barTabs: (BarTab & { entry: BarMenuEntry })[] = [
+    ...(inRoom ? [] : [{ key: "changes", isTool: false, entry: { label: words.bar.changes, checked: changesShown, disabled: changesShown && !somethingElseShown, onChoose: () => toggleTab("changes") } }]),
+    ...(checklistCountText ? [{ key: "checklist", isTool: false, entry: { label: checklistCountText, checked: checklistOpen, onChoose: () => toggleTab("checklist") } }] : []),
+    ...(shownFile ? [{ key: "file", isTool: true, entry: { label: shownFile.name, checked: fileOpen, onChoose: () => toggleTab("file") } }] : []),
+    ...(tabsThere.media ? [{ key: "media", isTool: true, entry: { label: t.media.studio.title, checked: mediaOpen, onChoose: () => toggleTab("media") } }] : []),
+    ...apps.open.map(({ app, title }) => ({ key: appTab(app), isTool: true, entry: { label: title, checked: tab === appTab(app), onChoose: () => toggleTab(appTab(app)) } })),
+    ...workspaceTabs.map(({ plugin, title }) => ({ key: pluginTab(plugin), isTool: true, entry: { label: title, checked: tab === pluginTab(plugin), onChoose: () => toggleTab(pluginTab(plugin)) } })),
+  ];
+  const { level: foldLevel, foldedTabs } = useBarFold(
+    bar,
+    barTabs.map(({ key, isTool }) => ({ key, isTool })),
+    tab ?? (changesShown ? "changes" : null),
+  );
+  const foldable = (key: string) => ({ "data-tab-key": key, "data-folded": foldedTabs.includes(key) ? "" : undefined });
+  const otherTabs = barTabs.filter(({ key }) => foldedTabs.includes(key)).map(({ entry }) => entry);
   const pageInFront = !tab && somethingElseShown;
   const underTabs = edit.shown
     ? { kind: "✎", title: edit.shown.title, empty: false }
     : selected
       ? { kind: iconOf(selected), title: selected.title, empty: false }
       : { kind: undefined, title: words.bar.canvas, empty: true };
-  const tabsFolded = foldLevel >= FOLDS.tabs;
+  const ownTabsFolded = foldLevel >= FOLDS.ownTabs;
   const pageToolsFolded = foldLevel >= FOLDS.pageTools;
   const popOutFolded = foldLevel >= FOLDS.popOut;
   const firstAfterSeparator = (entries: BarMenuEntry[]) => entries.map((entry, index) => (index === 0 ? { ...entry, separatorBefore: true } : entry));
-  const foldedTabs: BarMenuEntry[] = tabsFolded
-    ? [
-        ...(inRoom ? [] : [{ label: words.bar.changes, checked: changesShown, disabled: changesShown && !somethingElseShown, onChoose: () => toggleTab("changes") }]),
-        ...(checklistCountText ? [{ label: checklistCountText, checked: checklistOpen, onChoose: () => toggleTab("checklist") }] : []),
-        ...(shownFile ? [{ label: shownFile.name, checked: fileOpen, onChoose: () => toggleTab("file") }] : []),
-        ...(tabsThere.media ? [{ label: t.media.studio.title, checked: mediaOpen, onChoose: () => toggleTab("media") }] : []),
-        ...apps.open.map(({ app, title }) => ({ label: title, checked: tab === appTab(app), onChoose: () => toggleTab(appTab(app)) })),
-        ...workspaceTabs.map(({ plugin, title }) => ({ label: title, checked: tab === pluginTab(plugin), onChoose: () => toggleTab(pluginTab(plugin)) })),
-        ...(checklistOpen && tabItem && canActOnPlugins ? [{ label: words.bar.dismiss, onChoose: dismissChecklist }] : []),
-      ]
-    : [];
   const foldedPageTools: BarMenuEntry[] = pageToolsFolded
     ? [
         ...(shownPage && !inRoom ? [{ label: words.bar.pointAndAsk, checked: pageMarks.pointing, onChoose: () => pageMarks.point(!pageMarks.pointing) }] : []),
@@ -1352,17 +1378,17 @@ export function CanvasPanel({
       ]
     : [];
   const pageActions: BarMenuEntry[] = [
+    ...(ownTabsFolded && checklistOpen && tabItem && canActOnPlugins ? [{ label: words.bar.dismiss, onChoose: dismissChecklist }] : []),
     ...(findTarget ? [{ label: words.bar.findOnPage, shortcut: shortcutKeys().find, onChoose: pageFind.openFind }] : []),
     ...(readOnly ? [] : pageExport.entries),
     ...(poppable ? [{ label: words.bar.openInWindow, onChoose: popOut }] : []),
     ...(shownPage && onSharePage ? [{ label: t.shares.sharePage, onChoose: () => onSharePage(shownPage.id) }] : []),
   ];
   const moreEntries: BarMenuEntry[] = [
-    ...foldedTabs,
-    ...firstAfterSeparator(foldedPageTools),
+    ...foldedPageTools,
     ...firstAfterSeparator(pageActions),
     ...firstAfterSeparator([
-      ...(tabsFolded
+      ...(ownTabsFolded
         ? [
             { label: words.bar.older, disabled: !older, onChoose: () => older && pick(older.id) },
             { label: words.bar.newer, disabled: !newer, onChoose: () => newer && pick(newer.id) },
@@ -1464,6 +1490,7 @@ export function CanvasPanel({
         {!inRoom && (
           <button
             type="button"
+            {...foldable("changes")}
             className={`changes-toggle ${changesShown ? "on" : ""}`}
             aria-pressed={changesShown}
             data-hint={hints.canvasChanges}
@@ -1476,6 +1503,7 @@ export function CanvasPanel({
         {(tabItem || plan) && (
           <button
             type="button"
+            {...foldable("checklist")}
             className={["checklist-toggle", checklistOpen && "on", checklistFlashing && "agent-edited"].filter(Boolean).join(" ")}
             aria-pressed={checklistOpen}
             data-hint={hints.canvasChecklist}
@@ -1495,13 +1523,14 @@ export function CanvasPanel({
             {words.bar.dismiss}
           </button>
         )}
+        {barTabs.some(({ isTool }) => isTool) && <span className="tools-line" aria-hidden="true" />}
         {shownFile && (
-          <button type="button" className={`app-toggle file-toggle ${fileOpen ? "on" : ""}`} aria-pressed={fileOpen} data-hint={hints.canvasFile} onClick={() => toggleTab("file")}>
+          <button type="button" {...foldable("file")} className={`app-toggle file-toggle ${fileOpen ? "on" : ""}`} aria-pressed={fileOpen} data-hint={hints.canvasFile} onClick={() => toggleTab("file")}>
             <span className={fileOpen ? "canvas-title" : undefined}>{shownFile.name}</span>
           </button>
         )}
         {tabsThere.media && (
-          <button type="button" className={`app-toggle media-toggle ${mediaOpen ? "on" : ""}`} aria-pressed={mediaOpen} data-hint={hints.canvasMedia} onClick={() => toggleTab("media")}>
+          <button type="button" {...foldable("media")} className={`app-toggle media-toggle ${mediaOpen ? "on" : ""}`} aria-pressed={mediaOpen} data-hint={hints.canvasMedia} onClick={() => toggleTab("media")}>
             <span className={mediaOpen ? "canvas-title" : undefined}>{t.media.studio.title}</span>
           </button>
         )}
@@ -1509,7 +1538,7 @@ export function CanvasPanel({
           const shown = tab === appTab(app);
           return (
             <Fragment key={app}>
-              <button type="button" className={`app-toggle ${shown ? "on" : ""}`} aria-pressed={shown} data-hint={hints.canvasApp} onClick={() => toggleTab(appTab(app))}>
+              <button type="button" {...foldable(appTab(app))} className={`app-toggle ${shown ? "on" : ""}`} aria-pressed={shown} data-hint={hints.canvasApp} onClick={() => toggleTab(appTab(app))}>
                 <span className={shown ? "canvas-title" : undefined}>{title}</span>
               </button>
               {shown && <span className="canvas-outcome app-file">{file}</span>}
@@ -1522,6 +1551,7 @@ export function CanvasPanel({
             <button
               key={plugin}
               type="button"
+              {...foldable(pluginTab(plugin))}
               className={`app-toggle workspace-tab-toggle ${shown ? "on" : ""}`}
               aria-pressed={shown}
               data-hint={inRoom ? hints.canvasRoomTab : hints.canvasWorkspaceTab}
@@ -1531,6 +1561,18 @@ export function CanvasPanel({
             </button>
           );
         })}
+        <BarMenu
+          className="other-tabs"
+          folded={otherTabs.length === 0}
+          label={otherTabsLabel(otherTabs.length)}
+          buttonName={words.bar.otherTabs(otherTabs.length)}
+          menuName={words.bar.otherTabsMenu}
+          hint={hints.canvasOtherTabs}
+          entries={otherTabs}
+          current={otherTabs.some(({ checked }) => checked)}
+          flashing={foldedTabs.includes("checklist") && checklistFlashing}
+          align="side"
+        />
         <span className="spacer" />
         {pageMarks.waiting > 0 && (
           <button
@@ -1563,7 +1605,6 @@ export function CanvasPanel({
           menuName={words.bar.moreMenu}
           hint={hints.canvasMore}
           entries={moreEntries}
-          flashing={foldLevel >= FOLDS.tabs && checklistFlashing}
         />
         {onPopOut && (
           <button type="button" className="icon canvas-popout" aria-label={words.bar.moveToWindow} data-hint={hints.canvasMoveToWindow} onClick={onPopOut}>
@@ -1577,8 +1618,8 @@ export function CanvasPanel({
           </button>
         )}
         {onHide && (
-          <button type="button" className="link canvas-hide" data-hint={hints.canvasHide} data-shortcut={shortcutKeys().toggleCanvas} onClick={onHide}>
-            {words.bar.hide}
+          <button type="button" className="icon canvas-hide" aria-label={words.bar.hide} data-hint={hints.canvasHide} data-shortcut={shortcutKeys().toggleCanvas} onClick={onHide}>
+            <HideIcon />
           </button>
         )}
       </div>

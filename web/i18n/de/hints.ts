@@ -470,6 +470,7 @@ export const hints: Messages["hints"] = {
   canvasNewer: "Zeige das nächste Canvas-Element.",
   canvasHistory: "Alles, was der Agent in dieser Unterhaltung gezeichnet oder gefragt hat, das Neueste zuerst.",
   canvasPageTab: "Zurück zu dem, was der Agent auf dem Canvas gezeigt hat.",
+  canvasOtherTabs: "Tabs, die nicht in die Leiste passen. Mach den Canvas breiter, um sie zurückzuholen.",
   canvasMore:
     "Was du mit dem tun kannst, was der Canvas zeigt: Text auf der Seite suchen, sie kopieren oder speichern, sie in einem eigenen Fenster öffnen, zum älteren oder neueren Element gehen oder den Canvas leeren (nichts wird gelöscht: Es bleibt im Verlauf). In einem schmalen Bereich stehen hier auch die übrigen Buttons der Leiste und die Apps, die andere Unterhaltungen dieses Arbeitsbereichs nutzen.",
   canvasPoint:

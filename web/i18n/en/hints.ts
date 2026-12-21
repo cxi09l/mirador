@@ -437,6 +437,7 @@ export const hints = {
   canvasNewer: "Show the next canvas item.",
   canvasHistory: "Everything the agent drew or asked in this conversation, newest first.",
   canvasPageTab: "Back to what the agent showed on the canvas.",
+  canvasOtherTabs: "Tabs that don't fit on the bar. Widen the canvas to bring them back.",
   canvasMore:
     "What you can do with what the canvas shows: find text on the page, copy or save it, open it in a window of its own, step to the older or newer item, or clear the canvas (nothing is deleted: it stays in the history). In a narrow pane the bar's other buttons are here too, and so are the apps other conversations of this workspace use.",
   canvasPoint:

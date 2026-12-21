@@ -6627,6 +6627,7 @@ button.jump-to-latest svg {
   font-size: calc(18px * var(--font-scale));
   line-height: 1;
   padding: 2px 6px;
+  margin-right: -6px;
 }
 
 .canvas-header button.checklist-dismiss {
@@ -6670,11 +6671,58 @@ button.jump-to-latest svg {
   white-space: nowrap;
 }
 
-/* The bar folds into the More menu as data-fold rises with how narrow it is: the pop-out button first, then Point and ask, then the arrows and the tabs beside the page's. */
+/* What leaves the bar as data-fold rises with how narrow it is: see foldSteps. */
+.canvas-header[data-fold] [data-folded],
 .canvas-header:not([data-fold="0"]) .canvas-popout,
-.canvas-header:is([data-fold="2"], [data-fold="3"]) :is(.point-toggle, .mark-batch-toggle),
-.canvas-header[data-fold="3"] :is(.canvas-nav, .changes-toggle, .checklist-toggle, .checklist-dismiss, .app-toggle, .media-toggle, .app-file) {
+.canvas-header:is([data-fold="2"], [data-fold="3"], [data-fold="4"]) :is(.point-toggle, .mark-batch-toggle),
+.canvas-header:is([data-fold="3"], [data-fold="4"]) :is(.canvas-nav, .checklist-dismiss, .app-file, .tools-line),
+.canvas-header[data-fold="4"] .canvas-kind,
+.canvas-header[data-fold="4"] > .canvas-title {
   display: none;
+}
+
+.canvas-header[data-fold="4"] {
+  gap: 4px;
+  padding: 0 4px 0 8px;
+}
+
+.tools-line {
+  flex: none;
+  width: 1px;
+  height: 18px;
+  background: var(--border);
+}
+
+.canvas-header :is(.canvas-more, .other-tabs) .bar-menu-toggle {
+  border-color: transparent;
+  background: none;
+}
+
+.canvas-header .canvas-more .bar-menu-toggle {
+  padding: 0 6px;
+  font-size: calc(16px * var(--font-scale));
+  line-height: 1;
+}
+
+.canvas-header .other-tabs .bar-menu-toggle::after {
+  content: "▾";
+  margin-left: 4px;
+  color: var(--faint);
+}
+
+.canvas-header :is(.canvas-more, .other-tabs) .bar-menu-toggle:is(:hover, .on, .current) {
+  color: var(--text);
+  background: var(--panel-2);
+}
+
+.canvas-header .other-tabs .bar-menu-toggle.current {
+  border-color: var(--border);
+  font-weight: 600;
+}
+
+.canvas-header :is(.canvas-popout, .pane-fullscreen, .canvas-hide, .canvas-dock) {
+  flex-shrink: 0;
+  white-space: nowrap;
 }
 
 /* Tabs: what the canvas can show sits side by side, and the one in front is raised. */
@@ -6713,7 +6761,7 @@ button.jump-to-latest svg {
   color: var(--faint);
 }
 
-.canvas-header[data-fold="3"] .canvas-outcome {
+.canvas-header:is([data-fold="3"], [data-fold="4"]) .canvas-outcome {
   flex-shrink: 1;
   min-width: 0;
   overflow: hidden;
@@ -7766,7 +7814,7 @@ button.jump-to-latest svg {
   flex: none;
 }
 
-.canvas-popout svg {
+:is(.canvas-popout, .canvas-hide) svg {
   width: 14px;
   height: 14px;
   display: block;

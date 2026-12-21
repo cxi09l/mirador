@@ -468,6 +468,7 @@ export const hints: Messages["hints"] = {
   canvasNewer: "Muestra el elemento siguiente del lienzo.",
   canvasHistory: "Todo lo que el agente dibujó o preguntó en esta conversación, lo más reciente primero.",
   canvasPageTab: "Vuelve a lo que el agente mostró en el lienzo.",
+  canvasOtherTabs: "Pestañas que no caben en la barra. Ensancha el lienzo para que vuelvan.",
   canvasMore:
     "Lo que puedes hacer con lo que muestra el lienzo: buscar texto en la página, copiarla o guardarla, abrirla en una ventana propia, pasar al elemento anterior o siguiente, o vaciar el lienzo (no se elimina nada: se queda en el historial). En un panel estrecho también están aquí los otros botones de la barra, y las aplicaciones que usan otras conversaciones de este espacio de trabajo.",
   canvasPoint:

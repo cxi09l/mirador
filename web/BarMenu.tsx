@@ -132,6 +132,8 @@ export function BarMenu({
   hint,
   entries,
   flashing = false,
+  current = false,
+  folded = false,
   align = "right",
 }: {
   className: string;
@@ -143,33 +145,43 @@ export function BarMenu({
   entries: BarMenuEntry[];
   /** Flashes the button, as for the agent's change to what the menu holds. */
   flashing?: boolean;
+  /** Raises the button, as for a menu that holds the open tab. */
+  current?: boolean;
+  /** Leaves the button out of sight, still there to be measured. */
+  folded?: boolean;
   align?: "right" | "side";
 }) {
   const root = useRef<HTMLDivElement>(null);
+  const menu = useRef<HTMLUListElement>(null);
   const button = useRef<HTMLButtonElement>(null);
   const [placement, setPlacement] = useState<CSSProperties | null>(null);
   const open = placement !== null;
   useClosing(open, root, () => setPlacement(null));
+  useKeptInWindow(menu, placement);
+  useEffect(() => {
+    if (folded) setPlacement(null);
+  }, [folded]);
   const choose = (entry: BarMenuEntry) => {
     setPlacement(null);
     entry.onChoose(button.current!);
   };
   return (
-    <div className={`bar-menu ${className}`} ref={root}>
+    <div className={`bar-menu ${className}`} data-folded={folded ? "" : undefined} ref={root}>
       <button
         ref={button}
         type="button"
-        className={["bar-menu-toggle", open && "on", flashing && "agent-edited"].filter(Boolean).join(" ")}
+        className={["bar-menu-toggle", open && "on", current && "current", flashing && "agent-edited"].filter(Boolean).join(" ")}
         aria-haspopup="menu"
         aria-expanded={open}
         aria-label={buttonName}
+        aria-current={current || undefined}
         data-hint={hint}
         onClick={(event) => setPlacement(open ? null : (align === "side" ? placedBelowOnItsSide : placedBelow)(event.currentTarget))}
       >
         {label}
       </button>
       {open && (
-        <ul role="menu" aria-label={menuName} style={placement}>
+        <ul role="menu" ref={menu} aria-label={menuName} style={placement}>
           {entries.map((entry, index) => (
             <Fragment key={entry.label}>
               {entry.separatorBefore && index > 0 && <li role="separator" />}

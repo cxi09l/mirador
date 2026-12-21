@@ -133,12 +133,13 @@ export function focusQuestionAnswer(form: HTMLFormElement) {
 
 /**
  * The canvas takes focus on the control the user most likely wants: a waiting question's answer, else the page itself,
- * else the bar's tab for what is in front, else the bar's ⋯ button, as when the bar has folded its tabs into it.
+ * else the bar's tab for what is in front, else the +N menu where that tab didn't fit on the bar, else the bar's ⋯ button.
  */
 const CANVAS_FOCUS_ORDER = [
   ...QUESTION_FOCUS_ORDER.map((selector) => `.canvas-body .ask ${selector}`),
   ".canvas-body iframe",
   '.canvas-header :is(.page-tab, .changes-toggle, .checklist-toggle, .app-toggle)[aria-pressed="true"]:not(:disabled)',
+  ".canvas-header .other-tabs .bar-menu-toggle.current",
   ".canvas-header .canvas-more .bar-menu-toggle",
 ];
 

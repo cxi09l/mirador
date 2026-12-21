@@ -512,6 +512,17 @@ export async function chooseFromCanvasMore(page: Page, entry: string) {
   await menu.getByRole("menuitem", { name: entry, exact: true }).or(menu.getByRole("menuitemcheckbox", { name: entry, exact: true })).click();
 }
 
+export const otherCanvasTabs = (page: Page) => page.locator(".canvas-header:visible .other-tabs .bar-menu-toggle");
+export const otherCanvasTabsMenu = (page: Page) => page.getByRole("menu", { name: "Other tabs" });
+
+/** Opens a tab that didn't fit on the canvas bar from the +N menu that holds it. */
+export async function chooseOtherCanvasTab(page: Page, tab: string) {
+  await otherCanvasTabs(page).click();
+  await expect(otherCanvasTabsMenu(page)).toBeVisible();
+  await untilPagePainted(page);
+  await otherCanvasTabsMenu(page).getByRole("menuitemcheckbox", { name: tab }).click();
+}
+
 export async function openCanvasHistory(page: Page) {
   const toggle = page.locator(".history-toggle:visible");
   if ((await toggle.getAttribute("aria-expanded")) !== "true") await toggle.click();

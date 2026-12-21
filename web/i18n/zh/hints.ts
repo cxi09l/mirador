@@ -428,6 +428,7 @@ export const hints: Messages["hints"] = {
   canvasNewer: "显示下一个画布项目。",
   canvasHistory: "Agent 在这个对话中绘制或询问的一切，最新的在前。",
   canvasPageTab: "回到 Agent 在画布上显示的内容。",
+  canvasOtherTabs: "栏中放不下的标签页。加宽画布即可让它们回到栏中。",
   canvasMore:
     "对画布所显示内容的操作：在页面里查找文字、复制或保存页面、在单独的窗口中打开、切换到更早或更新的项目，或清空画布（不会删除任何内容：它仍保留在历史中）。窗格较窄时，栏中的其他按钮也在这里，还有这个工作区其他对话所用的应用。",
   canvasPoint:
