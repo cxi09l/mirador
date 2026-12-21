@@ -1613,6 +1613,7 @@ test.describe.serial("Media generation workflows", () => {
     await studio.locator(".media-studio-param", { hasText: "Size" }).locator("select").selectOption("1024x1024");
     await studio.locator(".media-studio-prompt").fill("base portrait");
     await studio.getByRole("button", { name: "Generate", exact: true }).click();
+    await expect(studio.locator(".media-studio-stage-card .media-canvas-prompt")).toHaveText("base portrait");
     await expect(studio.locator(".media-studio-stage-card")).toHaveAttribute("data-media-state", "ready", { timeout: 20_000 });
     expect(radianceRequests.filter((r) => r.method === "POST" && r.path === "/v1/images/generations").at(-1)?.body).toMatchObject({
       size: "1024x1024",
