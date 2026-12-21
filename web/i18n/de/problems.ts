@@ -478,6 +478,7 @@ export const problems: Messages["problems"] = {
   pluginWindowNeedsNewerApi: (brought, named) =>
     `das Canvas-Host-Modul hat ein Fenster oder hört auf Aktivität, was Plugin-API ${brought} eingeführt hat; plugin.json nennt API ${named}`,
   workspaceTabNeedsNewerApi: (brought, named) => `das Canvas-Host-Modul hat einen Tab für Arbeitsbereiche, den Plugin-API ${brought} eingeführt hat; plugin.json nennt API ${named}`,
+  tabPerConversationNeedsNewerApi: (brought, named) => `das Canvas-Host-Modul hat einen Tab für Arbeitsbereiche mit eigenem Zustand je Unterhaltung, den Plugin-API ${brought} eingeführt hat; plugin.json nennt API ${named}`,
   roomTabNeedsNewerApi: (brought, named) => `das Canvas-Host-Modul hat einen Tab für Räume oder hört auf Raum-Antworten, was Plugin-API ${brought} eingeführt hat; plugin.json nennt API ${named}`,
   pluginBackgroundNeedsNewerApi: (brought, named) => `das Canvas-Host-Modul arbeitet im Hintergrund, was Plugin-API ${brought} eingeführt hat; plugin.json nennt API ${named}`,
   pluginTypedSettingsNeedNewerApi: (brought, named) =>

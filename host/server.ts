@@ -3080,11 +3080,15 @@ export function startServer(services: HostServices) {
           (answer) => reply({ type: "plugin-window.acted", requestId: message.requestId, reply: answer, problem: null }),
           (error) => reply({ type: "plugin-window.acted", requestId: message.requestId, reply: null, problem: messageOf(error) }),
         );
-      case "plugin-tab.subscribe":
-        socket.data.pluginTabSubscriptions.add(message.workspaceId);
-        return canvasPlugins.workspaceTabStateMessages(message.workspaceId).forEach((state) => void state.then(reply));
+      case "plugin-tab.subscribe": {
+        const { workspaceId, conversationId = null } = message;
+        const shownIn = socket.data.pluginTabSubscriptions.get(workspaceId);
+        const conversationSwitched = shownIn !== undefined && shownIn !== conversationId;
+        socket.data.pluginTabSubscriptions.set(workspaceId, conversationId);
+        return canvasPlugins.workspaceTabStateMessages(workspaceId, conversationId, { perConversationOnly: conversationSwitched }).forEach((state) => void state.then(reply));
+      }
       case "plugin-tab.action":
-        return void canvasPlugins.actInWorkspaceTab(message.plugin, message.workspaceId, message.action).then(
+        return void canvasPlugins.actInWorkspaceTab(message.plugin, message.workspaceId, message.action, message.conversationId).then(
           (answer) => reply({ type: "plugin-tab.acted", requestId: message.requestId, reply: answer, problem: null }),
           (error) => reply({ type: "plugin-tab.acted", requestId: message.requestId, reply: null, problem: messageOf(error) }),
         );

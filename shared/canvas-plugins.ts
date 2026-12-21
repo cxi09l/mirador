@@ -471,6 +471,8 @@ export type PluginActivityKind = PluginActivity["kind"];
 export type PluginActivityEvent = PluginActivity & {
   conversationId: string;
   conversationTitle: string;
+  /** The workspace the conversation is in. Plugin API 41 brought it. */
+  workspaceId: string;
   /**
    * The agent's id of the conversation's session as the event happened, as `StatuslineContext.sessionId` has it, so a
    * plugin can keep each session a conversation had; null before its first session started. Plugin API 14 brought it.
@@ -559,6 +561,11 @@ export interface WorkspaceConversationStart extends ConversationChoices {
 /** What a plugin's workspace tab reaches: its workspace, what it keeps for that workspace, and a way to say its state changed. */
 export interface WorkspaceTabContext extends ReadsTimes {
   workspace: PluginWorkspace;
+  /**
+   * The conversation a `perConversation` tab is open in. Null for any other tab, in background work, and for a client that
+   * names no conversation, such as an older phone app. Plugin API 41 brought it.
+   */
+  conversationId: string | null;
   /** What the plugin keeps for this workspace alone, across restarts; values are JSON. */
   storage: CanvasPluginStorage;
   /** What the plugin keeps across workspaces, as a window's storage. */
@@ -717,6 +724,11 @@ export interface RoomTab<State = unknown> {
  * Plugin API 7 brought it.
  */
 export interface WorkspaceTab<State = unknown> {
+  /**
+   * The tab has a state of its own in each conversation it is open in, which `conversationId` in its context names;
+   * without it the workspace's conversations show one state. Plugin API 41 brought it.
+   */
+  perConversation?: boolean;
   /** Whether the workspace gets the tab, e.g. only one with a git repo; every workspace does without it. */
   shows?(context: WorkspaceTabContext): boolean | Promise<boolean>;
   state(context: WorkspaceTabContext): State | Promise<State>;

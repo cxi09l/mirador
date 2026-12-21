@@ -227,6 +227,7 @@ export type HostProblem =
   | { code: "plugin-window-needs-newer-api"; brought: number; named: number }
   | { code: "workspace-tab-needs-newer-api"; brought: number; named: number }
   | { code: "room-tab-needs-newer-api"; brought: number; named: number }
+  | { code: "tab-per-conversation-needs-newer-api"; brought: number; named: number }
   | { code: "plugin-background-needs-newer-api"; brought: number; named: number }
   | { code: "plugin-typed-settings-need-newer-api"; brought: number; named: number }
   | { code: "plugin-switch-needs-newer-api"; brought: number; named: number }

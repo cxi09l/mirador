@@ -473,6 +473,7 @@ export const problems: Messages["problems"] = {
   pluginWindowNeedsNewerApi: (brought, named) =>
     `a vászon host moduljának van ablaka, vagy figyeli a tevékenységet, ami a bővítmény-API ${brought}. változatával jelent meg; a plugin.json-ban megadott API: ${named}`,
   workspaceTabNeedsNewerApi: (brought, named) => `a vászon host moduljának van munkaterület-lapja, ami a bővítmény-API ${brought}. változatával jelent meg; a plugin.json-ban megadott API: ${named}`,
+  tabPerConversationNeedsNewerApi: (brought, named) => `a vászon host moduljának beszélgetésenként külön állapotú munkaterület-lapja van, ami a bővítmény-API ${brought}. változatával jelent meg; a plugin.json-ban megadott API: ${named}`,
   roomTabNeedsNewerApi: (brought, named) => `a vászon host moduljának van szobalapja vagy szobaválaszokat figyel, ami a bővítmény-API ${brought}. változatával jelent meg; a plugin.json-ban megadott API: ${named}`,
   pluginBackgroundNeedsNewerApi: (brought, named) => `a vászon host modulja a háttérben is dolgozik, ami a bővítmény-API ${brought}. változatával jelent meg; a plugin.json-ban megadott API: ${named}`,
   pluginTypedSettingsNeedNewerApi: (brought, named) =>

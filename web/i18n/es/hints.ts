@@ -489,6 +489,7 @@ export const hints: Messages["hints"] = {
   shownFileDownload: "Descarga el archivo de la máquina del host a este dispositivo.",
   canvasApp: "La aplicación que esta conversación tiene abierta, que tú y su agente cambian juntos. Otra conversación del espacio de trabajo tiene su propio documento.",
   canvasWorkspaceTab: "La pestaña de un plugin para este espacio de trabajo, la misma en cada una de sus conversaciones.",
+  canvasConversationTab: "La pestaña de un plugin para esta conversación: las demás conversaciones del espacio de trabajo tienen la suya.",
   canvasRoomTab: "La pestaña de un plugin para esta sala, compartida por todos en ella.",
   canvasMedia: "Genera, edita y explora imágenes y video junto a tu conversación.",
   canvasChecklist:

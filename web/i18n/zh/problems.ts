@@ -449,6 +449,7 @@ export const problems: Messages["problems"] = {
   engineDownloadWrongSize: (url, bytes) => `${url} 下载下来的大小不是 ${bytes} 字节。`,
   pluginWindowNeedsNewerApi: (brought, named) => `画布 host 模块有窗口或监听活动，这是插件 API ${brought} 引入的；plugin.json 写的是 API ${named}`,
   workspaceTabNeedsNewerApi: (brought, named) => `画布 host 模块有工作区标签页，这是插件 API ${brought} 引入的；plugin.json 写的是 API ${named}`,
+  tabPerConversationNeedsNewerApi: (brought, named) => `画布 host 模块有为每个对话单独保存状态的工作区标签页，这是插件 API ${brought} 引入的；plugin.json 写的是 API ${named}`,
   roomTabNeedsNewerApi: (brought, named) => `画布 host 模块有房间标签页或监听房间回复，这是插件 API ${brought} 引入的；plugin.json 写的是 API ${named}`,
   pluginBackgroundNeedsNewerApi: (brought, named) => `画布 host 模块在后台工作，这是插件 API ${brought} 引入的；plugin.json 写的是 API ${named}`,
   pluginTypedSettingsNeedNewerApi: (brought, named) => `plugin.json 有需要输入或开关的配置设置，这是插件 API ${brought} 引入的；它写的是 API ${named}`,

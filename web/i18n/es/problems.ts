@@ -473,6 +473,7 @@ export const problems: Messages["problems"] = {
   pluginWindowNeedsNewerApi: (brought, named) =>
     `el módulo del host del lienzo tiene una ventana o escucha la actividad, que llegó con la API de plugins ${brought}; plugin.json indica la API ${named}`,
   workspaceTabNeedsNewerApi: (brought, named) => `el módulo del host del lienzo tiene una pestaña del espacio de trabajo, que llegó con la API de plugins ${brought}; plugin.json indica la API ${named}`,
+  tabPerConversationNeedsNewerApi: (brought, named) => `el módulo del host del lienzo tiene una pestaña del espacio de trabajo con un estado por conversación, que llegó con la API de plugins ${brought}; plugin.json indica la API ${named}`,
   roomTabNeedsNewerApi: (brought, named) => `el módulo del host del lienzo tiene una pestaña de sala o escucha respuestas de sala, que llegó con la API de plugins ${brought}; plugin.json indica la API ${named}`,
   pluginBackgroundNeedsNewerApi: (brought, named) => `el módulo del host del lienzo trabaja en segundo plano, lo que llegó con la API de plugins ${brought}; plugin.json indica la API ${named}`,
   pluginTypedSettingsNeedNewerApi: (brought, named) =>

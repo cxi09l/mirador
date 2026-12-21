@@ -327,6 +327,8 @@ export interface AppState {
   workspaceTabs: Record<string, string>;
   /** Each workspace's plugin tabs, by workspace id, then plugin name: only those of workspaces the page subscribed to. */
   pluginTabs: Record<string, Record<string, PluginTabState>>;
+  /** The same for the tabs that have a state per conversation, by conversation id: only those of conversations whose canvas is kept. */
+  conversationPluginTabs: Record<string, Record<string, PluginTabState>>;
   /** The plugins that have a room tab: their titles by name. */
   roomTabs: Record<string, string>;
   /** Each room's plugin tabs, by room id, then plugin name: only those of rooms the page subscribed to. */
@@ -471,6 +473,7 @@ export const initialState: AppState = {
   pluginWindows: {},
   workspaceTabs: {},
   pluginTabs: {},
+  conversationPluginTabs: {},
   roomTabs: {},
   roomPluginTabs: {},
   appDocuments: {},
@@ -512,6 +515,17 @@ export const KEPT_CONVERSATIONS = 5;
 function openDocumentsOnly(documents: Record<string, AppDocumentState>, openApps: OpenApp[]) {
   const open = new Set(openApps.map(({ documentId }) => documentId));
   return Object.fromEntries(Object.entries(documents).filter(([documentId]) => open.has(documentId)));
+}
+
+type PluginTabStates = Record<string, Record<string, PluginTabState>>;
+
+const withNewerTab = (tabs: PluginTabStates, shownIn: string, plugin: string, tab: PluginTabState): PluginTabStates =>
+  tab.seq < (tabs[shownIn]?.[plugin]?.seq ?? -Infinity) ? tabs : { ...tabs, [shownIn]: { ...tabs[shownIn], [plugin]: tab } };
+
+/** A tab's state can be large, such as a live page's screenshots, so it goes once its conversation's canvas isn't kept. */
+function openConversationsOnly(tabs: PluginTabStates, { kept, sideChats }: Pick<AppState, "kept" | "sideChats">): PluginTabStates {
+  const open = new Set([...kept, ...sideChats].map(({ conversationId }) => conversationId));
+  return Object.fromEntries(Object.entries(tabs).filter(([conversationId]) => open.has(conversationId)));
 }
 
 export const selectedOpen = (state: AppState) => state.kept.find(({ conversationId }) => conversationId === state.selectedConversationId) ?? null;
@@ -793,9 +807,10 @@ function applyServerMessage(state: AppState, message: ServerMessage): AppState {
       return exists(state.selectedConversationId) ? withRoom : { ...withRoom, selectedConversationId: null };
     }
     case "plugin-tab.state": {
-      const { workspaceId, plugin, seq, shown, state: tabState, problem } = message;
-      if (seq < (state.pluginTabs[workspaceId]?.[plugin]?.seq ?? -Infinity)) return state;
-      return { ...state, pluginTabs: { ...state.pluginTabs, [workspaceId]: { ...state.pluginTabs[workspaceId], [plugin]: { seq, shown, state: tabState, problem } } } };
+      const { workspaceId, conversationId, plugin, seq, shown, state: tabState, problem } = message;
+      const tab = { seq, shown, state: tabState, problem };
+      if (conversationId === undefined) return { ...state, pluginTabs: withNewerTab(state.pluginTabs, workspaceId, plugin, tab) };
+      return { ...state, conversationPluginTabs: openConversationsOnly(withNewerTab(state.conversationPluginTabs, conversationId, plugin, tab), state) };
     }
     case "room-tab.state": {
       const { roomId, plugin, seq, shown, state: tabState, problem } = message;

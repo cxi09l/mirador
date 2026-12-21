@@ -464,9 +464,9 @@ export type ClientMessage =
   /** What the user did in a plugin's own window, for its host code; answered with "plugin-window.acted". */
   | { type: "plugin-window.action"; requestId: string; plugin: string; action: unknown }
   /** A workspace's tabs of the plugins came into view: each gets its state now, and again whenever its plugin changes it. */
-  | { type: "plugin-tab.subscribe"; workspaceId: string }
+  | { type: "plugin-tab.subscribe"; workspaceId: string; conversationId?: string }
   /** What the user did in a plugin's workspace tab, for its host code; answered with "plugin-tab.acted". */
-  | { type: "plugin-tab.action"; requestId: string; plugin: string; workspaceId: string; action: unknown }
+  | { type: "plugin-tab.action"; requestId: string; plugin: string; workspaceId: string; conversationId?: string; action: unknown }
   /** A room's tabs of the plugins came into view: each enabled plugin with a room tab gets its state now and on change. */
   | { type: "room-tab.subscribe"; roomId: string }
   /** What the owner or an approver did in a plugin's room tab, for its host code; answered with "room-tab.acted". */
@@ -1234,8 +1234,9 @@ export type ServerMessage =
   /**
    * A plugin's tab in a workspace: whether the workspace gets it, and its state, or why there is none. `seq` grows with
    * each time the host asks for a state, across restarts too, so a page keeps the newest asked for, whichever answers last.
+   * `conversationId` names the conversation whose state it is, for a tab that has one for each.
    */
-  | { type: "plugin-tab.state"; plugin: string; workspaceId: string; seq: number; shown: boolean; state: unknown; problem: string | null }
+  | { type: "plugin-tab.state"; plugin: string; workspaceId: string; conversationId?: string; seq: number; shown: boolean; state: unknown; problem: string | null }
   | { type: "plugin-tab.acted"; requestId: string; reply: unknown; problem: string | null }
   /** A plugin's tab in a room: whether the room gets it, and its state, or why there is none. */
   | { type: "room-tab.state"; plugin: string; roomId: string; seq: number; shown: boolean; state: unknown; problem: string | null }

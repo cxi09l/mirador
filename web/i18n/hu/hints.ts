@@ -480,6 +480,7 @@ export const hints: Messages["hints"] = {
   shownFileDownload: "Letölti a fájlt a host gépéről erre a készülékre.",
   canvasApp: "Az alkalmazás, amelyet ez a beszélgetés tart nyitva, és amelyet te és az ágense együtt módosítotok. A munkaterület egy másik beszélgetésének saját dokumentuma van.",
   canvasWorkspaceTab: "Egy bővítmény lapja ehhez a munkaterülethez, amely a munkaterület minden beszélgetésében ugyanaz.",
+  canvasConversationTab: "Egy bővítmény lapja ehhez a beszélgetéshez: a munkaterület többi beszélgetésének saját lapja van.",
   canvasRoomTab: "Egy bővítmény lapja ehhez a szobához, amelyet a szobában mindenki lát.",
   canvasMedia: "Képek és videók generálása, szerkesztése és böngészése a beszélgetés mellett.",
   canvasChecklist:

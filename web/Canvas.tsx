@@ -1545,8 +1545,9 @@ export function CanvasPanel({
             </Fragment>
           );
         })}
-        {workspaceTabs.map(({ plugin, title }) => {
+        {workspaceTabs.map(({ plugin, title, perConversation }) => {
           const shown = tab === pluginTab(plugin);
+          const workspaceHint = perConversation ? hints.canvasConversationTab : hints.canvasWorkspaceTab;
           return (
             <button
               key={plugin}
@@ -1554,7 +1555,7 @@ export function CanvasPanel({
               {...foldable(pluginTab(plugin))}
               className={`app-toggle workspace-tab-toggle ${shown ? "on" : ""}`}
               aria-pressed={shown}
-              data-hint={inRoom ? hints.canvasRoomTab : hints.canvasWorkspaceTab}
+              data-hint={inRoom ? hints.canvasRoomTab : workspaceHint}
               onClick={() => toggleTab(pluginTab(plugin))}
             >
               <span className={shown ? "canvas-title" : undefined}>{title}</span>

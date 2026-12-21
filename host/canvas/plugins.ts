@@ -1015,7 +1015,7 @@ export class CanvasPlugins {
     const listening = this.activityListenersOf(conversationId);
     const conversation = listening.length > 0 ? this.store.findConversation(conversationId) : undefined;
     if (!conversation) return;
-    const event: PluginActivityEvent = { ...activity, conversationId, conversationTitle: conversation.title, sessionId: conversation.acpSessionId, at: Date.now() };
+    const event: PluginActivityEvent = { ...activity, conversationId, conversationTitle: conversation.title, workspaceId: conversation.workspaceId, sessionId: conversation.acpSessionId, at: Date.now() };
     queueMicrotask(() => listening.forEach((plugin) => this.tellActivity(plugin, event)));
   }
 
@@ -1081,22 +1081,25 @@ export class CanvasPlugins {
     return Object.fromEntries(this.plugins.filter(({ host }) => host.workspaceTab).map(({ manifest }) => [manifest.name, manifest.title]));
   }
 
-  /** Every workspace tab's state in the workspace, one message each, as each settles. */
-  workspaceTabStateMessages(workspaceId: string): Promise<ServerMessage>[] {
-    return this.plugins.filter(({ host }) => host.workspaceTab).map((plugin) => this.workspaceTabStateMessage(plugin, workspaceId));
+  /** Every workspace tab's state in the workspace, or of those with one per conversation only, one message each, as each settles. */
+  workspaceTabStateMessages(workspaceId: string, conversationId: string | null = null, { perConversationOnly = false } = {}): Promise<ServerMessage>[] {
+    return this.plugins
+      .filter(({ host }) => (perConversationOnly ? host.workspaceTab?.perConversation : host.workspaceTab))
+      .map((plugin) => this.workspaceTabStateMessage(plugin, workspaceId, conversationId));
   }
 
   /** Starts at the clock, so states asked for after a restart still come after those asked for before it. */
   private tabStatesAsked = Date.now();
 
-  private async workspaceTabStateMessage(plugin: CanvasPlugin, workspaceId: string): Promise<ServerMessage> {
-    const about = { type: "plugin-tab.state" as const, plugin: plugin.manifest.name, workspaceId, seq: ++this.tabStatesAsked };
+  private async workspaceTabStateMessage(plugin: CanvasPlugin, workspaceId: string, shownIn: string | null = null): Promise<ServerMessage> {
+    const conversationId = plugin.host.workspaceTab?.perConversation ? shownIn : null;
+    const about = { type: "plugin-tab.state" as const, plugin: plugin.manifest.name, workspaceId, ...(conversationId !== null && { conversationId }), seq: ++this.tabStatesAsked };
     if (!this.isEnabledInWorkspace(plugin.manifest.name, workspaceId)) {
       return { ...about, shown: false, state: null, problem: null };
     }
     try {
       const tab = plugin.host.workspaceTab!;
-      const context = this.workspaceTabContext(plugin, workspaceId);
+      const context = this.workspaceTabContext(plugin, workspaceId, conversationId);
       const shown = tab.shows ? await tab.shows(context) : true;
       return { ...about, shown, state: shown ? ((await tab.state(context)) ?? null) : null, problem: null };
     } catch (error) {
@@ -1138,23 +1141,29 @@ export class CanvasPlugins {
   }
 
   /** The user's action in a plugin's workspace tab, for its host code; resolves to its reply. */
-  async actInWorkspaceTab(name: string, workspaceId: string, action: unknown): Promise<unknown> {
+  async actInWorkspaceTab(name: string, workspaceId: string, action: unknown, shownIn: string | null = null): Promise<unknown> {
     const plugin = this.plugins.find(({ manifest }) => manifest.name === name);
     const tab = plugin?.host.workspaceTab;
     if (!plugin || !tab) throw new Error(plugin ? `${plugin.manifest.title} has no workspace tab.` : `No plugin named ${name} is installed.`);
     if (!this.isEnabledInWorkspace(name, workspaceId)) throw new Error(`${plugin.manifest.title} isn't enabled in this workspace.`);
     if (!tab.action) throw new Error(`${plugin.manifest.title} takes no actions from its tab.`);
-    return (await tab.action(action, this.workspaceTabContext(plugin, workspaceId))) ?? null;
+    return (await tab.action(action, this.workspaceTabContext(plugin, workspaceId, tab.perConversation ? shownIn : null))) ?? null;
   }
 
-  private workspaceTabContext(plugin: CanvasPlugin, workspaceId: string): WorkspaceTabContext {
+  private isInWorkspace(conversationId: string, workspaceId: string) {
+    return this.store.findConversation(conversationId)?.workspaceId === workspaceId;
+  }
+
+  private workspaceTabContext(plugin: CanvasPlugin, workspaceId: string, conversationId: string | null = null): WorkspaceTabContext {
     const workspace = this.store.findWorkspace(workspaceId);
     if (!workspace) throw new Error(`No workspace ${workspaceId} is open in Mirador.`);
+    if (conversationId !== null && !this.isInWorkspace(conversationId, workspaceId)) throw new Error(`Conversation ${conversationId} isn't one of this workspace's.`);
     const shared = this.storageOf(plugin);
     const keyed = (key: string) => `workspace:${workspaceId}:${key}`;
     return {
       ...this.readsTimes(),
       workspace: { id: workspace.id, name: workspace.name, folder: workspace.path },
+      conversationId,
       storage: { get: (key) => shared.get(keyed(key)), set: (key, value) => shared.set(keyed(key), value) },
       sharedStorage: shared,
       changed: () => this.workspaceTabChanged(plugin, workspaceId),
@@ -1200,8 +1209,21 @@ export class CanvasPlugins {
     for (const plugin of this.plugins) {
       if (!plugin.host.workspaceTab) continue;
       if (pluginNames && !pluginNames.includes(plugin.manifest.name)) continue;
-      void this.workspaceTabStateMessage(plugin, workspaceId).then((message) => this.hub.publishToPluginTabs(workspaceId, message));
+      this.publishWorkspaceTab(plugin, workspaceId);
     }
+  }
+
+  private publishWorkspaceTab(plugin: CanvasPlugin, workspaceId: string) {
+    if (!plugin.host.workspaceTab?.perConversation) {
+      void this.workspaceTabStateMessage(plugin, workspaceId).then((message) => this.hub.publishToPluginTabs(workspaceId, message));
+      return;
+    }
+    this.hub
+      .conversationsShowingPluginTabs(workspaceId)
+      .filter((conversationId) => conversationId === null || this.isInWorkspace(conversationId, workspaceId))
+      .forEach((conversationId) => {
+        void this.workspaceTabStateMessage(plugin, workspaceId, conversationId).then((message) => this.hub.publishToPluginTabs(workspaceId, message, conversationId));
+      });
   }
 
   /** A plugin's global workspace default changed: push fresh workspace-tab state across every open workspace. */
@@ -1218,7 +1240,7 @@ export class CanvasPlugins {
     this.tabsSettling.add(key);
     setTimeout(() => {
       this.tabsSettling.delete(key);
-      void this.workspaceTabStateMessage(plugin, workspaceId).then((message) => this.hub.publishToPluginTabs(workspaceId, message));
+      this.publishWorkspaceTab(plugin, workspaceId);
     }, WINDOW_STATE_SETTLES_MS);
   }
 

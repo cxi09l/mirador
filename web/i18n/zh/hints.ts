@@ -449,6 +449,7 @@ export const hints: Messages["hints"] = {
   shownFileDownload: "把文件从 host 的机器下载到这台设备。",
   canvasApp: "此对话打开的应用，你和它的 Agent 一起修改。工作区的另一个对话有自己的文档。",
   canvasWorkspaceTab: "插件为这个工作区提供的标签页，在工作区的每个对话中都相同。",
+  canvasConversationTab: "插件为这个对话提供的标签页：工作区的其他对话各有自己的标签页。",
   canvasRoomTab: "插件为这个房间提供的标签页，房间里的成员共享查看。",
   canvasMedia: "在对话旁生成、编辑和浏览图像与视频。",
   canvasChecklist:

@@ -53,9 +53,14 @@ import { quoted } from "./quoted.ts";
  * choice and the value it must hold (`{ setting, is }`), a choice of two or three values ask to be drawn as a switch
  * (`display: "segmented"`), and the host module say what the settings will do (`describeSettings`); API 39 lets a
  * canvas host module export and import per-workspace plugin data through Mirador's settings transfer (`workspaceTransfer`);
- * API 40 tells a plugin's `replied` why a conversation it started failed (`problem`).
+ * API 40 tells a plugin's `replied` why a conversation it started failed (`problem`); API 41 lets a workspace tab keep a
+ * state of its own for each conversation it is open in (`perConversation`), and tells a plugin's `activity` which
+ * workspace the conversation is in.
  */
-export const APP_PLUGIN_API = 40;
+export const APP_PLUGIN_API = 41;
+
+/** The first plugin API whose workspace tab may keep a state of its own for each conversation it is open in. */
+export const TAB_PER_CONVERSATION_API = 41;
 
 /** The first plugin API whose canvas host module may export and import per-workspace plugin data through settings transfer. */
 export const PLUGIN_TRANSFER_API = 39;

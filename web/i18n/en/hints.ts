@@ -458,6 +458,7 @@ export const hints = {
   shownFileDownload: "Downloads the file from the host's machine to this device.",
   canvasApp: "The app this conversation has open, which you and its agent change together. Another conversation of the workspace has a document of its own.",
   canvasWorkspaceTab: "A plugin's tab for this workspace, the same in each of its conversations.",
+  canvasConversationTab: "A plugin's tab for this conversation: the workspace's other conversations have their own.",
   canvasRoomTab: "A plugin's tab for this room, shared by everyone in it.",
   canvasMedia: "Generate, edit, and browse images and video beside your conversation.",
   canvasChecklist:

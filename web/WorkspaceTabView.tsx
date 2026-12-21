@@ -24,11 +24,13 @@ export interface WorkspacePluginTab {
   title: string;
   state: unknown;
   problem: string | null;
+  /** Whether the workspace's other conversations have a state of their own in it. */
+  perConversation: boolean;
 }
 
-async function actInTab(plugin: string, workspaceId: string, action: unknown): Promise<unknown> {
+async function actInTab(plugin: string, workspaceId: string, conversationId: string, action: unknown): Promise<unknown> {
   const { reply, problem } = await connection.sendAndAwait(
-    (requestId) => ({ type: "plugin-tab.action", requestId, plugin, workspaceId, action }),
+    (requestId) => ({ type: "plugin-tab.action", requestId, plugin, workspaceId, conversationId, action }),
     (message, requestId) => (message.type === "plugin-tab.acted" && message.requestId === requestId ? message : undefined),
   );
   if (problem !== null) throw new Error(problem);
@@ -95,7 +97,7 @@ export function WorkspaceTabView({
     }
     if (!("requestId" in message) || typeof message.requestId !== "string") return handleUnanswered(message);
     const { requestId } = message;
-    if (message.kind === "item-send") void answer(requestId, () => actInTab(tab.plugin, workspaceId, message.action));
+    if (message.kind === "item-send") void answer(requestId, () => actInTab(tab.plugin, workspaceId, conversationId, message.action));
     if (message.kind === "item-prompt") void answer(requestId, () => promptFromTab(conversationId, String(message.text), enterWhileBusy === "after-turn"));
     if (message.kind === "tab-start-conversation") void answer(requestId, () => startConversationFromTab(workspaceId, String(message.text)));
     if (message.kind === "tab-add-to-composer") void answer(requestId, () => addToComposerFromTab(conversationId, String(message.text)));

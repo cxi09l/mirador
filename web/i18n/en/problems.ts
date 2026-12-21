@@ -482,6 +482,7 @@ export const problems = {
   pluginWindowNeedsNewerApi: (brought: number, named: number) =>
     `the canvas host module has a window or hears activity, which plugin API ${brought} brought; plugin.json names API ${named}`,
   workspaceTabNeedsNewerApi: (brought: number, named: number) => `the canvas host module has a workspace tab, which plugin API ${brought} brought; plugin.json names API ${named}`,
+  tabPerConversationNeedsNewerApi: (brought: number, named: number) => `the canvas host module has a workspace tab with a state per conversation, which plugin API ${brought} brought; plugin.json names API ${named}`,
   roomTabNeedsNewerApi: (brought: number, named: number) => `the canvas host module has a room tab or hears room answers, which plugin API ${brought} brought; plugin.json names API ${named}`,
   pluginBackgroundNeedsNewerApi: (brought: number, named: number) => `the canvas host module works in the background, which plugin API ${brought} brought; plugin.json names API ${named}`,
   pluginTypedSettingsNeedNewerApi: (brought: number, named: number) =>

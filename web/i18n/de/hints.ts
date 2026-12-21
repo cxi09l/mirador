@@ -491,6 +491,7 @@ export const hints: Messages["hints"] = {
   shownFileDownload: "Lädt die Datei vom Rechner des Hosts auf dieses Gerät.",
   canvasApp: "Die App, die diese Unterhaltung offen hat und die du und ihr Agent gemeinsam ändert. Eine andere Unterhaltung des Arbeitsbereichs hat ein eigenes Dokument.",
   canvasWorkspaceTab: "Der Tab eines Plugins für diesen Arbeitsbereich, in jeder seiner Unterhaltungen derselbe.",
+  canvasConversationTab: "Der Tab eines Plugins für diese Unterhaltung: Die anderen Unterhaltungen des Arbeitsbereichs haben ihren eigenen.",
   canvasRoomTab: "Der Tab eines Plugins für diesen Raum, den alle im Raum teilen.",
   canvasMedia: "Erzeuge, bearbeite und durchstöbere Bilder und Videos neben deiner Unterhaltung.",
   canvasChecklist:
