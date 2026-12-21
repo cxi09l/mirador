@@ -54,6 +54,20 @@ VIBE_AUTH_MECHANISM=api_key`,
 DEEPSEEK_API_KEY=$(security find-generic-password -s deepseek -w)`,
 };
 
+const INSTALLED_AGENTS_POLL_MS = 3_000;
+
+/** While a page offers agents, one installed or removed in the meantime shows without a reload. */
+function useInstalledAgentsKeptCurrent() {
+  useEffect(() => {
+    const ask = () => {
+      if (connection.status === "open") connection.send({ type: "settings.ask-installed-agents" });
+    };
+    ask();
+    const timer = setInterval(ask, INSTALLED_AGENTS_POLL_MS);
+    return () => clearInterval(timer);
+  }, []);
+}
+
 function useSaveProfile(onSaved: (profileId: string) => void) {
   const [pendingRequest, setPendingRequest] = useState<string | null>(null);
   const [saveProblem, setSaveProblem] = useState<string | null>(null);
@@ -635,6 +649,7 @@ function ProfileEditor({
 
 /** With no profile yet, the main pane offers the first: an agent this machine has, named after it, run as it is set up here. */
 export function FirstProfile({ installedAgents, conversations }: { installedAgents: HarnessId[]; conversations: Conversation[] }) {
+  useInstalledAgentsKeptCurrent();
   if (installedAgents.length === 0) {
     return (
       <div className="empty-state">
@@ -694,6 +709,7 @@ export function ProfilesDialog({
   guardLeave?: MutableRefObject<((leave: () => void) => void) | null>;
   onClose: () => void;
 }) {
+  useInstalledAgentsKeptCurrent();
   const [pluginRow, setPluginRow] = useState(openedAt);
   const [selectedId, setSelectedId] = useState(openedAt?.profileId ?? profiles[0]?.id ?? NEW_PROFILE);
   const [tab, setTab] = useState<EditorTab>(openedAt ? "plugins" : "launch");

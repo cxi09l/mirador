@@ -282,6 +282,8 @@ export type ClientMessage =
   | { type: "settings.set-sandbox-engine"; engine: SandboxKind | null }
   /** Settings shows the engines: each found that can't run sandboxes is asked again, and settings.sandbox-engines tells of any that says otherwise now. */
   | { type: "settings.ask-sandbox-engines" }
+  /** A page offering agents for a profile looks for those installed since it opened; settings.installed-agents answers it. */
+  | { type: "settings.ask-installed-agents" }
   /** The base image of every sandbox that names none of its own; null for Mirador's. Their agents start afresh on it. */
   | { type: "settings.set-sandbox-base-image"; baseImage: string | null }
   | { type: "settings.set-editor"; setting: EditorSetting }
@@ -936,6 +938,7 @@ export type ServerMessage =
   | { type: "settings.claude-program"; claudeProgram: ClaudeProgram }
   | { type: "settings.script-program"; scriptProgram: string }
   | { type: "settings.sandbox-engines"; sandboxEngines: SandboxEngines }
+  | { type: "settings.installed-agents"; installedAgents: HarnessId[] }
   | { type: "settings.sandbox-base-image"; baseImage: string | null }
   | { type: "settings.editor"; editor: EditorState }
   | { type: "settings.terminal-shells"; terminalShells: TerminalShellState }

@@ -2140,6 +2140,7 @@ export function startServer(services: HostServices) {
     hub.broadcast({ type: "settings.terminal-shells", terminalShells: terminalShellsNow() });
   }
 
+  const installedAgentsNow = () => installedHarnesses(store.claudeProgramSetting());
   const sandboxEnginesNow = () => sandboxEngines.now();
   const tellSandboxEngines = () => hub.broadcast({ type: "settings.sandbox-engines", sandboxEngines: sandboxEnginesNow() });
 
@@ -2713,6 +2714,8 @@ export function startServer(services: HostServices) {
         return setSandboxEngine(message.engine);
       case "settings.ask-sandbox-engines":
         return askSandboxEnginesAgain();
+      case "settings.ask-installed-agents":
+        return reply({ type: "settings.installed-agents", installedAgents: installedAgentsNow() });
       case "settings.set-sandbox-base-image":
         return setSandboxBaseImage(message.baseImage);
       case "settings.set-editor":
@@ -3971,7 +3974,7 @@ export function startServer(services: HostServices) {
       people: store.listPeople(),
       ownerId: store.ownerId(),
       you: socket.data.personId,
-      installedAgents: installedHarnesses(store.claudeProgramSetting()),
+      installedAgents: installedAgentsNow(),
       canvasAssetsOrigin: socket.data.canvasAssetsOrigin,
       agentsCanvasAssetsOrigin: config.canvasAssetsOrigin,
       machines: store.listMachines(),

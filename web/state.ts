@@ -909,6 +909,8 @@ function applyServerMessage(state: AppState, message: ServerMessage): AppState {
       return { ...state, scriptProgram: message.scriptProgram };
     case "settings.sandbox-engines":
       return { ...state, sandboxEngines: message.sandboxEngines };
+    case "settings.installed-agents":
+      return sameAgents(state.installedAgents, message.installedAgents) ? state : { ...state, installedAgents: message.installedAgents };
     case "settings.sandbox-base-image":
       return { ...state, sandboxBaseImage: message.baseImage };
     case "settings.editor":
@@ -1240,6 +1242,8 @@ const canvasOfLinksIn = ({ roomConversations }: AppState, conversationId: string
 
 const withoutShownFile = ({ shownFiles }: AppState, canvasId: string) => Object.fromEntries(Object.entries(shownFiles).filter(([id]) => id !== canvasId));
 const withoutFilesOf = ({ shownFiles }: AppState, conversationId: string) => Object.fromEntries(Object.entries(shownFiles).filter(([, file]) => file.conversationId !== conversationId));
+
+const sameAgents = (some: HarnessId[], others: HarnessId[]) => some.join() === others.join();
 
 export function reducer(state: AppState, action: AppAction): AppState {
   switch (action.type) {

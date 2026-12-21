@@ -739,6 +739,7 @@ export function personView(
     "settings.claude-program": HIDDEN,
     "settings.script-program": HIDDEN,
     "settings.sandbox-engines": HIDDEN,
+    "settings.installed-agents": HIDDEN,
     "settings.sandbox-base-image": HIDDEN,
     "settings.editor": HIDDEN,
     "settings.terminal-shells": HIDDEN,
