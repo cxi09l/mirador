@@ -161,6 +161,7 @@ import {
   MAX_UPLOADED_VIDEO_REF_BYTES,
   type MediaGenService,
 } from "./media-gen.ts";
+import { readStreamWithin } from "./media-gen-client.ts";
 import { described, englishProblem, HostProblemError, problemFieldsOf, problemOf, type DescribedProblem, type HostProblem } from "../shared/host-problems.ts";
 import { conversationCanvasToken, opencodeProfileCanvasToken } from "./canvas-token.ts";
 import { isImageName, isSandboxNetwork, isSandboxOwner, roomSandbox, workspaceSandbox, type SandboxEngines, type SandboxKind, type SandboxOwner } from "../shared/sandbox.ts";
@@ -324,10 +325,8 @@ export async function handleMediaReferenceUpload(
     return tooLargeResponse();
   }
   try {
-    const bytes = new Uint8Array(await request.arrayBuffer());
-    if (bytes.byteLength > maxBytes) {
-      return tooLargeResponse();
-    }
+    const bytes = await readStreamWithin(request.body, maxBytes);
+    if (!bytes) return tooLargeResponse();
     const stored = await mediaGen.storeUploadedReference(bytes, rawKind);
     return Response.json(stored);
   } catch (error) {

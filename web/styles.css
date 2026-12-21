@@ -19778,6 +19778,12 @@ button.shared-badge.has-waiting {
   background: var(--panel-2);
 }
 
+.media-canvas-view.resizable .media-3d-viewer {
+  height: 100%;
+  min-height: 0;
+  max-height: none;
+}
+
 .media-3d-viewport,
 .media-3d-canvas {
   display: block;

@@ -74,6 +74,7 @@ import {
   maskOpenAIImage,
   MAX_MEDIA_AUDIO_BYTES,
   MAX_MEDIA_IMAGE_BYTES,
+  MAX_MEDIA_LIBRARY_IMAGE_REF_BYTES,
   MAX_MEDIA_SHAPE_BYTES,
   MAX_MEDIA_VIDEO_BYTES,
   MediaFatalError,
@@ -91,10 +92,12 @@ import { workingCopyOf } from "./worktrees.ts";
 
 const DEFAULT_POLL_INTERVAL_MS = 2_500;
 export const MAX_UPLOADED_IMAGE_REF_BYTES = 20 * 1024 * 1024;
-export const MAX_MEDIA_LIBRARY_IMAGE_REF_BYTES = 100 * 1024 * 1024;
 export const MAX_UPLOADED_VIDEO_REF_BYTES = 100 * 1024 * 1024;
 export const MAX_UPLOADED_AUDIO_REF_BYTES = 50 * 1024 * 1024;
 export const MAX_VOICE_REFERENCES = 8;
+export const MAX_VOICE_REFERENCES_TOTAL_BYTES = 100 * 1024 * 1024;
+const STALLED_JOB = "The server reported no progress for hours, so Mirador stopped waiting.";
+const LONGEST_TIME_WITHOUT_PROGRESS_MS = 3 * 60 * 60 * 1000;
 const REF_TTL_MS = 2 * 60 * 60 * 1000;
 const MAX_TRANSIENT_POLL_ERRORS = 5;
 const THUMB_EXTENSIONS: readonly { ext: string; mimeType: string }[] = [
@@ -277,6 +280,8 @@ export interface MediaGenServiceOptions {
   dataDir: string;
   forbiddenPorts?: number[];
   pollIntervalMs?: number;
+  /** How many polls in a row may bring nothing new before a job counts as stuck. */
+  maxUnchangedPolls?: number;
   onAvailabilityChanged?: (availability: MediaAvailability) => void;
   /** A video or sound the agent asked to be woken for has finished or failed. */
   onGenerationFinished?: (generation: MediaGeneration) => void;
@@ -284,6 +289,18 @@ export interface MediaGenServiceOptions {
 }
 
 const isTerminalState = (state: MediaGeneration["state"]) => state === "ready" || state === "failed" || state === "cancelled";
+
+/** Counts polls, not hours, so a computer that slept overnight doesn't give up on a job that slept with it. */
+const stalledAfter = (unchangedPolls: number) => {
+  let last: string | null = null;
+  let unchanged = 0;
+  return (...seen: unknown[]): boolean => {
+    const now = JSON.stringify(seen);
+    unchanged = now === last ? unchanged + 1 : 0;
+    last = now;
+    return unchanged >= unchangedPolls;
+  };
+};
 
 const errorText = (error: unknown): string => (error instanceof Error ? error.message : String(error));
 
@@ -361,6 +378,7 @@ export class MediaGenService {
   private readonly mediaDir: string;
   private readonly forbiddenPorts: number[];
   private readonly pollIntervalMs: number;
+  private readonly maxUnchangedPolls: number;
   private readonly onAvailabilityChanged?: (availability: MediaAvailability) => void;
   private readonly onGenerationFinished?: (generation: MediaGeneration) => void;
   private readonly allowCrossOriginLoopback: boolean;
@@ -381,6 +399,7 @@ export class MediaGenService {
     this.mediaDir = resolve(join(options.dataDir, "media"));
     this.forbiddenPorts = options.forbiddenPorts ?? [];
     this.pollIntervalMs = options.pollIntervalMs ?? DEFAULT_POLL_INTERVAL_MS;
+    this.maxUnchangedPolls = options.maxUnchangedPolls ?? Math.ceil(LONGEST_TIME_WITHOUT_PROGRESS_MS / this.pollIntervalMs);
     this.onAvailabilityChanged = options.onAvailabilityChanged;
     this.onGenerationFinished = options.onGenerationFinished;
     this.allowCrossOriginLoopback = options.allowCrossOriginLoopback ?? false;
@@ -913,8 +932,8 @@ export class MediaGenService {
     if (hasVideoKeyframe && hasVideoRef2va) {
       throw new Error("Cannot mix keyframe images (input_image/last_frame) with reference media (ref2va).");
     }
-    if (endpoint.provider === "gemini" && (hasVideoRefVideos || hasVideoRefAudios || hasGuideAudio)) {
-      throw new Error("Gemini video models do not support reference videos, reference audio, or guide audio.");
+    if (endpoint.provider === "gemini" && (hasVideoRef2va || hasGuideAudio)) {
+      throw new Error("Gemini video models do not support reference images, reference videos, reference audio, or guide audio. Use a starting image instead.");
     }
 
     const hasAnyImageRef = Boolean(
@@ -947,6 +966,10 @@ export class MediaGenService {
       );
       if (hasSpeechOnlyField && (mode === "music" || discoveredModel?.capabilities.audioKind === "music")) {
         throw new Error(`Speech-only options (voice, language, split granularity, reference voices) cannot be used with music generation or model ${model}.`);
+      }
+      const takesNoVoice = discoveredModel?.capabilities.audioVoice === false && discoveredModel.capabilities.audioVoiceLibrary !== true;
+      if (input.voice?.trim() && takesNoVoice) {
+        throw new Error(`Model ${model} has no voices to choose from.`);
       }
       if (discoveredModel?.capabilities.audioInstructions === false && prompt) {
         throw new Error(`Model ${model} does not accept voice instructions.`);
@@ -1210,7 +1233,18 @@ export class MediaGenService {
       const requestedVoiceRefs = input.voiceReferences ?? [];
       const workspaceVoiceRefs = context.workspaceVoiceReferences ?? [];
       const totalVoiceRefs = requestedVoiceRefs.length + workspaceVoiceRefs.length;
-      const maxAudioRefs = discoveredModel?.capabilities.audioMaxReferences ?? MAX_VOICE_REFERENCES;
+      const maxAudioRefs = Math.min(discoveredModel?.capabilities.audioMaxReferences ?? MAX_VOICE_REFERENCES, MAX_VOICE_REFERENCES);
+      let voiceReferenceBytes = 0;
+      const addVoiceReference = (audio: MediaBinaryAsset, text: string) => {
+        voiceReferenceBytes += audio.bytes.byteLength;
+        if (audio.bytes.byteLength > MAX_UPLOADED_AUDIO_REF_BYTES) {
+          throw new Error(`Each reference voice can be at most ${MAX_UPLOADED_AUDIO_REF_BYTES / (1024 * 1024)} MB.`);
+        }
+        if (voiceReferenceBytes > MAX_VOICE_REFERENCES_TOTAL_BYTES) {
+          throw new Error(`Reference voices can be at most ${MAX_VOICE_REFERENCES_TOTAL_BYTES / (1024 * 1024)} MB together.`);
+        }
+        voiceReferences.push({ audio, text });
+      };
       if (totalVoiceRefs > maxAudioRefs) {
         if (maxAudioRefs === 0) {
           throw new Error(`Model ${model} does not support reference voices.`);
@@ -1225,18 +1259,18 @@ export class MediaGenService {
           throw new Error("Each reference voice must specify exactly one audio source.");
         }
         if (ref.mediaId) {
-          voiceReferences.push({ audio: (await this.loadMediaAsset(ref.mediaId, "audio")).asset, text });
+          addVoiceReference((await this.loadMediaAsset(ref.mediaId, "audio")).asset, text);
         } else if (ref.uploadId) {
-          voiceReferences.push({ audio: await this.loadUploadedReference(ref.uploadId, "audio"), text });
+          addVoiceReference(await this.loadUploadedReference(ref.uploadId, "audio"), text);
         } else {
-          voiceReferences.push({ audio: decodeAudioDataUrl(ref.dataUrl!, "Reference voice"), text });
+          addVoiceReference(decodeAudioDataUrl(ref.dataUrl!, "Reference voice"), text);
         }
       }
       for (const ref of workspaceVoiceRefs) {
         const text = ref.text.trim();
         if (!text) throw new Error("Each reference voice requires a non-empty transcript.");
         if (!workspace) throw new Error("A workspace is required when referencing workspace voice files.");
-        voiceReferences.push({ audio: await this.loadWorkspaceAsset(workspace, conversation, ref.workspacePath, "audio"), text });
+        addVoiceReference(await this.loadWorkspaceAsset(workspace, conversation, ref.workspacePath, "audio"), text);
       }
     }
 
@@ -1659,6 +1693,7 @@ export class MediaGenService {
     const controller = new AbortController();
     this.activeControllers.set(id, controller);
     let consecutiveTransientErrors = 0;
+    const isStalled = stalledAfter(this.maxUnchangedPolls);
     try {
       while (!this.stopped) {
         const current = this.store.findMediaGeneration(id);
@@ -1689,6 +1724,7 @@ export class MediaGenService {
             return await this.finishShape(latest, status.shape);
           }
           consecutiveTransientErrors = 0;
+          if (isStalled(status.status, status.stepsDone, status.steps)) return this.failGeneration(latest, STALLED_JOB);
           const progress =
             status.steps !== undefined && status.steps > 0 && status.stepsDone !== undefined
               ? Math.max(0, Math.min(100, Math.round((status.stepsDone / status.steps) * 100)))
@@ -2107,6 +2143,7 @@ export class MediaGenService {
     const controller = new AbortController();
     this.activeControllers.set(id, controller);
     let consecutiveTransientErrors = 0;
+    const isStalled = stalledAfter(this.maxUnchangedPolls);
     try {
       while (!this.stopped) {
         const current = this.store.findMediaGeneration(id);
@@ -2139,6 +2176,7 @@ export class MediaGenService {
               return await this.finishVideo(latest, video, null);
             }
             consecutiveTransientErrors = 0;
+            if (isStalled(status.status, status.progress)) return this.failGeneration(latest, STALLED_JOB);
             if (status.progress !== null && status.progress !== latest.progress) {
               this.persistAndBroadcast({ ...latest, state: "generating", progress: status.progress });
             }
@@ -2167,6 +2205,7 @@ export class MediaGenService {
               return await this.finishVideo(this.store.findMediaGeneration(id) ?? latest, downloaded.video, downloaded.thumbnail);
             }
             consecutiveTransientErrors = 0;
+            if (isStalled(normalized, job.progress)) return this.failGeneration(latest, STALLED_JOB);
             const progressChanged = job.progress !== null && job.progress !== latest.progress;
             const sizeChanged = reportedSize !== undefined && reportedSize !== latest.resultSize;
             if (progressChanged || sizeChanged) {

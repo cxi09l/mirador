@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type ClipboardEvent, type DragEvent, type FormEvent, type KeyboardEvent } from "react";
+import { useEffect, useMemo, useRef, useState, type ClipboardEvent, type Dispatch, type DragEvent, type FormEvent, type KeyboardEvent, type SetStateAction } from "react";
 import {
   activeMediaEndpointSource,
   activeVideoUpscaleEndpointSource,
@@ -760,7 +760,7 @@ function ImageDropzone({
   label: string;
   value: ImageInputValue;
   galleryImages: MediaGeneration[];
-  onChange: (next: ImageInputValue) => void;
+  onChange: Dispatch<SetStateAction<ImageInputValue>>;
   onError: (message: string | null) => void;
   onUploadingChange?: (uploading: boolean) => void;
 }) {
@@ -777,9 +777,13 @@ function ImageDropzone({
     onUploadingChange?.(busy);
   };
 
+  const pendingPreviewRef = useRef<string | null>(null);
+
   useEffect(() => {
     return () => {
       uploadSeqRef.current += 1;
+      const abandoned = pendingPreviewRef.current;
+      if (abandoned) onChange((current) => (current.previewUrl === abandoned ? EMPTY_IMAGE_INPUT : current));
       onUploadingChange?.(false);
     };
   }, []);
@@ -795,6 +799,7 @@ function ImageDropzone({
     const previewUrl = URL.createObjectURL(file);
     onError(null);
     onChange({ mediaId: null, uploadId: null, previewUrl });
+    pendingPreviewRef.current = previewUrl;
     setPickerOpen(false);
     setBusy(true);
     try {
@@ -806,7 +811,10 @@ function ImageDropzone({
       onChange(EMPTY_IMAGE_INPUT);
       onError(error instanceof Error ? error.message : String(error));
     } finally {
-      if (uploadSeqRef.current === seq) setBusy(false);
+      if (uploadSeqRef.current === seq) {
+        pendingPreviewRef.current = null;
+        setBusy(false);
+      }
     }
   };
 
@@ -1753,6 +1761,9 @@ export function MediaStudio({
   const maxRef2vaAudios = kind === "video" ? (activeModelObj?.capabilities.videoMaxRefAudios ?? 0) : 0;
   const showRef2vaSection = mode === "t2v" && (maxRef2vaImages > 0 || maxRef2vaVideos > 0 || maxRef2vaAudios > 0);
   const effectiveAudioModelId = modelValue.trim() || activeModelObj?.id || "";
+  const activeVideoSizePresets: readonly string[] = effectiveProvider === "gemini" ? GEMINI_VIDEO_SIZE_PRESETS : VIDEO_SIZE_PRESETS;
+  const activeDurationPresets: readonly number[] =
+    kind === "audio" ? SOUND_DURATION_PRESETS : effectiveProvider === "gemini" ? GEMINI_VIDEO_DURATION_PRESETS : VIDEO_DURATION_PRESETS;
   const audioMaxSeconds = kind === "audio" ? activeModelObj?.capabilities.audioMaxSeconds : undefined;
   const showSpeechInstructions = isSpeechMode && activeModelObj?.capabilities.audioInstructions !== false;
   const speechInstructionsRequired = isSpeechMode && activeModelObj?.capabilities.audioInstructionsRequired === true;
@@ -1763,6 +1774,9 @@ export function MediaStudio({
   const maxAudioRefs = isSpeechMode ? (activeModelObj?.capabilities.audioMaxReferences ?? (customModelMode || !activeModelObj ? 1 : 0)) : 0;
   const showVoiceReferences = isSpeechMode && maxAudioRefs > 0;
   const cachedLibraryVoices = effectiveAudioModelId ? voicesByModel[effectiveAudioModelId] : undefined;
+
+  const voiceServerUrl = settings.server?.url;
+  useEffect(() => setVoicesByModel((known) => (Object.keys(known).length === 0 ? known : {})), [voiceServerUrl]);
 
   useEffect(() => {
     if (!audioHasVoiceLibrary || !effectiveAudioModelId) {
@@ -1801,7 +1815,7 @@ export function MediaStudio({
         setVoicesLoadingModel((current) => (current === targetModel ? null : current));
       }
     };
-  }, [audioHasVoiceLibrary, effectiveAudioModelId, voicesByModel, voicesRetryTick]);
+  }, [audioHasVoiceLibrary, effectiveAudioModelId, voicesByModel, voicesRetryTick, voiceServerUrl]);
 
   useEffect(() => {
     if (kind !== "audio" || audioMaxSeconds === undefined) return;
@@ -1912,6 +1926,31 @@ export function MediaStudio({
     });
   };
 
+  const keepFirstRefs = (setter: (updater: (prev: MultiRefItem[]) => MultiRefItem[]) => void, most: number) => {
+    setter((prev) => {
+      if (prev.length <= most) return prev;
+      for (const item of prev.slice(most)) releaseBlobUrl(item.previewUrl);
+      return prev.slice(0, most);
+    });
+  };
+
+  useEffect(() => {
+    if (!activeModelObj || customModelMode) return;
+    if (kind === "image") keepFirstRefs(setAdditionalRefs, Math.max(0, maxImageRefs - 1));
+    if (kind === "video") {
+      keepFirstRefs(setRef2vaImages, maxRef2vaImages);
+      keepFirstRefs(setRef2vaVideos, maxRef2vaVideos);
+      keepFirstRefs(setRef2vaAudios, maxRef2vaAudios);
+    }
+  }, [activeModelObj, customModelMode, kind, maxImageRefs, maxRef2vaImages, maxRef2vaVideos, maxRef2vaAudios]);
+
+  const showsVideoMenus = mode === "t2v" || mode === "i2v";
+  useEffect(() => {
+    if (!showsVideoMenus) return;
+    if (!customSizeMode && size !== "" && !activeVideoSizePresets.includes(size)) setSize("");
+    if (!customDurationMode && duration !== "" && duration !== "auto" && !activeDurationPresets.includes(Number(duration))) setDuration("");
+  }, [showsVideoMenus, effectiveProvider, size, customSizeMode, duration, customDurationMode]);
+
   const addMultiRefUpload = (
     file: File,
     refKind: MediaKind,
@@ -1973,6 +2012,7 @@ export function MediaStudio({
         },
       );
       if (snapshot.error) setComposerError(snapshot.error);
+      setVoicesByModel({});
     } catch (error) {
       setComposerError(error instanceof Error ? error.message : String(error));
     } finally {
@@ -2736,9 +2776,6 @@ export function MediaStudio({
     );
   }
 
-  const activeVideoSizePresets = effectiveProvider === "gemini" ? GEMINI_VIDEO_SIZE_PRESETS : VIDEO_SIZE_PRESETS;
-  const activeDurationPresets =
-    kind === "audio" ? SOUND_DURATION_PRESETS : effectiveProvider === "gemini" ? GEMINI_VIDEO_DURATION_PRESETS : VIDEO_DURATION_PRESETS;
   const galleryFilters: ("all" | MediaKind)[] = [
     "all",
     "image",

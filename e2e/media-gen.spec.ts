@@ -137,8 +137,10 @@ const OBJ_BYTES = Buffer.from("# cube\nv 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n");
 const OBJ_B64 = OBJ_BYTES.toString("base64");
 const radianceShapeTypes = new Map<string, string>();
 let radianceVideoImageCond = true;
+let radianceVoices = ["narrator", "host"];
 let radianceVideoKeyframes = true;
 let radianceImageMaxRefImages = 1;
+let radianceHasMultiRefEditor = false;
 let radianceImageFixedSteps = 0;
 let radianceImageRebalance: string[] = [];
 let radianceVideoSamplers: string[] = [];
@@ -174,6 +176,9 @@ const radianceServer = createServer(async (request, response) => {
           ...(radianceImageRebalance.length > 0 ? { image_rebalance: radianceImageRebalance } : {}),
         },
       });
+    }
+    if (radianceHasMultiRefEditor) {
+      data.push({ id: "flux-edit", capabilities: { image_generation: true, image_edit: true, image_max_ref_images: 4 } });
     }
     data.push({
       id: "qwen4-35b",
@@ -315,7 +320,7 @@ const radianceServer = createServer(async (request, response) => {
 
   if (method === "GET" && url.pathname === "/v1/audio/voices") {
     radianceRequests.push({ method, path: `${url.pathname}${url.search}` });
-    return sendJson(response, { voices: ["narrator", "host"] });
+    return sendJson(response, { voices: radianceVoices });
   }
 
   if (method === "POST" && url.pathname === "/v1/audio/speech") {
@@ -517,6 +522,7 @@ const radianceServer = createServer(async (request, response) => {
 
 const geminiSeenKeys: (string | undefined)[] = [];
 const geminiRequests: { method: string; path: string }[] = [];
+const geminiVideoBodies: string[] = [];
 let geminiOpPolls = 0;
 let geminiIncludeNativeImage = true;
 
@@ -581,7 +587,7 @@ const geminiServer = createServer(async (request, response) => {
   }
 
   if (method === "POST" && url.pathname === "/v1beta/models/veo-3.1-generate-preview:predictLongRunning") {
-    await readBody(request);
+    geminiVideoBodies.push((await readBody(request)).toString("utf8"));
     geminiOpPolls = 0;
     return sendJson(response, { name: "models/veo-3.1-generate-preview/operations/op-1" });
   }
@@ -1278,6 +1284,43 @@ test.describe.serial("Media generation workflows", () => {
     await expect(studio.locator(".media-studio-stage-card")).toHaveAttribute("data-media-state", "ready", { timeout: 25_000 });
     expect(radianceRequests.some((request) => request.method === "POST" && request.path === "/v1/videos")).toBe(false);
 
+    // A size and length only the old video server offers don't follow to Gemini.
+    const videoFromPrimary = await openSettings(page, "Media");
+    await videoFromPrimary.getByRole("checkbox", { name: /Use a separate server for video/ }).uncheck();
+    await videoFromPrimary.getByRole("button", { name: "Save", exact: true }).click();
+    await expect(videoFromPrimary.getByRole("status")).toHaveText("Saved.");
+    await videoFromPrimary.getByRole("button", { name: "Close" }).click();
+    await expect(videoModelSelect.locator("option", { hasText: "ltx-2.5" }).first()).toBeAttached();
+    await studio.getByRole("button", { name: /Parameters/ }).click();
+    const videoParams = studio.locator(".media-studio-params");
+    await videoParams.getByLabel("Size").selectOption("1280x704");
+    await videoParams.getByLabel("Duration").selectOption("5");
+    const videoFromGemini = await openSettings(page, "Media");
+    await videoFromGemini.getByRole("checkbox", { name: /Use a separate server for video/ }).check();
+    await videoFromGemini
+      .getByRole("radiogroup", { name: "Separate video server Provider" })
+      .getByRole("radio", { name: /Google Gemini API/ })
+      .click();
+    await videoFromGemini.locator("#media-video-key").fill("test-gemini-key");
+    await videoFromGemini.locator("#media-video-base-url").fill(`${serverOrigin(geminiServer)}/v1beta`);
+    await videoFromGemini.getByRole("button", { name: "Test & discover models" }).click();
+    await expect(videoFromGemini.locator(".media-settings-models").getByText("veo-3.1-generate-preview")).toBeVisible();
+    await videoFromGemini.getByRole("button", { name: "Save", exact: true }).click();
+    await expect(videoFromGemini.getByRole("status")).toHaveText("Saved.");
+    await videoFromGemini.getByRole("button", { name: "Close" }).click();
+    await expect(videoModelSelect.locator("option", { hasText: "veo-3.1-generate-preview" }).first()).toBeAttached();
+    await studio.locator(".media-studio-prompt").fill("no leftovers");
+    await studio.getByRole("button", { name: "Generate", exact: true }).click();
+    const veoRequests = () => geminiRequests.filter((request) => request.method === "POST" && request.path.endsWith(":predictLongRunning"));
+    await expect.poll(() => veoRequests().length).toBe(2);
+    await expect.poll(() => geminiVideoBodies.at(-1)).toContain("no leftovers");
+    expect(geminiVideoBodies.at(-1)).not.toMatch(/durationSeconds|aspectRatio|1280x704/);
+    const leftoverTile = studio.locator(".media-studio-gallery .media-studio-tile[title='no leftovers']");
+    await expect(studio.locator(".media-studio-stage-card")).toHaveAttribute("data-media-state", "ready", { timeout: 25_000 });
+    await studio.locator(".media-studio-stage-card").getByRole("button", { name: "Delete", exact: true }).click();
+    await studio.locator(".media-studio-stage-card").getByRole("button", { name: "Delete?", exact: true }).click();
+    await expect(leftoverTile).toHaveCount(0);
+
     const videoOnlySettings = await openSettings(page, "Media");
     await videoOnlySettings.getByRole("radiogroup", { name: "Provider", exact: true }).getByRole("radio", { name: "Off", exact: true }).click();
     await videoOnlySettings.getByRole("button", { name: "Test & discover models" }).click();
@@ -1483,6 +1526,31 @@ test.describe.serial("Media generation workflows", () => {
     await expect(studio.locator(".media-studio-refs")).toHaveCount(0);
     expectNoReference(await generate("hidden after mode switch"));
 
+    // Leaving the mode while an image uploads leaves no thumbnail behind that can't be sent.
+    let finishUpload!: () => void;
+    const uploadHeld = new Promise<void>((resolve) => (finishUpload = resolve));
+    await page.route("**/media-library/reference*", async (route) => {
+      await uploadHeld;
+      await route.continue().catch(() => {});
+    });
+    await studio.getByRole("tab", { name: "Edit", exact: true }).click();
+    const editDropzone = studio.locator(".media-studio-dropzone").first();
+    const clearPicked = editDropzone.getByRole("button", { name: "Clear", exact: true });
+    if (await clearPicked.isVisible()) await clearPicked.click();
+    await editDropzone.locator("input[type='file']").setInputFiles({
+      name: "slow.png",
+      mimeType: "image/png",
+      buffer: Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==", "base64"),
+    });
+    await expect(editDropzone.locator("img.media-studio-ref-thumb")).toBeVisible();
+    await studio.getByRole("tab", { name: "Generate", exact: true }).click();
+    finishUpload();
+    await studio.getByRole("tab", { name: "Edit", exact: true }).click();
+    await expect(studio.locator(".media-studio-dropzone").first()).toBeVisible();
+    await expect(studio.locator(".media-studio-dropzone img.media-studio-ref-thumb")).toHaveCount(0);
+    await page.unroute("**/media-library/reference*");
+    await studio.getByRole("tab", { name: "Generate", exact: true }).click();
+
     await studio.getByRole("button", { name: "Add reference image", exact: true }).click();
     await expect(studio.locator(".media-studio-refs")).toBeVisible();
     await studio.getByRole("button", { name: "Hide reference image", exact: true }).click();
@@ -1631,9 +1699,30 @@ test.describe.serial("Media generation workflows", () => {
     expect(lastEditReq.body).toContain("image[]");
     await expect(studio.locator(".media-studio-stage-card")).toHaveAttribute("data-media-state", "ready", { timeout: 20_000 });
 
+    // Typing a model's name keeps the images added for it, though the first model takes fewer.
+    radianceImageMaxRefImages = 2;
+    radianceHasMultiRefEditor = true;
+    await studio.getByRole("button", { name: "Refresh", exact: true }).click();
+    const editModel = studio.locator(".media-studio-model-row select");
+    const refChips = multiRefs.locator(".media-studio-ref-chip");
+    await expect(editModel.locator("option", { hasText: "flux-edit" })).toHaveCount(1);
+    await editModel.selectOption("flux-edit");
+    while ((await refChips.count()) < 3) {
+      const chipsBefore = await refChips.count();
+      await multiRefs.getByRole("button", { name: "Pick from gallery" }).click();
+      await multiRefs.locator(".media-studio-picker-tile:enabled").first().click();
+      await expect(refChips).toHaveCount(chipsBefore + 1);
+    }
+    await editModel.selectOption({ label: "Custom…" });
+    await studio.locator(".media-studio-model-row input[type='text']").fill("flux-edit");
+    await expect(refChips).toHaveCount(3);
+    await editModel.selectOption("");
+    await expect(refChips).toHaveCount(1);
+
+    radianceImageMaxRefImages = 1;
+    radianceHasMultiRefEditor = false;
     radianceHasMiniMaxH3 = false;
     radianceHasMusic = false;
-    radianceImageMaxRefImages = 1;
     errors.assertNone();
   });
 
@@ -2123,6 +2212,8 @@ test.describe.serial("Media generation workflows", () => {
     await expect(canvasMedia).toHaveAttribute("data-media-state", "ready", { timeout: 20_000 });
     await expect(canvasMedia.locator(".media-canvas-prompt")).toHaveText("Hello from Mirador");
 
+    const voiceListRequests = () => radianceRequests.filter((r) => r.path.startsWith("/v1/audio/voices")).length;
+    const voiceListsBefore = voiceListRequests();
     await composer.fill("/speech");
     await composer.press("Enter");
     const studio = page.locator(".canvas-panel:visible .media-studio");
@@ -2136,6 +2227,14 @@ test.describe.serial("Media generation workflows", () => {
     const voiceSelect = studio.getByLabel("Voice", { exact: true });
     await expect(voiceSelect.locator("option", { hasText: "narrator" })).toHaveCount(1);
     await expect(voiceSelect.locator("option", { hasText: "host" })).toHaveCount(1);
+
+    expect(voiceListRequests() - voiceListsBefore).toBe(1);
+
+    // Refresh lists the voices the server has now.
+    radianceVoices = ["narrator", "host", "guest"];
+    await studio.getByRole("button", { name: "Refresh", exact: true }).click();
+    await expect(voiceSelect.locator("option", { hasText: "guest" })).toHaveCount(1);
+    radianceVoices = ["narrator", "host"];
 
     // Switching to fish-drama-3 hides Voice description.
     const modelSelect = studio.locator(".media-studio-model-row select");
@@ -2361,6 +2460,30 @@ test.describe.serial("Media generation workflows", () => {
     const canvasMedia = canvas.locator(".media-canvas-view");
     await expect(canvasMedia).toHaveAttribute("data-media-kind", "shape");
     await expect(canvasMedia).toHaveAttribute("data-media-state", "ready", { timeout: 20_000 });
+
+    // The viewer fills the stage at any split, and gives its WebGL context back while its conversation is hidden.
+    const viewer = canvasMedia.locator(".media-3d-viewer");
+    await expect(viewer.locator("canvas")).toBeVisible();
+    const viewerFillsStage = async () => {
+      const [view, stage] = [(await viewer.boundingBox())!, (await canvasMedia.locator(".media-canvas-stage").boundingBox())!];
+      return Math.abs(stage.height - 26 - view.height);
+    };
+    await expect.poll(viewerFillsStage).toBeLessThan(3);
+    const shapeSplitter = canvasMedia.getByRole("separator", { name: "Resize media and details" });
+    const heightBefore = (await viewer.boundingBox())!.height;
+    const splitterAt = (await shapeSplitter.boundingBox())!;
+    await page.mouse.move(splitterAt.x + splitterAt.width / 2, splitterAt.y + splitterAt.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(splitterAt.x + splitterAt.width / 2, splitterAt.y - 200, { steps: 8 });
+    await page.mouse.up();
+    await expect.poll(async () => (await viewer.boundingBox())!.height).toBeLessThan(heightBefore - 150);
+    await expect.poll(viewerFillsStage).toBeLessThan(3);
+    await shapeSplitter.dblclick();
+    await startConversation(page);
+    await expect(page.locator(".media-3d-viewer")).not.toHaveCount(0);
+    await expect(page.locator(".media-3d-viewer canvas")).toHaveCount(0);
+    await page.goto(conversationUrl);
+    await expect(viewer.locator("canvas")).toBeVisible();
 
     // Also verify one-click Make 3D chaining directly from .media-canvas-view on a ready image.
     await composer.fill("/image porcelain teacup");
