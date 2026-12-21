@@ -495,7 +495,7 @@ export function MediaGenSettings({
               setDraft((current) => ({ ...current, defaultImageModel }));
             }}
           />
-          {(imageUpscaleModels.length > 0 || draft.defaultImageUpscaleModel !== "") && (
+          {draft.server?.provider === "openai" && (
             <DefaultModelField
               label={words.defaultImageUpscaleModel}
               value={draft.defaultImageUpscaleModel}
@@ -506,7 +506,7 @@ export function MediaGenSettings({
               }}
             />
           )}
-          {(imageMaskModels.length > 0 || draft.defaultMaskModel !== "") && (
+          {draft.server?.provider === "openai" && (
             <DefaultModelField
               label={words.defaultMaskModel}
               value={draft.defaultMaskModel}
@@ -526,7 +526,7 @@ export function MediaGenSettings({
               setDraft((current) => ({ ...current, defaultVideoModel }));
             }}
           />
-          {(videoUpscaleModels.length > 0 || draft.defaultVideoUpscaleModel !== "") && (
+          {(draft.server?.provider === "openai" || draft.videoServer?.provider === "openai") && (
             <DefaultModelField
               label={words.defaultVideoUpscaleModel}
               value={draft.defaultVideoUpscaleModel}
@@ -548,28 +548,24 @@ export function MediaGenSettings({
                   setDraft((current) => ({ ...current, defaultAudioModel }));
                 }}
               />
-              {(speechModels.length > 0 || draft.defaultSpeechModel !== "") && (
-                <DefaultModelField
-                  label={words.defaultSpeechModel}
-                  value={draft.defaultSpeechModel}
-                  discovered={speechModels}
-                  onChange={(defaultSpeechModel) => {
-                    setSaveOutcome(null);
-                    setDraft((current) => ({ ...current, defaultSpeechModel }));
-                  }}
-                />
-              )}
-              {(shapeModels.length > 0 || draft.defaultShapeModel !== "") && (
-                <DefaultModelField
-                  label={words.defaultShapeModel}
-                  value={draft.defaultShapeModel}
-                  discovered={shapeModels}
-                  onChange={(defaultShapeModel) => {
-                    setSaveOutcome(null);
-                    setDraft((current) => ({ ...current, defaultShapeModel }));
-                  }}
-                />
-              )}
+              <DefaultModelField
+                label={words.defaultSpeechModel}
+                value={draft.defaultSpeechModel}
+                discovered={speechModels}
+                onChange={(defaultSpeechModel) => {
+                  setSaveOutcome(null);
+                  setDraft((current) => ({ ...current, defaultSpeechModel }));
+                }}
+              />
+              <DefaultModelField
+                label={words.defaultShapeModel}
+                value={draft.defaultShapeModel}
+                discovered={shapeModels}
+                onChange={(defaultShapeModel) => {
+                  setSaveOutcome(null);
+                  setDraft((current) => ({ ...current, defaultShapeModel }));
+                }}
+              />
             </>
           ) : (
             <p className="hint">{words.soundNeedsOpenAI}</p>
