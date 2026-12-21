@@ -91,34 +91,35 @@ export interface MediaGuidanceAvailability {
   audio: boolean;
   speech?: boolean;
   music?: boolean;
+  shape?: boolean;
 }
 
 const audioGuidanceLine = (mediaAvailability?: MediaGuidanceAvailability): string => {
   if (!mediaAvailability?.audio) return "";
   if (mediaAvailability.speech && mediaAvailability.music) {
-    return "\n- generate_audio: make speech (with optional voice design, voice library, or zero-shot voice cloning) or songs on the configured media server (async; plays on the canvas and wakes you when finished).";
+    return "\n- generate_audio: make speech (voice design/library/voice cloning) or songs (async; wakes you).";
   }
   if (mediaAvailability.speech) {
-    return "\n- generate_audio: synthesize speech (with optional voice design, voice library, or zero-shot voice cloning) on the configured media server (async; plays on the canvas and wakes you when finished).";
+    return "\n- generate_audio: synthesize speech (voice design/library/voice cloning; async; wakes you).";
   }
   if (mediaAvailability.music) {
-    return "\n- generate_audio: make a song from a description and lyrics on the configured media server (async; plays on the canvas and wakes you when finished).";
+    return "\n- generate_audio: make a song from description and lyrics (async; wakes you).";
   }
-  return "\n- generate_audio: make a song, or speech, from a description and lyrics on the configured media server (async; plays on the canvas and wakes you when finished).";
+  return "\n- generate_audio: make a song or speech from description and lyrics (async; wakes you).";
 };
 
 const mediaGuidanceLine = (mediaAvailability?: MediaGuidanceAvailability): string =>
-  `${pictureGuidanceLine(mediaAvailability)}${mediaAvailability?.imageUpscale ? "\n- upscale_image: upscale an image (by mediaId or workspace-relative path) on the configured media server and preview it on the canvas." : ""}${mediaAvailability?.imageMask ? "\n- mask_image: cut out a subject or create a greyscale subject mask from an image (by mediaId or workspace-relative path) on the configured media server." : ""}${mediaAvailability?.videoUpscale ? "\n- upscale_video: upscale an MP4 or MOV video (by mediaId or workspace-relative path) on the configured media server (async; wakes you when finished)." : ""}${audioGuidanceLine(mediaAvailability)}`;
+  `${pictureGuidanceLine(mediaAvailability)}${mediaAvailability?.imageUpscale ? "\n- upscale_image: upscale an image (mediaId or workspace path) to the canvas." : ""}${mediaAvailability?.imageMask ? "\n- mask_image: subject cutout or greyscale mask (mediaId or workspace path)." : ""}${mediaAvailability?.videoUpscale ? "\n- upscale_video: upscale an MP4/MOV video (async; wakes you)." : ""}${audioGuidanceLine(mediaAvailability)}${mediaAvailability?.shape ? "\n- generate_3d: image to 3D mesh (GLB/OBJ/PLY/STL; async; wakes you)." : ""}`;
 
 const pictureGuidanceLine = (mediaAvailability?: MediaGuidanceAvailability): string => {
   if (!mediaAvailability || (!mediaAvailability.image && !mediaAvailability.video)) return "";
   if (mediaAvailability.image && mediaAvailability.video) {
-    return "\n- generate_image / edit_image / generate_video: generate or edit images and generate videos (async; wakes you when finished) on the configured media server, previewing them on the canvas.";
+    return "\n- generate_image / edit_image / generate_video: images and async videos (wakes you) on the canvas.";
   }
   if (mediaAvailability.image) {
-    return "\n- generate_image / edit_image: generate or edit images on the configured media server and preview them on the canvas.";
+    return "\n- generate_image / edit_image: generate or edit images on the canvas.";
   }
-  return "\n- generate_video: generate videos asynchronously on the configured media server, previewing live progress on the canvas and waking you when finished.";
+  return "\n- generate_video: generate videos (async; wakes you) on the canvas.";
 };
 
 /**

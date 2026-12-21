@@ -11,6 +11,7 @@ import {
   mediaImageMaskAvailable,
   mediaImageToVideoAvailable,
   mediaImageUpscaleAvailable,
+  mediaShapeAvailable,
   mediaVideoUpscaleAvailable,
   type MediaGeneration,
   type MediaGenerationMode,
@@ -1716,6 +1717,7 @@ export function CanvasPanel({
             canUpscaleImage={mediaImageUpscaleAvailable(mediaGenSettings, mediaModels)}
             canUpscaleVideo={mediaVideoUpscaleAvailable(mediaGenSettings, mediaModels)}
             canMaskImage={mediaImageMaskAvailable(mediaGenSettings, mediaModels)}
+            canGenerateShape={mediaShapeAvailable(mediaGenSettings, mediaModels)}
             onOpenInStudio={inRoom ? onOpenMediaInStudio : openGenerationInStudio}
           />
         )}

@@ -6,6 +6,7 @@ import {
   modelsForImageMask,
   modelsForImageUpscale,
   modelsForMusic,
+  modelsForShape,
   modelsForSpeech,
   modelsForVideoGenerate,
   modelsForVideoUpscale,
@@ -333,6 +334,7 @@ export function MediaGenSettings({
   const videoUpscaleModels = modelsForVideoUpscale(draft, discovered);
   const speechModels = modelsForSpeech(draft, discovered);
   const musicModels = modelsForMusic(draft, discovered);
+  const shapeModels = modelsForShape(draft, discovered);
   const soundPickerModels = musicModels;
   const hasServerDraft = draft.server !== null || draft.videoServer !== null;
 
@@ -478,6 +480,7 @@ export function MediaGenSettings({
           words.defaultVideoUpscaleModel,
           words.defaultAudioModel,
           words.defaultSpeechModel,
+          words.defaultShapeModel,
         )}
       >
         <legend>{words.defaultsSection}</legend>
@@ -553,6 +556,17 @@ export function MediaGenSettings({
                   onChange={(defaultSpeechModel) => {
                     setSaveOutcome(null);
                     setDraft((current) => ({ ...current, defaultSpeechModel }));
+                  }}
+                />
+              )}
+              {(shapeModels.length > 0 || draft.defaultShapeModel !== "") && (
+                <DefaultModelField
+                  label={words.defaultShapeModel}
+                  value={draft.defaultShapeModel}
+                  discovered={shapeModels}
+                  onChange={(defaultShapeModel) => {
+                    setSaveOutcome(null);
+                    setDraft((current) => ({ ...current, defaultShapeModel }));
                   }}
                 />
               )}

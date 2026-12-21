@@ -82,6 +82,8 @@ These terms stay the same everywhere:
 | voice library (built-in voices a speech model serves) | hangtár | biblioteca de voces | 音色库 | Stimmenbibliothek (die) |
 | reference voice (a sample clip and transcript for voice cloning) | referenciahang | voz de referencia | 参考音色 | Referenzstimme (die) |
 | upscale (make an image or video larger and sharper) | felskálázás | escalar / imagen escalada / video escalado | 放大 | skalieren / Skaliertes Bild / Skaliertes Video |
+| 3D shape (a generated 3D mesh) | 3D forma | forma 3D | 3D 形状 | 3D-Form |
+| cut out (isolate a subject on a transparent background) | kivágás | recortar | 抠出 | freistellen |
 | push relay | push-továbbító | relé push | 推送中继 | Push-Relay (das) |
 | grant (a push relay's, which a phone holds) | engedély | permiso | 授权 | Freigabe |
 | value (one of a profile's environment variables, by name) | érték | valor | 值 | Wert |

@@ -365,6 +365,7 @@ export const canvas = {
     upscaleImage: "Upscale",
     upscaleVideo: "Upscale",
     cutOutSubject: "Cut out",
+    make3d: "Make 3D",
     saveToWorkspace: "Save to workspace",
     save: "Save",
     saving: "Saving…",

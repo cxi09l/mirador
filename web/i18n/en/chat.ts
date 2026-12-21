@@ -357,6 +357,7 @@ export const chat = {
     video: "Generate a video on the canvas: /video prompt",
     sound: "Make a song on the canvas: /sound description, then the lyrics on the next lines",
     speech: "Synthesize speech on the canvas: /speech [voice=...] [lang=...] text",
+    "3d": "Turn an attached image into a 3D shape: /3d [format=glb] [resolution=256] [steps=30] [volume=dense] [cutout=true]",
     plugin: "Install, enable and disable plugins, in a terminal tab",
     hooks: "See and change the commands Claude Code runs around the agent, in a terminal tab",
     permissions: "See and change what the agent may do without asking, in a terminal tab",
@@ -381,6 +382,7 @@ export const chat = {
     noSpeechServer: "Speech needs an OpenAI-compatible media server with a speech model. Set one up in Settings > Media.",
     emptyLyrics: "Put the lyrics, or the words to speak, on the lines after the description.",
     emptySpeechText: "Add the text to speak after /speech, or run it without arguments to open Media Studio.",
+    noShapeServer: "3D shape generation needs an OpenAI-compatible media server with a 3D model. Set one up in Settings > Media.",
   },
   duration: {
     seconds: (seconds: number) => `${seconds} s`,

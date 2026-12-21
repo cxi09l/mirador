@@ -8,6 +8,7 @@ import type { Store } from "../store.ts";
 import { withProgressHeartbeat } from "./progress-heartbeat.ts";
 import {
   EDIT_IMAGE_TOOL,
+  GENERATE_3D_TOOL,
   GENERATE_AUDIO_TOOL,
   GENERATE_IMAGE_TOOL,
   GENERATE_VIDEO_TOOL,
@@ -85,7 +86,13 @@ export function registerMediaTools(
   const availability = mediaGen.availability();
   if (
     !availability.configured ||
-    (!availability.image && !availability.imageUpscale && !availability.imageMask && !availability.video && !availability.videoUpscale && !availability.audio)
+    (!availability.image &&
+      !availability.imageUpscale &&
+      !availability.imageMask &&
+      !availability.video &&
+      !availability.videoUpscale &&
+      !availability.audio &&
+      !availability.shape)
   ) return;
 
   const resolveCaller = async (ctx: ServerContext) => {
@@ -640,6 +647,73 @@ export function registerMediaTools(
           const text = resume
             ? `${noun} generation started (mediaId ${gen.id}, model ${gen.model}) and is showing progress on the canvas. Mirador will message you when it finishes. End your turn now unless you have independent work.`
             : `${noun} generation started (mediaId ${gen.id}, model ${gen.model}) and is showing progress on the canvas. Mirador will update the canvas when it finishes without messaging you.`;
+          return { content: [{ type: "text" as const, text }] };
+        } catch (error) {
+          return toolError(errorText(error));
+        }
+      },
+    );
+  }
+
+  if (availability.shape) {
+    server.registerTool(
+      GENERATE_3D_TOOL,
+      {
+        description:
+          "Start generating a 3D mesh shape from a single image (by mediaId or workspace-relative path) asynchronously on the configured media server and preview it on the canvas. Returns immediately; by default Mirador wakes you when generation finishes or fails.",
+        inputSchema: z.object({
+          image: z.string().min(1).describe("Input image: an existing image mediaId or a workspace-relative image path."),
+          model: z.string().optional().describe("Optional 3D shape model ID; defaults to the configured/discovered shape model."),
+          format: z.enum(["glb", "obj", "ply", "stl"]).optional().describe("Output mesh format (defaults to glb)."),
+          remove_background: z.boolean().optional().describe("When true, cut out the subject first with the configured mask model before generating the 3D shape."),
+          octree_resolution: z.number().int().min(2).optional().describe("Optional octree mesh resolution within the model's supported range."),
+          steps: z.number().int().min(2).optional().describe("Optional inference step count (2..max_steps)."),
+          guidance_scale: z.number().min(0).optional().describe("Optional guidance scale (>= 0)."),
+          volume_decoding: z.enum(["hierarchical", "dense"]).optional().describe("Optional volume decoding strategy."),
+          seed: z.number().int().optional().describe("Optional integer seed for reproducibility."),
+          save_to: z.string().optional().describe("Relative workspace path to save the mesh (.glb, .obj, .ply, or .stl); will not overwrite existing files."),
+          resume: z.boolean().optional().describe("When true (default), Mirador messages you when generation finishes or fails. Set false to update only the canvas."),
+          title: z.string().optional().describe("Optional short title for the canvas preview."),
+        }),
+        ...registeredToolConfig,
+      },
+      async (input, ctx) => {
+        const { conversationId, conversation, workspace } = await resolveCaller(ctx);
+        const refused = refuseReadOnlySave(input.save_to, conversation);
+        if (refused) return refused;
+        const isMedia = isExistingMediaFile(mediaGen, input.image);
+        const resume = input.resume ?? true;
+        try {
+          const gen = await mediaGen.startGeneration(
+            {
+              kind: "shape",
+              mode: "shape",
+              prompt: "",
+              model: input.model,
+              shapeFormat: input.format,
+              removeBackground: input.remove_background,
+              octreeResolution: input.octree_resolution,
+              steps: input.steps,
+              guidanceScale: input.guidance_scale,
+              volumeDecoding: input.volume_decoding,
+              seed: input.seed,
+              referenceMediaId: isMedia ? input.image : undefined,
+              saveTo: input.save_to,
+              title: input.title,
+              caller: "agent",
+              conversationId,
+              workspaceId: workspace?.id,
+              resume,
+            },
+            {
+              workspace,
+              conversation,
+              workspaceImagePaths: isMedia ? undefined : [input.image],
+            },
+          );
+          const text = resume
+            ? `3D shape generation started (mediaId ${gen.id}, model ${gen.model}) and is showing live progress on the canvas. Mirador is polling the server and will message you when it finishes. End your turn now unless you have independent work.`
+            : `3D shape generation started (mediaId ${gen.id}, model ${gen.model}) and is showing live progress on the canvas. Mirador will update the canvas when it finishes without messaging you.`;
           return { content: [{ type: "text" as const, text }] };
         } catch (error) {
           return toolError(errorText(error));

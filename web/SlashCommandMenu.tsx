@@ -10,9 +10,11 @@ import {
   mediaImageMaskAvailable,
   mediaImageUpscaleAvailable,
   mediaMusicAvailable,
+  mediaShapeAvailable,
   mediaSpeechAvailable,
   mediaVideoGenerateAvailable,
   mediaVideoUpscaleAvailable,
+  SHAPE_COMMAND,
   SOUND_COMMAND,
   SPEECH_COMMAND,
   UPSCALE_COMMAND,
@@ -97,7 +99,13 @@ export const speechSlashCommand: SlashCommand = {
   hint: "[voice=...] [lang=...] text",
 };
 
-const MEDIA_COMMAND_NAMES = new Set([IMAGE_COMMAND, UPSCALE_COMMAND, MASK_COMMAND, VIDEO_COMMAND, SOUND_COMMAND, SPEECH_COMMAND]);
+export const shapeSlashCommand: SlashCommand = {
+  name: SHAPE_COMMAND,
+  description: "Turn an attached image into a 3D shape",
+  hint: "[format=glb] [resolution=256] [steps=30] [volume=dense] [cutout=true]",
+};
+
+const MEDIA_COMMAND_NAMES = new Set([IMAGE_COMMAND, UPSCALE_COMMAND, MASK_COMMAND, VIDEO_COMMAND, SOUND_COMMAND, SPEECH_COMMAND, SHAPE_COMMAND]);
 
 const inPageLanguage = (command: SlashCommand) => ({ ...command, description: t.chat.slashCommandDescriptions[command.name] ?? command.description });
 
@@ -122,6 +130,7 @@ const mediaSlashCommandsFor = (settings?: MediaGenSettings, models?: MediaModels
   if (mediaVideoGenerateAvailable(settings, models)) list.push(inPageLanguage(videoSlashCommand));
   if (mediaSpeechAvailable(settings, models)) list.push(inPageLanguage(speechSlashCommand));
   if (mediaMusicAvailable(settings, models)) list.push(inPageLanguage(soundSlashCommand));
+  if (mediaShapeAvailable(settings, models)) list.push(inPageLanguage(shapeSlashCommand));
   return list;
 };
 

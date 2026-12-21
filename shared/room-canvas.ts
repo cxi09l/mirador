@@ -222,7 +222,8 @@ function formatItemBody(item: CanvasItem, raw: boolean, personNameOf?: (personId
       `Kind: ${generation.kind} (${generation.mode})`,
       `State: ${generation.state}`,
       `Model: ${generation.model}`,
-      `Prompt: ${generation.prompt}`,
+      ...(generation.shapeFormat ? [`Format: ${generation.shapeFormat.toUpperCase()}`] : []),
+      ...(generation.prompt || generation.kind !== "shape" ? [`Prompt: ${generation.prompt}`] : []),
       ...(generation.error ? [`Error: ${generation.error}`] : []),
     ];
     return lines.join("\n");

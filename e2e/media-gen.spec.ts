@@ -91,6 +91,49 @@ let radianceHasUpscale = false;
 let radianceHasVideoUpscale = false;
 let radianceServeWebm = false;
 let radianceHasMask = false;
+let radianceHasShape = false;
+let radianceShapeCounter = 0;
+const radianceShapePolls = new Map<string, number>();
+const radianceShapeBodies: Record<string, unknown>[] = [];
+// Valid minimal GLB containing one triangle mesh and NO `materials` array so GLTFLoader triggers clay replacement.
+const GLB_BYTES = (() => {
+  const vertices = new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0]);
+  const bin = Buffer.from(vertices.buffer);
+  const json = Buffer.from(
+    JSON.stringify({
+      asset: { version: "2.0" },
+      scene: 0,
+      scenes: [{ nodes: [0] }],
+      nodes: [{ mesh: 0 }],
+      meshes: [{ primitives: [{ attributes: { POSITION: 0 } }] }],
+      buffers: [{ byteLength: bin.byteLength }],
+      bufferViews: [{ buffer: 0, byteOffset: 0, byteLength: bin.byteLength, target: 34962 }],
+      accessors: [{ bufferView: 0, componentType: 5126, count: 3, type: "VEC3", min: [0, 0, 0], max: [1, 1, 0] }],
+    }),
+  );
+  const jsonPad = (4 - (json.byteLength % 4)) % 4;
+  const jsonChunkLen = json.byteLength + jsonPad;
+  const binPad = (4 - (bin.byteLength % 4)) % 4;
+  const binChunkLen = bin.byteLength + binPad;
+  const total = 12 + 8 + jsonChunkLen + 8 + binChunkLen;
+  const out = new Uint8Array(total);
+  const view = new DataView(out.buffer);
+  out.set(Buffer.from("glTF"), 0);
+  view.setUint32(4, 2, true);
+  view.setUint32(8, total, true);
+  view.setUint32(12, jsonChunkLen, true);
+  view.setUint32(16, 0x4e4f534a, true);
+  out.set(json, 20);
+  for (let i = 0; i < jsonPad; i++) out[20 + json.byteLength + i] = 0x20;
+  const binHeaderOffset = 20 + jsonChunkLen;
+  view.setUint32(binHeaderOffset, binChunkLen, true);
+  view.setUint32(binHeaderOffset + 4, 0x004e4942, true);
+  out.set(bin, binHeaderOffset + 8);
+  return out;
+})();
+const OBJ_BYTES = Buffer.from("# cube\nv 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n");
+const OBJ_B64 = OBJ_BYTES.toString("base64");
+const radianceShapeTypes = new Map<string, string>();
 let radianceVideoImageCond = true;
 let radianceVideoKeyframes = true;
 let radianceImageMaxRefImages = 1;
@@ -238,6 +281,28 @@ const radianceServer = createServer(async (request, response) => {
         },
       });
     }
+    if (radianceHasShape) {
+      data.push(
+        {
+          id: "hunyuan3d-2",
+          capabilities: {
+            shape_generation: true,
+            shape_max_steps: 50,
+            shape_resolutions: [128, 512],
+            shape_formats: ["glb", "obj", "ply", "stl"],
+          },
+        },
+        {
+          id: "hunyuan3d-2-lite",
+          capabilities: {
+            shape_generation: true,
+            shape_max_steps: 20,
+            shape_resolutions: [64, 128],
+            shape_formats: ["stl"],
+          },
+        },
+      );
+    }
     return sendJson(response, { object: "list", data });
   }
 
@@ -343,6 +408,52 @@ const radianceServer = createServer(async (request, response) => {
       background: record.background ?? "transparent",
       size: "1024x1024",
     });
+  }
+
+  if (method === "POST" && (url.pathname === "/send" || url.pathname === "/generate")) {
+    const raw = await readBody(request);
+    const body = JSON.parse(raw.toString("utf8")) as Record<string, unknown>;
+    const allowedFields = new Set([
+      "model",
+      "image",
+      "type",
+      "seed",
+      "octree_resolution",
+      "num_inference_steps",
+      "guidance_scale",
+      "volume_decoding",
+    ]);
+    for (const key of Object.keys(body)) {
+      if (!allowedFields.has(key)) {
+        return sendJson(response, { error: `Unknown field: ${key}` }, 400);
+      }
+    }
+    radianceShapeBodies.push(body);
+    radianceRequests.push({ method, path: `${url.pathname}${url.search}`, body });
+    if (url.pathname === "/generate") {
+      response.writeHead(200, { "Content-Type": "model/gltf-binary" });
+      response.end(GLB_BYTES);
+      return;
+    }
+    radianceShapeCounter += 1;
+    const uid = `shape_${radianceShapeCounter}`;
+    radianceShapePolls.set(uid, 0);
+    radianceShapeTypes.set(uid, typeof body.type === "string" ? body.type : "glb");
+    return sendJson(response, { uid });
+  }
+
+  const shapePollMatch = url.pathname.match(/^\/status\/([^/]+)$/);
+  if (method === "GET" && shapePollMatch) {
+    const uid = decodeURIComponent(shapePollMatch[1]!);
+    const count = (radianceShapePolls.get(uid) ?? 0) + 1;
+    radianceShapePolls.set(uid, count);
+    radianceRequests.push({ method, path: `${url.pathname}${url.search}` });
+    if (count === 1) return sendJson(response, { status: "processing", steps_done: 10, steps: 20 });
+    const shapeType = radianceShapeTypes.get(uid) ?? "glb";
+    if (shapeType === "obj") {
+      return sendJson(response, { status: "completed", type: "obj", model_base64: OBJ_B64 });
+    }
+    return sendJson(response, { status: "completed", type: "glb", model_base64: Buffer.from(GLB_BYTES).toString("base64") });
   }
 
   if (method === "POST" && url.pathname === "/v1/videos") {
@@ -1960,6 +2071,143 @@ test.describe.serial("Media generation workflows", () => {
 
     radianceHasSpeech = false;
     radianceHasMusic = false;
+    errors.assertNone();
+  });
+
+  test("3D shape generation: discovery, Settings default, Studio & Canvas Make 3D chaining, cutout -> /send -> /status polling, and /3d slash command", async ({ page }) => {
+    test.setTimeout(120_000);
+    const errors = watchErrors(page);
+    await signIn(page, host);
+    await page.goto(conversationUrl);
+
+    radianceRequests.length = 0;
+    radianceMaskForms.length = 0;
+    radianceShapeBodies.length = 0;
+    radianceHasVideo = false;
+    radianceHasMiniMaxH3 = false;
+    radianceHasMusic = false;
+    radianceHasSpeech = false;
+    radianceHasUpscale = false;
+    radianceHasVideoUpscale = false;
+    radianceHasMask = true;
+    radianceHasShape = true;
+
+    const settings = await openSettings(page, "Media");
+    await settings.getByRole("radiogroup", { name: "Provider", exact: true }).getByRole("radio", { name: /OpenAI-compatible/ }).click();
+    await settings.locator("#media-primary-url").fill(serverOrigin(radianceServer));
+    const separateVideo = settings.getByRole("checkbox", { name: /Use a separate server for video/ });
+    if (await separateVideo.isChecked()) await separateVideo.uncheck();
+    await settings.getByRole("button", { name: "Test & discover models" }).click();
+    await expect(settings.locator(".media-settings-models").getByText("hunyuan3d-2", { exact: true })).toBeVisible();
+    await expect(settings.locator(".media-settings-models").getByText("hunyuan3d-2-lite", { exact: true })).toBeVisible();
+    await expect(settings.getByText("Default 3D model")).toBeVisible();
+    const saveButton = settings.getByRole("button", { name: "Save", exact: true });
+    if (await saveButton.isEnabled()) {
+      await saveButton.click();
+      await expect(settings.getByRole("status")).toHaveText("Saved.");
+    }
+    await settings.getByRole("button", { name: "Close" }).click();
+
+    const canvas = page.locator(".canvas-panel:visible");
+    const mediaTab = canvas.getByRole("button", { name: "Media", exact: true });
+    const studio = canvas.locator(".media-studio");
+    if (!(await studio.isVisible().catch(() => false))) await mediaTab.click();
+    await expect(studio).toBeVisible();
+    await studio.getByRole("button", { name: "Refresh", exact: true }).click();
+    await expect(studio.getByRole("button", { name: "Refresh", exact: true })).toBeEnabled();
+
+    // 3D top-level modality tab appears.
+    const modalities = studio.getByRole("tablist", { name: "Media type" });
+    await expect(modalities.getByRole("tab", { name: "3D", exact: true })).toBeVisible();
+
+    // Generate a base image first, then click Make 3D in Studio.
+    await modalities.getByRole("tab", { name: "Image", exact: true }).click();
+    await studio.getByRole("tablist", { name: "Generation mode" }).getByRole("tab", { name: "Generate", exact: true }).click();
+    await studio.locator(".media-studio-prompt").fill("ceramic vase");
+    await studio.getByRole("button", { name: "Generate", exact: true }).click();
+    await expect(studio.locator(".media-studio-stage-card")).toHaveAttribute("data-media-state", "ready", { timeout: 20_000 });
+
+    await studio.locator(".media-studio-stage-card").getByRole("button", { name: "Make 3D", exact: true }).click();
+    await expect(modalities.getByRole("tab", { name: "3D", exact: true })).toHaveAttribute("aria-selected", "true");
+    await expect(studio.locator(".media-studio-prompt")).toHaveCount(0);
+    await expect(studio.locator(".media-studio-dropzone.has-image")).toBeVisible();
+
+    // Verify switching shape models resets incompatible format, resolution, and steps cleanly.
+    const modelSelect = studio.locator(".media-studio-model-row select").first();
+    const formatSelect = studio.getByLabel("Format");
+    const resolutionInput = studio.getByLabel("Resolution");
+    const stepsInput = studio.getByLabel("Steps");
+    await modelSelect.selectOption("hunyuan3d-2");
+    await formatSelect.selectOption("obj");
+    await resolutionInput.fill("256");
+    await stepsInput.fill("30");
+    await modelSelect.selectOption("hunyuan3d-2-lite");
+    await expect(formatSelect).toHaveValue("stl");
+    await expect(formatSelect.locator("option")).toHaveCount(1);
+    await expect(resolutionInput).toHaveValue("");
+    await expect(stepsInput).toHaveValue("");
+    await modelSelect.selectOption("hunyuan3d-2");
+    await formatSelect.selectOption("glb");
+
+    // Enable Cut out subject first and submit -> calls /v1/images/mask then root /send and /status/:uid.
+    await studio.getByRole("checkbox", { name: "Cut out subject first" }).check();
+    await studio.getByRole("button", { name: "Generate 3D", exact: true }).click();
+    await expect.poll(() => radianceMaskForms.length).toBe(1);
+    await expect.poll(() => radianceShapeBodies.length).toBe(1);
+    expect(radianceShapeBodies[0]).toMatchObject({
+      model: "hunyuan3d-2",
+      type: "glb",
+      volume_decoding: "hierarchical",
+    });
+    expect(radianceRequests.some((r) => r.path === "/send")).toBe(true);
+    expect(radianceRequests.some((r) => r.path === "/v1/send")).toBe(false);
+    expect(radianceRequests.some((r) => r.path === "/status/shape_1")).toBe(true);
+    expect(radianceRequests.some((r) => r.path.includes("?model="))).toBe(false);
+
+    await expect(studio.locator(".media-studio-stage-card")).toHaveAttribute("data-media-kind", "shape");
+    await expect(studio.locator(".media-studio-stage-card")).toHaveAttribute("data-media-state", "ready", { timeout: 20_000 });
+    await expect(studio.locator(".media-studio-stage-card .media-3d-viewer, .media-studio-stage-card .media-3d-fallback")).toBeVisible();
+    // Attach to chat is hidden for 3D shapes; Download and Save remain.
+    await expect(studio.locator(".media-studio-stage-card").getByRole("button", { name: "Attach to chat" })).toHaveCount(0);
+    await expect(studio.locator(".media-studio-stage-card").getByRole("link", { name: "Download" })).toBeVisible();
+    // 3D filter pill shows the shape in the gallery.
+    const galleryFilters = studio.locator(".media-studio-filters");
+    await galleryFilters.getByRole("button", { name: "3D", exact: true }).click();
+    await expect(studio.locator(".media-studio-grid .media-studio-tile")).toHaveCount(1);
+
+    // Run /3d format=obj cutout=true with an attached image without starting an agent turn.
+    await galleryFilters.getByRole("button", { name: "Images", exact: true }).click();
+    await studio.locator(".media-studio-grid .media-studio-tile").first().click();
+    await expect(studio.locator(".media-studio-stage-card")).toHaveAttribute("data-media-kind", "image");
+    const composer = page.locator(".composer:visible textarea");
+    await studio.locator(".media-studio-stage-card").getByRole("button", { name: "Attach to chat", exact: true }).click();
+    await expect(composer).toHaveValue(/\[Image #\d+\]/);
+    const token1 = (await composer.inputValue()).trim();
+    await composer.fill(`/3d format=obj cutout=true ${token1}`);
+    await composer.press("Enter");
+    await expect.poll(() => radianceShapeBodies.length).toBe(2);
+    expect(radianceShapeBodies[1]).toMatchObject({
+      model: "hunyuan3d-2",
+      type: "obj",
+    });
+    expect(radianceMaskForms.length).toBe(2);
+    await expect(page.locator(".timeline:visible .message.user")).toHaveCount(0);
+    const canvasMedia = canvas.locator(".media-canvas-view");
+    await expect(canvasMedia).toHaveAttribute("data-media-kind", "shape");
+    await expect(canvasMedia).toHaveAttribute("data-media-state", "ready", { timeout: 20_000 });
+
+    // Also verify one-click Make 3D chaining directly from .media-canvas-view on a ready image.
+    await composer.fill("/image porcelain teacup");
+    await composer.press("Enter");
+    await expect(canvasMedia).toHaveAttribute("data-media-kind", "image");
+    await expect(canvasMedia).toHaveAttribute("data-media-state", "ready", { timeout: 20_000 });
+    await canvasMedia.getByRole("button", { name: "Make 3D", exact: true }).click();
+    await expect(studio).toBeVisible();
+    await expect(modalities.getByRole("tab", { name: "3D", exact: true })).toHaveAttribute("aria-selected", "true");
+    await expect(studio.locator(".media-studio-dropzone.has-image")).toBeVisible();
+
+    radianceHasShape = false;
+    radianceHasMask = false;
     errors.assertNone();
   });
 });

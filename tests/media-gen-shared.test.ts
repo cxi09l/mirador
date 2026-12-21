@@ -22,6 +22,7 @@ import {
   mediaKindOfMode,
   mediaMusicAvailable,
   mediaProviderBaseUrl,
+  mediaShapeAvailable,
   mediaSpeechAvailable,
   mediaVideoGenerateAvailable,
   mediaVideoUpscaleAvailable,
@@ -32,12 +33,14 @@ import {
   modelsForImageUpscale,
   modelsForMediaKind,
   modelsForMusic,
+  modelsForShape,
   modelsForSpeech,
   modelsForVideoGenerate,
   modelsForVideoI2v,
   modelsForVideoUpscale,
   parseMediaSlashArgs,
   parseSpeechSlashArgs,
+  SHAPE_COMMAND,
   SOUND_COMMAND,
   SPEECH_COMMAND,
   UPSCALE_COMMAND,
@@ -132,6 +135,7 @@ describe("media-gen configuration helpers", () => {
       defaultVideoModel: "veo-2",
       defaultAudioModel: "",
       defaultSpeechModel: "",
+      defaultShapeModel: "",
     };
 
     const stripped = mediaGenSettingsWithoutKeys(settings);
@@ -184,6 +188,7 @@ describe("media-gen configuration helpers", () => {
       defaultVideoModel: "",
       defaultAudioModel: "",
       defaultSpeechModel: "",
+      defaultShapeModel: "",
     };
     const model = (id: string, source: "shared" | "video", kinds: DiscoveredMediaModel["kinds"]): DiscoveredMediaModel => ({
       id,
@@ -228,6 +233,7 @@ describe("media-gen configuration helpers", () => {
       defaultVideoModel: "",
       defaultAudioModel: "",
       defaultSpeechModel: "",
+      defaultShapeModel: "",
     };
     const snapshotWith = (capabilities: DiscoveredMediaModel["capabilities"]): MediaModelsSnapshot => ({
       models: [
@@ -298,6 +304,7 @@ describe("media-gen configuration helpers", () => {
       defaultVideoModel: "ltx-2.5",
       defaultAudioModel: "",
       defaultSpeechModel: "",
+      defaultShapeModel: "",
     };
     const soundSnapshot = (source: "shared" | "video"): MediaModelsSnapshot => ({
       models: [{ id: "minimax-music3", provider: "openai", source, kinds: ["audio"], capabilities: { audioGeneration: true } }],
@@ -376,7 +383,7 @@ describe("media-gen configuration helpers", () => {
     expect(modelsForSpeech(settings, untyped).map((m) => m.id)).toEqual(["custom-audio"]);
     expect(modelsForMusic(settings, untyped).map((m) => m.id)).toEqual(["custom-audio"]);
 
-    expect(mediaSpeechAvailable({ ...settings, defaultSpeechModel: "voxcpm2" }, musicOnly)).toBe(true);
+    expect(mediaSpeechAvailable({ ...settings, defaultSpeechModel: "voxcpm2", defaultShapeModel: "" }, musicOnly)).toBe(true);
     expect(mediaMusicAvailable({ ...settings, defaultAudioModel: "minimax-music3" }, speechOnly)).toBe(true);
   });
 
@@ -772,5 +779,76 @@ describe("media CanvasItem room & share compatibility", () => {
     const raw = formatRoomCanvas([entry], { itemId: mediaItem.id, raw: true });
     expect(raw.ok).toBe(true);
     expect(JSON.parse(raw.text.slice(raw.text.indexOf("{")))).toMatchObject({ id: mediaItem.generation.id, kind: "image" });
+
+    const shapeItem = makeMediaItem({
+      kind: "shape",
+      mode: "shape",
+      prompt: "",
+      model: "hunyuan3d-2",
+      shapeFormat: "glb",
+      error: null,
+    });
+    const shapeEntry = { item: shapeItem, author: { role: "agent" as const, name: "Sculptor" } };
+    expect(formatRoomCanvas([shapeEntry], {}).text).toContain("| shape |");
+    const shapeDetail = formatRoomCanvas([shapeEntry], { itemId: shapeItem.id });
+    expect(shapeDetail.text).toContain("Kind: shape (shape)");
+    expect(shapeDetail.text).toContain("Format: GLB");
+  });
+});
+
+describe("3D shape helpers and slash args", () => {
+  test("modelsForShape, mediaShapeAvailable, and /3d slash parsing", () => {
+    expect(SHAPE_COMMAND).toBe("3d");
+    expect(mediaKindOfMode("shape")).toBe("shape");
+    const settings: MediaGenSettings = {
+      ...defaultMediaGenSettings,
+      server: { provider: "openai", url: "http://127.0.0.1:8000", apiKey: "" },
+    };
+    const snapshot: MediaModelsSnapshot = {
+      models: [
+        {
+          id: "hunyuan3d-2",
+          provider: "openai",
+          source: "shared",
+          kinds: ["shape"],
+          capabilities: { shapeGeneration: true, shapeMaxSteps: 50, shapeResolutions: [128, 512], shapeFormats: ["glb", "obj"] },
+        },
+        {
+          id: "flux-1",
+          provider: "openai",
+          source: "shared",
+          kinds: ["image"],
+          capabilities: { imageGeneration: true },
+        },
+      ],
+      fetchedAt: 1,
+      error: null,
+    };
+
+    expect(activeMediaEndpointSource(settings, "shape")).toBe("shared");
+    expect(defaultMediaModel({ ...settings, defaultShapeModel: "hunyuan3d-2" }, "shape")).toBe("hunyuan3d-2");
+    expect(modelsForShape(settings, snapshot).map((m) => m.id)).toEqual(["hunyuan3d-2"]);
+    expect(mediaShapeAvailable(settings, snapshot)).toBe(true);
+    expect(mediaShapeAvailable(settings, null)).toBe(false);
+    expect(mediaShapeAvailable({ ...settings, defaultShapeModel: "hunyuan3d-2" }, null)).toBe(true);
+    const gemini = { ...settings, server: { provider: "gemini" as const, url: "", apiKey: "k" }, defaultShapeModel: "hunyuan3d-2" };
+    expect(mediaShapeAvailable(gemini, snapshot)).toBe(false);
+
+    const parsed = parseMediaSlashArgs("shape", "format=obj resolution=256 volume=dense cutout=true steps=30 cfg=5.5 seed=7");
+    expect(parsed).toMatchObject({
+      kind: "shape",
+      shapeFormat: "obj",
+      octreeResolution: 256,
+      volumeDecoding: "dense",
+      removeBackground: true,
+      steps: 30,
+      guidanceScale: 5.5,
+      seed: 7,
+    });
+    const imgParsed = parseMediaSlashArgs("image", "resolution=256 volume=dense cutout=true red fox");
+    expect(imgParsed.octreeResolution).toBeUndefined();
+    expect(imgParsed.volumeDecoding).toBeUndefined();
+    expect(imgParsed.removeBackground).toBeUndefined();
+    expect(imgParsed.prompt).toContain("resolution=256");
   });
 });

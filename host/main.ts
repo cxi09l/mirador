@@ -629,13 +629,14 @@ const mediaGen = new MediaGenService({
   onAvailabilityChanged: () => mcp.toolsChangedForAllWorkspaces(),
   onGenerationFinished: (gen) => {
     if (!gen.conversationId) return;
-    const kindWord = gen.kind === "audio" ? (gen.mode === "speech" ? "speech" : "sound") : gen.kind;
+    const kindWord = gen.kind === "shape" ? "3D shape" : gen.kind === "audio" ? (gen.mode === "speech" ? "speech" : "sound") : gen.kind;
     const label = gen.mode === "upscale_video" ? "video upscale" : `${kindWord} generation`;
     let summary: string;
     if (gen.state === "failed") {
       summary = `Your ${label} failed (${gen.model}, mediaId ${gen.id}): ${gen.error ?? "unknown error"}.`;
     } else {
       const details = [`${gen.model}`, `mediaId ${gen.id}`];
+      if (gen.kind === "shape" && gen.shapeFormat) details.push(gen.shapeFormat.toUpperCase());
       const displaySize = gen.resultSize ?? gen.size;
       if (displaySize) details.push(displaySize);
       if (gen.scale !== undefined) details.push(`${gen.scale}×`);

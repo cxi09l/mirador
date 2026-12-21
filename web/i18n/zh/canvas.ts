@@ -357,6 +357,7 @@ export const canvas: Messages["canvas"] = {
     upscaleImage: "放大",
     upscaleVideo: "放大",
     cutOutSubject: "抠图",
+    make3d: "生成 3D",
     saveToWorkspace: "保存到工作区",
     save: "保存",
     saving: "正在保存…",

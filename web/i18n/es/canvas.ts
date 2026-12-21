@@ -366,6 +366,7 @@ export const canvas: Messages["canvas"] = {
     upscaleImage: "Escalar",
     upscaleVideo: "Escalar",
     cutOutSubject: "Recortar",
+    make3d: "Hacer en 3D",
     saveToWorkspace: "Guardar en el espacio de trabajo",
     save: "Guardar",
     saving: "Guardando…",

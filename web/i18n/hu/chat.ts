@@ -348,6 +348,7 @@ export const chat: Messages["chat"] = {
     video: "Videó generálása a vásznon: /video leírás",
     sound: "Dal készítése a vásznon: /sound leírás, a következő sorokban a dalszöveg",
     speech: "Beszéd létrehozása a vásznon: /speech [voice=...] [lang=...] szöveg",
+    "3d": "Csatolt kép átalakítása 3D formává: /3d [format=glb] [resolution=256] [steps=30] [volume=dense] [cutout=true]",
     plugin: "Bővítmények telepítése, engedélyezése és letiltása egy terminállapon",
     hooks: "A parancsok, amelyeket a Claude Code az ágens körül futtat: megnézheted és módosíthatod egy terminállapon",
     permissions: "Mit tehet az ágens kérdezés nélkül: megnézheted és módosíthatod egy terminállapon",
@@ -372,6 +373,7 @@ export const chat: Messages["chat"] = {
     noSpeechServer: "A beszédhez OpenAI-kompatibilis médiaszerver és beszédmodell kell. Állíts be egyet a Beállítások > Média menüpontban.",
     emptyLyrics: "A leírás utáni sorokba írd a dalszöveget vagy a kimondandó szöveget.",
     emptySpeechText: "Írd be a kimondandó szöveget a /speech parancs után, vagy futtasd argumentumok nélkül a Média Stúdió megnyitásához.",
+    noShapeServer: "A 3D forma generálásához OpenAI-kompatibilis médiaszerver és 3D modell kell. Állíts be egyet a Beállítások > Média menüpontban.",
   },
   duration: {
     seconds: (seconds) => `${seconds} mp`,

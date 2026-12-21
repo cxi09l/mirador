@@ -97,6 +97,7 @@ import { TemplateFinder, TemplatePicker } from "./PromptTemplates.tsx";
 import {
   imageSlashCommand,
   maskSlashCommand,
+  shapeSlashCommand,
   soundSlashCommand,
   speechSlashCommand,
   upscaleSlashCommand,
@@ -112,11 +113,13 @@ import {
   mediaImageMaskAvailable,
   mediaImageUpscaleAvailable,
   mediaMusicAvailable,
+  mediaShapeAvailable,
   mediaSpeechAvailable,
   mediaVideoGenerateAvailable,
   mediaVideoUpscaleAvailable,
   parseMediaSlashArgs,
   parseSpeechSlashArgs,
+  SHAPE_COMMAND,
   SPEECH_COMMAND,
   UPSCALE_COMMAND,
   VIDEO_COMMAND,
@@ -199,9 +202,10 @@ export const isBusy = (conversation: Conversation) => conversation.status === "r
 /** How long a graceful stop is given before the button offers to kill the wedged agent process. */
 const STOP_FORCE_GRACE_MS = 3000;
 
-const mediaKindOfCommand = (name: string): MediaKind => (name === IMAGE_COMMAND ? "image" : name === VIDEO_COMMAND ? "video" : "audio");
+const mediaKindOfCommand = (name: string): MediaKind =>
+  name === IMAGE_COMMAND ? "image" : name === VIDEO_COMMAND ? "video" : name === SHAPE_COMMAND ? "shape" : "audio";
 
-const STUDIO_MODE_OF_KIND: Record<MediaKind, MediaGenerationMode> = { image: "generate", video: "t2v", audio: "music" };
+const STUDIO_MODE_OF_KIND: Record<MediaKind, MediaGenerationMode> = { image: "generate", video: "t2v", audio: "music", shape: "shape" };
 
 function HeaderIcon({ shape }: { shape: "find" | "fork" | "clock" | "chat" }) {
   const paths = {
@@ -2417,6 +2421,7 @@ function Composer({
       videoSlashCommand,
       soundSlashCommand,
       speechSlashCommand,
+      shapeSlashCommand,
     ]);
     if (mediaCommand) {
       setMediaCommandProblem(null);
@@ -2500,6 +2505,49 @@ function Composer({
                 caller: "slash",
                 resume: false,
               },
+        });
+        return;
+      }
+      if (commandName === SHAPE_COMMAND) {
+        if (!mediaShapeAvailable(mediaGenSettings, mediaModels)) {
+          setMediaCommandProblem(t.chat.mediaCommands.noShapeServer);
+          return;
+        }
+        const referenceImageIds = images.referenced.map(({ imageId }) => imageId);
+        const hasArgs = mediaCommand.writtenArguments.trim() !== "";
+        if (referenceImageIds.length === 0) {
+          if (!hasArgs) {
+            setText("");
+            onOpenMediaStudio?.("shape");
+          } else {
+            setMediaCommandProblem(t.chat.mediaCommands.needsAttachedImage);
+          }
+          return;
+        }
+        const parsed = parseMediaSlashArgs("shape", mediaCommand.writtenArguments);
+        setText("");
+        images.clearAfterSending();
+        connection.send({
+          type: "media.generate",
+          requestId: randomId(),
+          input: {
+            kind: "shape",
+            mode: "shape",
+            prompt: "",
+            model: parsed.model,
+            shapeFormat: parsed.shapeFormat,
+            octreeResolution: parsed.octreeResolution,
+            volumeDecoding: parsed.volumeDecoding,
+            removeBackground: parsed.removeBackground,
+            steps: parsed.steps,
+            guidanceScale: parsed.guidanceScale,
+            seed: parsed.seed,
+            referenceImageIds: [referenceImageIds[0]!],
+            conversationId: conversation.id,
+            workspaceId: conversation.workspaceId,
+            caller: "slash",
+            resume: false,
+          },
         });
         return;
       }

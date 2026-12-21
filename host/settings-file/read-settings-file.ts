@@ -118,7 +118,8 @@ const isMediaGenSettings: Check = (value) =>
   (value.defaultVideoModel === undefined || isText(value.defaultVideoModel)) &&
   (value.defaultVideoUpscaleModel === undefined || isText(value.defaultVideoUpscaleModel)) &&
   (value.defaultAudioModel === undefined || isText(value.defaultAudioModel)) &&
-  (value.defaultSpeechModel === undefined || isText(value.defaultSpeechModel));
+  (value.defaultSpeechModel === undefined || isText(value.defaultSpeechModel)) &&
+  (value.defaultShapeModel === undefined || isText(value.defaultShapeModel));
 
 const preferenceFields: Fields<FilePreferences> = {
   canvasUse: isCanvasUse,

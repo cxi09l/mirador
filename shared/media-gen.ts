@@ -20,6 +20,7 @@ export interface MediaGenSettings {
   defaultVideoUpscaleModel: string;
   defaultAudioModel: string;
   defaultSpeechModel: string;
+  defaultShapeModel: string;
 }
 
 export const defaultMediaGenSettings: MediaGenSettings = {
@@ -32,6 +33,7 @@ export const defaultMediaGenSettings: MediaGenSettings = {
   defaultVideoUpscaleModel: "",
   defaultAudioModel: "",
   defaultSpeechModel: "",
+  defaultShapeModel: "",
 };
 
 const isHttpUrl = (value: string) => URL.canParse(value) && /^https?:$/.test(new URL(value).protocol);
@@ -62,6 +64,13 @@ export function mediaProviderBaseUrl(endpoint: Pick<MediaProviderEndpoint, "prov
   if (endpoint.provider === "gemini") return trimmed || GEMINI_DEFAULT_BASE_URL;
   if (!trimmed) return "";
   return `${trimmed.replace(/(\/v1)+$/i, "")}/v1`;
+}
+
+/** Server root URL without trailing `/v1`, preserving any reverse-proxy subpath prefix (for Radiance shape routes). */
+export function mediaProviderRootUrl(endpoint: Pick<MediaProviderEndpoint, "provider" | "url">): string {
+  const baseUrl = mediaProviderBaseUrl(endpoint);
+  if (!baseUrl) return "";
+  return baseUrl.replace(/\/v1$/i, "");
 }
 
 type MediaEndpointRole = "server" | "videoServer";
@@ -104,8 +113,21 @@ export function mediaGenSettingsProblem(settings: MediaGenSettings): HostProblem
   return endpointProblem("server", settings.server) ?? endpointProblem("videoServer", settings.videoServer);
 }
 
-export type MediaKind = "image" | "video" | "audio";
-export type MediaGenerationMode = "generate" | "edit" | "upscale_image" | "mask" | "t2v" | "i2v" | "upscale_video" | "t2a" | "speech" | "music";
+export type MediaKind = "image" | "video" | "audio" | "shape";
+export type MediaGenerationMode =
+  | "generate"
+  | "edit"
+  | "upscale_image"
+  | "mask"
+  | "t2v"
+  | "i2v"
+  | "upscale_video"
+  | "t2a"
+  | "speech"
+  | "music"
+  | "shape";
+export type MediaShapeFormat = "glb" | "obj" | "ply" | "stl";
+export type MediaVolumeDecoding = "hierarchical" | "dense";
 export type MediaSplitGranularity = "none" | "sentence" | "clause";
 export type MediaGenerationState = "queued" | "generating" | "ready" | "failed" | "cancelled";
 export type GeminiModelMethod = "generateContent" | "predict" | "predictLongRunning" | "interactions";
@@ -214,6 +236,8 @@ export function mediaKindOfMode(mode: MediaGenerationMode): MediaKind {
     case "speech":
     case "music":
       return "audio";
+    case "shape":
+      return "shape";
   }
 }
 
@@ -225,6 +249,8 @@ export function defaultMediaModel(settings: MediaGenSettings, kind: MediaKind): 
       return settings.defaultVideoModel.trim();
     case "audio":
       return settings.defaultAudioModel.trim();
+    case "shape":
+      return settings.defaultShapeModel.trim();
   }
 }
 
@@ -236,6 +262,7 @@ export function activeMediaEndpointSource(settings: MediaGenSettings, kind: Medi
     case "image":
       return isMediaProviderConfigured(settings.server) ? "shared" : null;
     case "audio":
+    case "shape":
       return settings.server?.provider === "openai" && isMediaProviderConfigured(settings.server) ? "shared" : null;
   }
 }
@@ -435,6 +462,25 @@ export function mediaAudioAvailable(settings: MediaGenSettings, snapshot: MediaM
   return mediaSpeechAvailable(settings, snapshot) || mediaMusicAvailable(settings, snapshot);
 }
 
+/** Shared OpenAI-compatible models that can generate 3D shapes (`shape_generation: true`). */
+export function modelsForShape(
+  settings: MediaGenSettings,
+  snapshot: MediaModelsSnapshot | null | undefined,
+): DiscoveredMediaModel[] {
+  return modelsForMediaKind(settings, snapshot, "shape").filter(
+    (model) => model.capabilities.shapeGeneration === true,
+  );
+}
+
+/** 3D shape generation needs an OpenAI-compatible primary server and a default shape model or discovered shape model. */
+export function mediaShapeAvailable(
+  settings: MediaGenSettings,
+  snapshot: MediaModelsSnapshot | null | undefined,
+): boolean {
+  if (!activeMediaEndpointSource(settings, "shape")) return false;
+  return settings.defaultShapeModel.trim() !== "" || modelsForShape(settings, snapshot).length > 0;
+}
+
 export type MediaGenerationCaller = "studio" | "agent" | "slash";
 
 export interface MediaGeneration {
@@ -469,6 +515,10 @@ export interface MediaGeneration {
   scale?: number;
   outscale?: number;
   creativity?: number;
+  shapeFormat?: MediaShapeFormat;
+  octreeResolution?: number;
+  volumeDecoding?: MediaVolumeDecoding;
+  removeBackground?: boolean;
   sourceMediaId: string | null;
   sourceLabel: string | null;
   remoteJobId: string | null;
@@ -530,6 +580,10 @@ export interface MediaGenerateInput {
   scale?: number;
   outscale?: number;
   creativity?: number;
+  shapeFormat?: MediaShapeFormat;
+  octreeResolution?: number;
+  volumeDecoding?: MediaVolumeDecoding;
+  removeBackground?: boolean;
   referenceMediaId?: string;
   referenceMediaIds?: string[];
   referenceImageIds?: string[];
@@ -581,6 +635,7 @@ export const MASK_COMMAND = "mask";
 export const VIDEO_COMMAND = "video";
 export const SOUND_COMMAND = "sound";
 export const SPEECH_COMMAND = "speech";
+export const SHAPE_COMMAND = "3d";
 
 export interface ParsedMediaSlashArgs {
   kind: MediaKind;
@@ -603,6 +658,10 @@ export interface ParsedMediaSlashArgs {
   outscale?: number;
   creativity?: number;
   outputFormat?: "png" | "webp" | "jpeg";
+  shapeFormat?: MediaShapeFormat;
+  octreeResolution?: number;
+  volumeDecoding?: MediaVolumeDecoding;
+  removeBackground?: boolean;
 }
 
 const SLASH_OPTION_PATTERN = /(?:^|\s)([a-zA-Z_][a-zA-Z0-9_]*)=(?:"((?:\\.|[^"\\])*)"|'((?:\\.|[^'\\])*)'|(\S+))/g;
@@ -612,6 +671,8 @@ const unescapeQuoted = (value: string) => value.replace(/\\(["'\\])/g, "$1");
 
 const VALID_BACKGROUNDS = new Set<NonNullable<ParsedMediaSlashArgs["background"]>>(["auto", "transparent", "opaque"]);
 const VALID_OUTPUT_FORMATS = new Set<NonNullable<ParsedMediaSlashArgs["outputFormat"]>>(["png", "webp", "jpeg"]);
+const VALID_SHAPE_FORMATS = new Set<MediaShapeFormat>(["glb", "obj", "ply", "stl"]);
+const VALID_VOLUME_DECODINGS = new Set<MediaVolumeDecoding>(["hierarchical", "dense"]);
 const VALID_SPLIT_GRANULARITIES = new Set<MediaSplitGranularity>(["none", "sentence", "clause"]);
 
 /** A sound's description is its first line; the lines after it are the lyrics, or the words to speak. */
@@ -753,10 +814,53 @@ function applySlashOption(target: ParsedMediaSlashArgs, key: string, value: stri
     }
     case "format":
     case "output_format": {
+      if (target.kind === "shape") {
+        const normalized = trimmed.toLowerCase() as MediaShapeFormat;
+        if (!VALID_SHAPE_FORMATS.has(normalized)) return false;
+        target.shapeFormat = normalized;
+        return true;
+      }
       const normalized = trimmed.toLowerCase() as NonNullable<ParsedMediaSlashArgs["outputFormat"]>;
       if (!VALID_OUTPUT_FORMATS.has(normalized)) return false;
       target.outputFormat = normalized;
       return true;
+    }
+    case "type": {
+      if (target.kind !== "shape") return false;
+      const normalized = trimmed.toLowerCase() as MediaShapeFormat;
+      if (!VALID_SHAPE_FORMATS.has(normalized)) return false;
+      target.shapeFormat = normalized;
+      return true;
+    }
+    case "resolution":
+    case "octree_resolution": {
+      if (target.kind !== "shape") return false;
+      const num = Number(trimmed);
+      if (!Number.isInteger(num) || num <= 0) return false;
+      target.octreeResolution = num;
+      return true;
+    }
+    case "volume":
+    case "volume_decoding": {
+      if (target.kind !== "shape") return false;
+      const normalized = trimmed.toLowerCase() as MediaVolumeDecoding;
+      if (!VALID_VOLUME_DECODINGS.has(normalized)) return false;
+      target.volumeDecoding = normalized;
+      return true;
+    }
+    case "cutout":
+    case "remove_background": {
+      if (target.kind !== "shape") return false;
+      const normalized = trimmed.toLowerCase();
+      if (normalized === "true" || normalized === "1" || normalized === "yes") {
+        target.removeBackground = true;
+        return true;
+      }
+      if (normalized === "false" || normalized === "0" || normalized === "no") {
+        target.removeBackground = false;
+        return true;
+      }
+      return false;
     }
     case "voice":
       if (target.kind !== "audio" || !trimmed) return false;

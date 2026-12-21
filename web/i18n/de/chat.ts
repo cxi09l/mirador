@@ -354,6 +354,7 @@ export const chat: Messages["chat"] = {
     video: "Video auf der Leinwand erzeugen: /video Prompt",
     sound: "Song auf der Leinwand erzeugen: /sound Beschreibung, darunter der Songtext",
     speech: "Sprache auf der Leinwand erzeugen: /speech [voice=...] [lang=...] Text",
+    "3d": "Angehängtes Bild in eine 3D-Form umwandeln: /3d [format=glb] [resolution=256] [steps=30] [volume=dense] [cutout=true]",
     plugin: "Installiert, aktiviert und deaktiviert Plugins, in einem Terminal-Tab",
     hooks: "Zeigt und ändert die Befehle, die Claude Code rund um den Agenten ausführt, in einem Terminal-Tab",
     permissions: "Zeigt und ändert, was der Agent ohne Nachfrage tun darf, in einem Terminal-Tab",
@@ -378,6 +379,7 @@ export const chat: Messages["chat"] = {
     noSpeechServer: "Sprache braucht einen OpenAI-kompatiblen Medienserver mit einem Sprachmodell. Richte einen unter Einstellungen > Medien ein.",
     emptyLyrics: "Schreib den Songtext oder die zu sprechenden Worte in die Zeilen nach der Beschreibung.",
     emptySpeechText: "Gib den zu sprechenden Text nach /speech ein oder führe den Befehl ohne Argumente aus, um das Medienstudio zu öffnen.",
+    noShapeServer: "3D-Formen brauchen einen OpenAI-kompatiblen Medienserver mit einem 3D-Modell. Richte einen unter Einstellungen > Medien ein.",
   },
   duration: {
     seconds: (seconds) => `${seconds} s`,

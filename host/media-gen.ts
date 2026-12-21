@@ -14,6 +14,7 @@ import {
   mediaImageMaskAvailable,
   mediaImageUpscaleAvailable,
   mediaMusicAvailable,
+  mediaShapeAvailable,
   mediaSpeechAvailable,
   mediaVideoGenerateAvailable,
   mediaVideoUpscaleAvailable,
@@ -24,6 +25,7 @@ import {
   modelsForImageUpscale,
   modelsForMediaKind,
   modelsForMusic,
+  modelsForShape,
   modelsForSpeech,
   modelsForVideoGenerate,
   modelsForVideoI2v,
@@ -37,7 +39,9 @@ import {
   type MediaModelsSnapshot,
   type MediaProviderEndpoint,
   type MediaReferenceItem,
+  type MediaShapeFormat,
   type MediaSplitGranularity,
+  type MediaVolumeDecoding,
 } from "../shared/media-gen.ts";
 import { HostProblemError } from "../shared/host-problems.ts";
 import type { Conversation, Workspace } from "../shared/model.ts";
@@ -52,6 +56,7 @@ import {
   createOpenAIVideo,
   detectAudioFormat,
   detectImageFormat,
+  detectShapeFormat,
   detectVideoFormat,
   discoverGeminiModels,
   discoverOpenAIModels,
@@ -61,14 +66,19 @@ import {
   generateGeminiImage,
   generateOpenAIAudio,
   generateOpenAIImage,
+  generateOpenAIShape,
   getGeminiVideoJob,
+  getOpenAIShapeStatus,
   getOpenAIVideoJob,
   listOpenAIAudioVoices,
   maskOpenAIImage,
   MAX_MEDIA_AUDIO_BYTES,
   MAX_MEDIA_IMAGE_BYTES,
+  MAX_MEDIA_SHAPE_BYTES,
   MAX_MEDIA_VIDEO_BYTES,
+  MediaFatalError,
   MediaHttpError,
+  sendOpenAIShape,
   upscaleOpenAIImage,
   upscaleOpenAIVideo,
   type DetectedMediaFormat,
@@ -96,9 +106,11 @@ const THUMB_EXTENSIONS: readonly { ext: string; mimeType: string }[] = [
 ];
 const VIDEO_REF_EXTENSIONS = ["mp4", "webm", "mov"] as const;
 const AUDIO_REF_EXTENSIONS = ["wav", "mp3", "ogg", "flac"] as const;
+const SHAPE_REF_EXTENSIONS = ["glb", "obj", "ply", "stl"] as const;
 const IMAGE_SAVE_EXTENSIONS = [".png", ".jpg", ".jpeg", ".webp", ".gif"] as const;
 const VIDEO_SAVE_EXTENSIONS = [".mp4", ".webm", ".mov"] as const;
 const AUDIO_SAVE_EXTENSIONS = [".wav", ".mp3", ".ogg", ".flac"] as const;
+const SHAPE_SAVE_EXTENSIONS = [".glb", ".obj", ".ply", ".stl"] as const;
 
 const maxUploadedRefBytesOf = (kind: MediaKind): number => {
   switch (kind) {
@@ -108,6 +120,8 @@ const maxUploadedRefBytesOf = (kind: MediaKind): number => {
       return MAX_UPLOADED_VIDEO_REF_BYTES;
     case "audio":
       return MAX_UPLOADED_AUDIO_REF_BYTES;
+    case "shape":
+      return MAX_MEDIA_SHAPE_BYTES;
   }
 };
 
@@ -119,6 +133,8 @@ const maxAssetBytesOf = (kind: MediaKind): number => {
       return MAX_MEDIA_VIDEO_BYTES;
     case "audio":
       return MAX_MEDIA_AUDIO_BYTES;
+    case "shape":
+      return MAX_MEDIA_SHAPE_BYTES;
   }
 };
 
@@ -130,6 +146,8 @@ const refExtensionsOf = (kind: MediaKind): readonly string[] => {
       return VIDEO_REF_EXTENSIONS;
     case "audio":
       return AUDIO_REF_EXTENSIONS;
+    case "shape":
+      return SHAPE_REF_EXTENSIONS;
   }
 };
 
@@ -141,6 +159,8 @@ const detectFormatOf = (kind: MediaKind, bytes: Uint8Array): DetectedMediaFormat
       return detectVideoFormat(bytes);
     case "audio":
       return detectAudioFormat(bytes);
+    case "shape":
+      return detectShapeFormat(bytes);
   }
 };
 
@@ -152,6 +172,8 @@ const supportedFormatsTextOf = (kind: MediaKind): string => {
       return "MP4, WebM, or MOV";
     case "audio":
       return "WAV, MP3, OGG, or FLAC";
+    case "shape":
+      return "GLB, OBJ, PLY, or STL";
   }
 };
 
@@ -163,6 +185,8 @@ const saveExtensionsOf = (kind: MediaKind): readonly string[] => {
       return VIDEO_SAVE_EXTENSIONS;
     case "audio":
       return AUDIO_SAVE_EXTENSIONS;
+    case "shape":
+      return SHAPE_SAVE_EXTENSIONS;
   }
 };
 
@@ -176,6 +200,8 @@ function generationModeOf(kind: MediaKind, requested: MediaGenerationMode | unde
     case "audio":
       if (requested === "speech" || requested === "music") return requested;
       return "t2a";
+    case "shape":
+      return "shape";
   }
 }
 
@@ -185,6 +211,7 @@ const startedStateOf = (kind: MediaKind): Pick<MediaGeneration, "state" | "progr
     case "audio":
       return { state: "generating", progress: null };
     case "video":
+    case "shape":
       return { state: "queued", progress: 0 };
   }
 };
@@ -199,12 +226,14 @@ export interface MediaAvailability {
   audio: boolean;
   speech: boolean;
   music: boolean;
+  shape: boolean;
   imageModels: DiscoveredMediaModel[];
   imageUpscaleModels: DiscoveredMediaModel[];
   imageMaskModels: DiscoveredMediaModel[];
   videoModels: DiscoveredMediaModel[];
   videoUpscaleModels: DiscoveredMediaModel[];
   audioModels: DiscoveredMediaModel[];
+  shapeModels: DiscoveredMediaModel[];
 }
 
 export type MediaWorkspaceReferenceItem = MediaReferenceItem | { workspacePath: string };
@@ -259,6 +288,7 @@ const isTerminalState = (state: MediaGeneration["state"]) => state === "ready" |
 const errorText = (error: unknown): string => (error instanceof Error ? error.message : String(error));
 
 const isTransientPollError = (error: unknown): boolean => {
+  if (error instanceof MediaFatalError) return false;
   if (error instanceof MediaHttpError) {
     return error.status === 429 || error.status >= 500;
   }
@@ -268,6 +298,8 @@ const isTransientPollError = (error: unknown): boolean => {
 const escapes = (relativePath: string) => relativePath === ".." || relativePath.startsWith(`..${sep}`) || isAbsolute(relativePath);
 
 const VALID_SPLIT_GRANULARITIES = new Set<MediaSplitGranularity>(["none", "sentence", "clause"]);
+const VALID_SHAPE_FORMATS = new Set<MediaShapeFormat>(["glb", "obj", "ply", "stl"]);
+const VALID_VOLUME_DECODINGS = new Set<MediaVolumeDecoding>(["hierarchical", "dense"]);
 
 function decodeImageDataUrl(dataUrl: string, label: string): MediaBinaryAsset {
   const match = /^data:image\/[a-z0-9.+-]+;base64,([\s\S]+)$/i.exec(dataUrl.trim());
@@ -388,12 +420,14 @@ export class MediaGenService {
         audio: false,
         speech: false,
         music: false,
+        shape: false,
         imageModels: [],
         imageUpscaleModels: [],
         imageMaskModels: [],
         videoModels: [],
         videoUpscaleModels: [],
         audioModels: [],
+        shapeModels: [],
       };
     }
     const snapshot = this.modelsSnapshot;
@@ -403,6 +437,7 @@ export class MediaGenService {
     const videoModels = modelsForVideoGenerate(settings, snapshot);
     const videoUpscaleModels = modelsForVideoUpscale(settings, snapshot);
     const audioModels = modelsForMediaKind(settings, snapshot, "audio");
+    const shapeModels = modelsForShape(settings, snapshot);
 
     const image = mediaImageGenerateAvailable(settings, snapshot);
     const imageUpscale = mediaImageUpscaleAvailable(settings, snapshot);
@@ -413,6 +448,7 @@ export class MediaGenService {
     const speech = mediaSpeechAvailable(settings, snapshot);
     const music = mediaMusicAvailable(settings, snapshot);
     const audio = mediaAudioAvailable(settings, snapshot);
+    const shape = mediaShapeAvailable(settings, snapshot);
 
     return {
       configured: true,
@@ -424,12 +460,14 @@ export class MediaGenService {
       audio,
       speech,
       music,
+      shape,
       imageModels,
       imageUpscaleModels,
       imageMaskModels,
       videoModels,
       videoUpscaleModels,
       audioModels,
+      shapeModels,
     };
   }
 
@@ -552,15 +590,20 @@ export class MediaGenService {
   async startGeneration(input: MediaGenerateInput, context: MediaGenerationContext = {}): Promise<MediaGeneration> {
     const isVideoUpscaleMode = input.kind === "video" && input.mode === "upscale_video";
     const isImageFilterMode = input.kind === "image" && (input.mode === "upscale_image" || input.mode === "mask");
+    const isShapeKind = input.kind === "shape" || input.mode === "shape";
     const isAudioKind = input.kind === "audio";
     const isFilterMode = isImageFilterMode || isVideoUpscaleMode;
     const prompt = (input.prompt ?? "").trim();
-    if (!isFilterMode && !isAudioKind && !prompt) throw new Error("Prompt cannot be empty.");
+    if (!isFilterMode && !isAudioKind && !isShapeKind && !prompt) throw new Error("Prompt cannot be empty.");
     const lyrics = input.lyrics?.trim() ?? "";
     if (isAudioKind && !lyrics) throw new Error("Lyrics, or the words to speak, cannot be empty.");
 
     const settings = this.settings();
-    const { endpoint, source } = this.resolveEndpoint(settings, input.kind, isVideoUpscaleMode ? "upscale_video" : input.mode);
+    const { endpoint, source } = this.resolveEndpoint(
+      settings,
+      isShapeKind ? "shape" : input.kind,
+      isVideoUpscaleMode ? "upscale_video" : input.mode,
+    );
 
     if (input.kind === "image" && input.mode === "upscale_image" && endpoint.provider !== "openai") {
       throw new Error("Image upscaling requires an OpenAI-compatible media server such as Radiance.");
@@ -571,9 +614,157 @@ export class MediaGenService {
     if (isVideoUpscaleMode && endpoint.provider !== "openai") {
       throw new Error("Video upscaling requires an OpenAI-compatible media server such as Radiance.");
     }
+    if (isShapeKind && endpoint.provider !== "openai") {
+      throw new Error("3D shape generation requires an OpenAI-compatible media server such as Radiance.");
+    }
 
     const workspace = context.workspace ?? (input.workspaceId ? this.store.findWorkspace(input.workspaceId) : undefined);
     const conversation = context.conversation ?? (input.conversationId ? this.store.findConversation(input.conversationId) : undefined);
+
+    if (isShapeKind) {
+      const model = this.resolveModel(settings, "shape", source, "shape", input.model);
+      const discoveredModel = this.findDiscoveredModel(model, endpoint.provider, source);
+
+      const shapeFormat: MediaShapeFormat = input.shapeFormat ?? "glb";
+      if (!VALID_SHAPE_FORMATS.has(shapeFormat)) {
+        throw new Error('3D shape format must be "glb", "obj", "ply", or "stl".');
+      }
+      const advertisedFormats = discoveredModel?.capabilities.shapeFormats;
+      if (advertisedFormats && advertisedFormats.length > 0 && !advertisedFormats.includes(shapeFormat)) {
+        throw new Error(`Model ${model} supports 3D shape formats: ${advertisedFormats.join(", ")}.`);
+      }
+
+      if (input.octreeResolution !== undefined) {
+        if (!Number.isInteger(input.octreeResolution) || input.octreeResolution <= 0) {
+          throw new Error("Octree resolution must be a positive integer.");
+        }
+        const range = discoveredModel?.capabilities.shapeResolutions;
+        if (range && (input.octreeResolution < range[0] || input.octreeResolution > range[1])) {
+          throw new Error(`Model ${model} supports octree resolution between ${range[0]} and ${range[1]}.`);
+        }
+      }
+
+      if (input.steps !== undefined) {
+        if (!Number.isInteger(input.steps) || input.steps < 2) {
+          throw new Error("3D shape inference steps must be an integer of at least 2.");
+        }
+        const maxSteps = discoveredModel?.capabilities.shapeMaxSteps;
+        if (maxSteps !== undefined && input.steps > maxSteps) {
+          throw new Error(`Model ${model} supports at most ${maxSteps} inference steps.`);
+        }
+      }
+
+      if (input.guidanceScale !== undefined && (!Number.isFinite(input.guidanceScale) || input.guidanceScale < 0)) {
+        throw new Error("Guidance scale must be a non-negative number.");
+      }
+
+      if (input.volumeDecoding !== undefined && !VALID_VOLUME_DECODINGS.has(input.volumeDecoding)) {
+        throw new Error('Volume decoding must be "hierarchical" or "dense".');
+      }
+
+      let maskModel: string | undefined;
+      if (input.removeBackground === true) {
+        if (!mediaImageMaskAvailable(settings, this.modelsSnapshot)) {
+          throw new Error("Background removal requires a configured or discovered subject mask model.");
+        }
+        maskModel = this.resolveModel(settings, "image", "shared", "mask");
+      }
+
+      const referenceImages: MediaBinaryAsset[] = [];
+      let sourceMediaId: string | null = input.referenceMediaId ?? null;
+      let sourceLabel: string | null = null;
+
+      if (input.referenceMediaId) {
+        const loaded = await this.loadMediaImage(input.referenceMediaId);
+        referenceImages.push(loaded.asset);
+        sourceLabel = loaded.label;
+      }
+      if (input.referenceUploadId) {
+        referenceImages.push(await this.loadUploadedReference(input.referenceUploadId, "image"));
+        sourceLabel ??= "Uploaded image";
+      }
+      if (input.referenceDataUrl) {
+        referenceImages.push(decodeImageDataUrl(input.referenceDataUrl, "Reference image"));
+        sourceLabel ??= "Uploaded image";
+      }
+      if (input.referenceImageIds && input.referenceImageIds.length > 0) {
+        if (!conversation) throw new Error("A conversation is required when using conversation reference images.");
+        for (const imageId of input.referenceImageIds) {
+          referenceImages.push(await this.loadConversationImage(conversation.id, imageId));
+        }
+        sourceLabel ??= input.referenceImageIds[0]!;
+      }
+      if (context.workspaceImagePaths && context.workspaceImagePaths.length > 0) {
+        if (!workspace) throw new Error("A workspace is required when referencing workspace image files.");
+        for (const relPath of context.workspaceImagePaths) {
+          referenceImages.push(await this.loadWorkspaceImage(workspace, conversation, relPath));
+        }
+        sourceLabel ??= context.workspaceImagePaths[0]!;
+      }
+      if (referenceImages.length !== 1) {
+        throw new Error("3D shape generation requires exactly one reference image.");
+      }
+
+      const sourceImage = referenceImages[0]!;
+      const id = crypto.randomUUID().replaceAll("-", "");
+      let hasThumbnail = false;
+      try {
+        this.ensureMediaDir();
+        writeAtomic(join(this.mediaDir, `${id}.thumb.${sourceImage.ext}`), sourceImage.bytes);
+        hasThumbnail = true;
+      } catch {
+        hasThumbnail = false;
+      }
+
+      const now = Date.now();
+      const gen: MediaGeneration = {
+        id,
+        kind: "shape",
+        mode: "shape",
+        ...startedStateOf("shape"),
+        progressText: null,
+        prompt: "",
+        negativePrompt: null,
+        model,
+        provider: endpoint.provider,
+        size: null,
+        aspectRatio: null,
+        seconds: null,
+        steps: input.steps ?? null,
+        guidanceScale: input.guidanceScale ?? null,
+        seed: input.seed ?? null,
+        background: null,
+        decoder: null,
+        latentUpscale: null,
+        shapeFormat,
+        ...(input.octreeResolution !== undefined && { octreeResolution: input.octreeResolution }),
+        ...(input.volumeDecoding !== undefined && { volumeDecoding: input.volumeDecoding }),
+        ...(input.removeBackground !== undefined && { removeBackground: input.removeBackground }),
+        sourceMediaId,
+        sourceLabel,
+        remoteJobId: null,
+        remoteEndpointSource: source,
+        fileName: null,
+        mimeType: null,
+        byteSize: null,
+        hasThumbnail,
+        savedPaths: [],
+        workspaceId: workspace?.id ?? input.workspaceId ?? null,
+        conversationId: conversation?.id ?? null,
+        canvasItemId: null,
+        caller: input.caller ?? "studio",
+        resumeConversation: Boolean(input.resume && conversation?.id),
+        saveToOnComplete: input.saveTo?.trim() || null,
+        error: null,
+        createdAt: now,
+        completedAt: null,
+      };
+
+      const shapeBuffers: { image?: MediaBinaryAsset } = { image: sourceImage };
+      return this.launchGenerationRecord(gen, input.title, (started) =>
+        this.runShapeGeneration(started, endpoint, shapeBuffers, maskModel),
+      );
+    }
 
     if (isVideoUpscaleMode) {
       if (input.outscale !== undefined) {
@@ -1161,6 +1352,15 @@ export class MediaGenService {
         void task.finally(() => {
           this.completionPromises.delete(gen.id);
         });
+      } else if (gen.kind === "shape" && gen.remoteJobId) {
+        const task = this.pollShapeJob(gen.id).catch((error) => {
+          console.error("media generation task failed:", error);
+          return this.store.findMediaGeneration(gen.id) ?? gen;
+        });
+        this.completionPromises.set(gen.id, task);
+        void task.finally(() => {
+          this.completionPromises.delete(gen.id);
+        });
       } else {
         this.failGeneration(gen, "Mirador restarted before generation finished.");
       }
@@ -1337,7 +1537,227 @@ export class MediaGenService {
         });
       case "audio":
         return this.runAudioGeneration(gen, endpoint, videoExtras.voiceReferences);
+      case "shape":
+        return Promise.resolve(this.failGeneration(gen, "3D shape generation must be started through the shape pipeline."));
     }
+  }
+
+  private async submitShapeJob(
+    initial: MediaGeneration,
+    endpoint: MediaProviderEndpoint,
+    buffers: { image?: MediaBinaryAsset },
+    maskModel: string | undefined,
+    controller: AbortController,
+  ): Promise<{ mode: "polling"; generation: MediaGeneration } | { mode: "completed"; shape: MediaBinaryAsset } | { mode: "cancelled" }> {
+    const reqOpts = {
+      signal: controller.signal,
+      forbiddenPorts: this.forbiddenPorts,
+      allowCrossOriginLoopback: this.allowCrossOriginLoopback,
+    };
+    let shapeInput = buffers.image!;
+    if (initial.removeBackground === true && maskModel) {
+      const latestBeforeMask = this.store.findMediaGeneration(initial.id);
+      if (latestBeforeMask && !isTerminalState(latestBeforeMask.state)) {
+        this.persistAndBroadcast({ ...latestBeforeMask, state: "generating", progressText: "cutout" });
+      }
+      const cutout = await maskOpenAIImage(
+        endpoint,
+        {
+          model: maskModel,
+          image: shapeInput,
+          background: "transparent",
+          outputFormat: "png",
+        },
+        reqOpts,
+      );
+      if (controller.signal.aborted || this.stopped) return { mode: "cancelled" };
+      const latestAfterMask = this.store.findMediaGeneration(initial.id);
+      if (!latestAfterMask || latestAfterMask.state === "cancelled") return { mode: "cancelled" };
+      shapeInput = { bytes: cutout.bytes, mimeType: cutout.mimeType, ext: cutout.ext };
+      buffers.image = shapeInput;
+      this.persistAndBroadcast({ ...latestAfterMask, state: "generating", progressText: null });
+    }
+
+    const params = {
+      model: initial.model,
+      image: shapeInput,
+      type: initial.shapeFormat ?? "glb",
+      seed: initial.seed ?? undefined,
+      octreeResolution: initial.octreeResolution,
+      steps: initial.steps ?? undefined,
+      guidanceScale: initial.guidanceScale ?? undefined,
+      volumeDecoding: initial.volumeDecoding,
+    };
+
+    let uid: string | null = null;
+    try {
+      const submitted = await sendOpenAIShape(endpoint, params, reqOpts);
+      uid = submitted.uid;
+    } catch (error) {
+      if (error instanceof MediaHttpError && (error.status === 404 || error.status === 501)) {
+        const shape = await generateOpenAIShape(endpoint, params, reqOpts);
+        if (controller.signal.aborted || this.stopped) return { mode: "cancelled" };
+        return { mode: "completed", shape };
+      }
+      throw error;
+    }
+
+    const latest = this.store.findMediaGeneration(initial.id);
+    if (controller.signal.aborted || !latest || latest.state === "cancelled") {
+      return { mode: "cancelled" };
+    }
+    const updated = this.persistAndBroadcast({
+      ...latest,
+      state: "generating",
+      remoteJobId: uid,
+      progress: 0,
+      progressText: null,
+    });
+    return { mode: "polling", generation: updated };
+  }
+
+  private async runShapeGeneration(
+    initial: MediaGeneration,
+    endpoint: MediaProviderEndpoint,
+    buffers: { image?: MediaBinaryAsset },
+    maskModel: string | undefined,
+  ): Promise<MediaGeneration> {
+    const controller = new AbortController();
+    this.activeControllers.set(initial.id, controller);
+    let outcome:
+      | { mode: "polling"; generation: MediaGeneration }
+      | { mode: "completed"; shape: MediaBinaryAsset }
+      | { mode: "cancelled" };
+    try {
+      outcome = await this.submitShapeJob(initial, endpoint, buffers, maskModel, controller);
+    } catch (error) {
+      this.activeControllers.delete(initial.id);
+      const latest = this.store.findMediaGeneration(initial.id);
+      if (!latest || latest.state === "cancelled" || (this.stopped && controller.signal.aborted)) {
+        return latest ?? initial;
+      }
+      return this.failGeneration(latest, errorText(error));
+    } finally {
+      // Release input/cutout image bytes before polling starts.
+      buffers.image = undefined;
+    }
+
+    this.activeControllers.delete(initial.id);
+    if (outcome.mode === "cancelled") return this.store.findMediaGeneration(initial.id) ?? initial;
+    if (outcome.mode === "completed") {
+      return await this.finishShape(this.store.findMediaGeneration(initial.id) ?? initial, outcome.shape);
+    }
+    if (this.stopped) return outcome.generation;
+    return await this.pollShapeJob(outcome.generation.id);
+  }
+
+  private async pollShapeJob(id: string): Promise<MediaGeneration> {
+    const controller = new AbortController();
+    this.activeControllers.set(id, controller);
+    let consecutiveTransientErrors = 0;
+    try {
+      while (!this.stopped) {
+        const current = this.store.findMediaGeneration(id);
+        if (!current || isTerminalState(current.state) || !current.remoteJobId) {
+          return current ?? ({ id } as MediaGeneration);
+        }
+
+        const endpoint = this.endpointBySource(this.settings(), current.remoteEndpointSource);
+        if (!endpoint || !isMediaProviderConfigured(endpoint) || endpoint.provider !== "openai") {
+          return this.failGeneration(current, "The 3D shape generation server is no longer configured.");
+        }
+
+        const reqOpts = {
+          signal: controller.signal,
+          forbiddenPorts: this.forbiddenPorts,
+          allowCrossOriginLoopback: this.allowCrossOriginLoopback,
+        };
+
+        try {
+          const status = await getOpenAIShapeStatus(endpoint, current.remoteJobId, reqOpts);
+          consecutiveTransientErrors = 0;
+          const latest = this.store.findMediaGeneration(id);
+          if (!latest || latest.state === "cancelled" || this.stopped) return latest ?? current;
+
+          if (status.status === "error") {
+            return this.failGeneration(latest, status.message || "3D shape generation failed.");
+          }
+          if (status.status === "completed") {
+            return await this.finishShape(latest, status.shape);
+          }
+          const progress =
+            status.steps !== undefined && status.steps > 0 && status.stepsDone !== undefined
+              ? Math.max(0, Math.min(100, Math.round((status.stepsDone / status.steps) * 100)))
+              : latest.progress;
+          const progressText =
+            status.steps !== undefined && status.stepsDone !== undefined
+              ? `${status.stepsDone}/${status.steps}`
+              : latest.progressText;
+          if (progress !== latest.progress || progressText !== latest.progressText) {
+            this.persistAndBroadcast({
+              ...latest,
+              state: "generating",
+              progress,
+              progressText,
+            });
+          }
+        } catch (error) {
+          const latest = this.store.findMediaGeneration(id);
+          if (!latest || latest.state === "cancelled" || controller.signal.aborted || this.stopped) {
+            return latest ?? current;
+          }
+          if (!isTransientPollError(error)) {
+            return this.failGeneration(latest, errorText(error));
+          }
+          consecutiveTransientErrors += 1;
+          if (consecutiveTransientErrors >= MAX_TRANSIENT_POLL_ERRORS) {
+            return this.failGeneration(latest, errorText(error));
+          }
+          console.warn(`transient media shape poll error (${consecutiveTransientErrors}/${MAX_TRANSIENT_POLL_ERRORS}):`, errorText(error));
+        }
+
+        await this.sleepPoll(id, controller.signal);
+      }
+      return this.store.findMediaGeneration(id)!;
+    } catch (error) {
+      const latest = this.store.findMediaGeneration(id);
+      if (!latest || latest.state === "cancelled" || controller.signal.aborted) {
+        return latest ?? ({ id } as MediaGeneration);
+      }
+      return this.failGeneration(latest, errorText(error));
+    } finally {
+      const timer = this.pollTimers.get(id);
+      if (timer) {
+        clearTimeout(timer);
+        this.pollTimers.delete(id);
+      }
+      this.activeControllers.delete(id);
+    }
+  }
+
+  private async finishShape(latest: MediaGeneration, shape: MediaBinaryAsset): Promise<MediaGeneration> {
+    const current = this.store.findMediaGeneration(latest.id);
+    if (!current || isTerminalState(current.state) || this.stopped) return current ?? latest;
+    this.ensureMediaDir();
+    const fileName = `${current.id}.${shape.ext}`;
+    writeAtomic(join(this.mediaDir, fileName), shape.bytes);
+
+    let completed = this.persistAndBroadcast({
+      ...current,
+      state: "ready",
+      progress: 100,
+      progressText: null,
+      fileName,
+      mimeType: shape.mimeType,
+      byteSize: shape.bytes.byteLength,
+      error: null,
+      completedAt: Date.now(),
+    });
+
+    completed = await this.maybeAutoSaveToWorkspace(completed);
+    const persisted = this.store.findMediaGeneration(completed.id);
+    if (persisted) this.notifyFinished(persisted);
+    return persisted ?? completed;
   }
 
   private async runAudioGeneration(
@@ -1932,6 +2352,9 @@ export class MediaGenService {
     if (mode === "upscale_video") {
       throw new Error("Video upscaling requires an OpenAI-compatible media server such as Radiance.");
     }
+    if (kind === "shape") {
+      throw new Error("3D shape generation requires an OpenAI-compatible media server such as Radiance.");
+    }
     throw new Error(`No ${kind === "audio" ? "sound" : kind} generation server is configured.`);
   }
 
@@ -1994,6 +2417,13 @@ export class MediaGenService {
       const audioModels = (this.modelsSnapshot?.models ?? []).filter((model) => model.source === source && model.kinds.includes("audio"));
       if (audioModels.length > 0) return audioModels[0]!.id;
       throw new Error("No sound generation model is configured or discovered.");
+    }
+    if (kind === "shape") {
+      const shapeDefault = settings.defaultShapeModel.trim();
+      if (shapeDefault) return shapeDefault;
+      const shapeModels = modelsForShape(settings, this.modelsSnapshot);
+      if (shapeModels.length > 0) return shapeModels[0]!.id;
+      throw new Error("No 3D shape generation model is configured or discovered.");
     }
     const configuredDefault = defaultMediaModel(settings, kind);
     const discovered =
@@ -2071,7 +2501,8 @@ export class MediaGenService {
     relativePath: string,
     expectedKind: MediaKind,
   ): Promise<MediaBinaryAsset> {
-    const kindLabel = expectedKind === "image" ? "Image" : expectedKind === "video" ? "Video" : "Audio";
+    const kindLabel =
+      expectedKind === "image" ? "Image" : expectedKind === "video" ? "Video" : expectedKind === "audio" ? "Audio" : "3D shape";
     const name = relativePath.trim();
     if (!name || isAbsolute(name)) throw new Error(`Workspace ${expectedKind} path must be relative: ${relativePath}`);
     const targetWorkspace = conversation ? workingCopyOf(workspace, conversation) : workspace;
@@ -2146,7 +2577,7 @@ export class MediaGenService {
   }
 
   private availabilityKey(availability: MediaAvailability): string {
-    return `${availability.configured ? 1 : 0}:${availability.image ? 1 : 0}:${availability.imageUpscale ? 1 : 0}:${availability.imageMask ? 1 : 0}:${availability.video ? 1 : 0}:${availability.videoUpscale ? 1 : 0}:${availability.audio ? 1 : 0}:${availability.speech ? 1 : 0}:${availability.music ? 1 : 0}`;
+    return `${availability.configured ? 1 : 0}:${availability.image ? 1 : 0}:${availability.imageUpscale ? 1 : 0}:${availability.imageMask ? 1 : 0}:${availability.video ? 1 : 0}:${availability.videoUpscale ? 1 : 0}:${availability.audio ? 1 : 0}:${availability.speech ? 1 : 0}:${availability.music ? 1 : 0}:${availability.shape ? 1 : 0}`;
   }
 
   private emitAvailabilityIfChanged(): void {

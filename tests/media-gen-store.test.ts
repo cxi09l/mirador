@@ -97,6 +97,7 @@ describe("Store media generation settings and records", () => {
       defaultVideoUpscaleModel: "flashvsr-plus",
       defaultAudioModel: "minimax-music3",
       defaultSpeechModel: "ming-3.0-tts",
+      defaultShapeModel: "hunyuan3d-2",
     };
     store.saveMediaGenSettings(saved);
     expect(store.mediaGenSettings()).toEqual(saved);
@@ -149,6 +150,7 @@ describe("Store media generation settings and records", () => {
       defaultVideoUpscaleModel: "video-upscale-model",
       defaultAudioModel: "music-model",
       defaultSpeechModel: "speech-model",
+      defaultShapeModel: "shape-model",
     });
 
     const exported = exportOf(store);
@@ -162,6 +164,7 @@ describe("Store media generation settings and records", () => {
       defaultVideoUpscaleModel: "video-upscale-model",
       defaultAudioModel: "music-model",
       defaultSpeechModel: "speech-model",
+      defaultShapeModel: "shape-model",
     });
 
     const withSecrets = exportOf(store, { includeSecrets: true });
@@ -180,6 +183,7 @@ describe("Store media generation settings and records", () => {
       defaultVideoUpscaleModel: "",
       defaultAudioModel: "",
       defaultSpeechModel: "",
+      defaultShapeModel: "",
     });
     await bringInAll(
       importInto(target),
@@ -195,6 +199,7 @@ describe("Store media generation settings and records", () => {
             defaultVideoUpscaleModel: "video-upscale-model",
             defaultAudioModel: "music-model",
             defaultSpeechModel: "speech-model",
+            defaultShapeModel: "shape-model",
           },
         },
       }),
@@ -209,6 +214,7 @@ describe("Store media generation settings and records", () => {
       defaultVideoUpscaleModel: "video-upscale-model",
       defaultAudioModel: "music-model",
       defaultSpeechModel: "speech-model",
+      defaultShapeModel: "shape-model",
     });
 
     const older = setupStore();
@@ -230,6 +236,7 @@ describe("Store media generation settings and records", () => {
     expect(older.mediaGenSettings().defaultImageUpscaleModel).toBe("");
     expect(older.mediaGenSettings().defaultMaskModel).toBe("");
     expect(older.mediaGenSettings().defaultVideoUpscaleModel).toBe("");
+    expect(older.mediaGenSettings().defaultShapeModel).toBe("");
   });
 });
 

@@ -11,6 +11,7 @@ import {
   mediaImageUpscaleAvailable,
   mediaKindOfMode,
   mediaMusicAvailable,
+  mediaShapeAvailable,
   mediaSpeechAvailable,
   mediaVideoGenerateAvailable,
   mediaVideoUpscaleAvailable,
@@ -20,6 +21,7 @@ import {
   modelsForImageUpscale,
   modelsForMediaKind,
   modelsForMusic,
+  modelsForShape,
   modelsForSpeech,
   modelsForVideoGenerate,
   modelsForVideoI2v,
@@ -32,14 +34,17 @@ import {
   type MediaKind,
   type MediaModelsSnapshot,
   type MediaReferenceItem,
+  type MediaShapeFormat,
   type MediaSplitGranularity,
   type MediaVoiceReferenceInput,
+  type MediaVolumeDecoding,
 } from "../shared/media-gen.ts";
 import { randomId } from "../shared/random-id.ts";
 import { besideThePage, connection } from "./connection.ts";
 import { hostErrorText, refusalText } from "./host-error.ts";
 import { t } from "./i18n/index.ts";
-import { extractVideoFrame, isVideoUpscalable, mediaDisplayLabel, mediaDownloadName } from "./MediaCanvasView.tsx";
+import { extractVideoFrame, isVideoUpscalable, mediaDisplayLabel, mediaDownloadName, mediaExtension } from "./MediaCanvasView.tsx";
+import { Media3DViewer } from "./Media3DViewer.tsx";
 import { problemText } from "./problem-text.ts";
 import { isMac } from "./shortcuts.ts";
 import { attachImagesToComposer } from "./tab-handoffs.ts";
@@ -190,6 +195,7 @@ const modelPoolOfMode = (m: MediaGenerationMode): string => {
   if (m === "mask") return "mask";
   if (m === "speech") return "speech";
   if (m === "music" || m === "t2a") return "music";
+  if (m === "shape") return "shape";
   return mediaKindOfMode(m);
 };
 
@@ -899,6 +905,7 @@ function StageViewer({
   onUpscale,
   onUpscaleVideo,
   onMask,
+  onMake3D,
   onReuse,
   onDeleted,
   canEditImage,
@@ -906,6 +913,7 @@ function StageViewer({
   canUpscaleImage,
   canUpscaleVideo,
   canMaskImage,
+  canGenerateShape,
 }: {
   generation: MediaGeneration;
   livePreview?: string;
@@ -916,6 +924,7 @@ function StageViewer({
   onUpscale: (gen: MediaGeneration) => void;
   onUpscaleVideo: (gen: MediaGeneration) => void;
   onMask: (gen: MediaGeneration) => void;
+  onMake3D: (gen: MediaGeneration) => void;
   onReuse: (gen: MediaGeneration) => void;
   onDeleted: (id: string) => void;
   canEditImage: boolean;
@@ -923,6 +932,7 @@ function StageViewer({
   canUpscaleImage: boolean;
   canUpscaleVideo: boolean;
   canMaskImage: boolean;
+  canGenerateShape: boolean;
 }) {
   const mediaWords = t.canvas.media;
   const videoRef = useRef<HTMLVideoElement>(null);
@@ -964,13 +974,16 @@ function StageViewer({
 
   const isActive = generation.state === "queued" || generation.state === "generating";
   const progressPercent = generation.progress === null ? null : Math.max(0, Math.min(100, Math.round(generation.progress)));
+  const rawProgressText = generation.progressText?.trim();
   const statusLabel =
-    generation.progressText?.trim() ||
-    (generation.state === "queued"
-      ? mediaWords.queued
-      : progressPercent !== null
-        ? `${mediaWords.generating} ${progressPercent}%`
-        : mediaWords.generating);
+    rawProgressText === "cutout"
+      ? words.cuttingOutSubject
+      : rawProgressText ||
+        (generation.state === "queued"
+          ? mediaWords.queued
+          : progressPercent !== null
+            ? `${mediaWords.generating} ${progressPercent}%`
+            : mediaWords.generating);
 
   const handleCancel = () => {
     if (cancelling) return;
@@ -1074,7 +1087,13 @@ function StageViewer({
   const displaySize = generation.resultSize ?? generation.size;
   if (displaySize) chips.push(displaySize);
   else if (generation.aspectRatio) chips.push(generation.aspectRatio);
-  if (generation.kind !== "image" && generation.seconds !== null) {
+  if (generation.kind === "shape") {
+    if (generation.shapeFormat) chips.push(generation.shapeFormat.toUpperCase());
+    if (generation.octreeResolution !== undefined) chips.push(words.resolutionChip(generation.octreeResolution));
+    if (generation.volumeDecoding) chips.push(words.volumeDecodings[generation.volumeDecoding]);
+    if (generation.removeBackground) chips.push(words.cutoutChip);
+  }
+  if (generation.kind !== "image" && generation.kind !== "shape" && generation.seconds !== null) {
     chips.push(generation.seconds === "auto" ? words.auto : words.seconds(generation.seconds));
   }
   if (generation.voice) chips.push(`${words.voice}: ${generation.voice}`);
@@ -1125,6 +1144,15 @@ function StageViewer({
           <audio className="media-canvas-audio" controls preload="metadata" src={mediaUrl} />
         )}
 
+        {generation.state === "ready" && generation.kind === "shape" && (
+          <Media3DViewer
+            url={mediaUrl}
+            format={generation.shapeFormat ?? (mediaExtension(generation) as MediaShapeFormat)}
+            label={displayLabel}
+            byteSize={generation.byteSize}
+          />
+        )}
+
         {(generation.state === "failed" || generation.state === "cancelled") && (
           <div className={`media-canvas-banner ${generation.state}`} role="alert">
             <strong>{generation.state === "failed" ? mediaWords.failed : mediaWords.cancelled}</strong>
@@ -1171,7 +1199,7 @@ function StageViewer({
         )}
 
         <div className="media-canvas-actions">
-          {generation.state === "ready" && conversationId && generation.kind !== "audio" && (
+          {generation.state === "ready" && conversationId && generation.kind !== "audio" && generation.kind !== "shape" && (
             <button type="button" className="media-canvas-btn primary" onClick={() => void handleAttach()} disabled={attachState === "busy"}>
               {attachState === "busy" ? mediaWords.attaching : attachState === "done" ? mediaWords.attached : mediaWords.attachToChat}
             </button>
@@ -1196,6 +1224,11 @@ function StageViewer({
               {canMaskImage && (
                 <button type="button" className="media-canvas-btn" onClick={() => onMask(generation)}>
                   {mediaWords.cutOutSubject}
+                </button>
+              )}
+              {canGenerateShape && (
+                <button type="button" className="media-canvas-btn" onClick={() => onMake3D(generation)}>
+                  {mediaWords.make3d}
                 </button>
               )}
             </>
@@ -1288,6 +1321,7 @@ export function MediaStudio({
   const audioAvailable = activeMediaEndpointSource(settings, "audio") !== null;
   const speechAvailable = mediaSpeechAvailable(settings, models);
   const musicAvailable = mediaMusicAvailable(settings, models);
+  const shapeAvailable = mediaShapeAvailable(settings, models);
   const showSpeechSubmode = speechAvailable || !musicAvailable;
   const showMusicSubmode = musicAvailable || !speechAvailable;
   const defaultAudioMode: MediaGenerationMode = musicAvailable ? "music" : "speech";
@@ -1298,15 +1332,18 @@ export function MediaStudio({
         ? "upscale_image"
         : imageMaskAvailable
           ? "mask"
-          : showVideoGenSubmodes
-            ? "t2v"
-            : "upscale_video",
+          : shapeAvailable && !videoGenerateAvailable && !videoUpscaleAvailable
+            ? "shape"
+            : showVideoGenSubmodes
+              ? "t2v"
+              : "upscale_video",
   );
   const kind = mediaKindOfMode(mode);
   const lastSubModeRef = useRef<Record<MediaKind, MediaGenerationMode>>({
     image: imageGenerateAvailable ? "generate" : imageUpscaleAvailable ? "upscale_image" : imageMaskAvailable ? "mask" : "generate",
     video: showVideoGenSubmodes ? "t2v" : "upscale_video",
     audio: defaultAudioMode,
+    shape: "shape",
   });
 
   const [modelValue, setModelValue] = useState("");
@@ -1370,6 +1407,10 @@ export function MediaStudio({
   const [upscaleScale, setUpscaleScale] = useState("");
   const [outscale, setOutscale] = useState("");
   const [creativity, setCreativity] = useState("");
+  const [shapeFormat, setShapeFormat] = useState<MediaShapeFormat>("glb");
+  const [octreeResolution, setOctreeResolution] = useState("");
+  const [volumeDecoding, setVolumeDecoding] = useState<MediaVolumeDecoding>("hierarchical");
+  const [removeBackground, setRemoveBackground] = useState(false);
   const [rebalance, setRebalance] = useState("");
   const [decoder, setDecoder] = useState<"default" | "vae" | "diffusion">("default");
   const [sampler, setSampler] = useState("");
@@ -1417,6 +1458,10 @@ export function MediaStudio({
       setReference({ mediaId: intent.referenceMediaId, uploadId: null, previewUrl: null });
       setLastFrame(EMPTY_IMAGE_INPUT);
       setMask(EMPTY_IMAGE_INPUT);
+      if (nextMode === "shape") {
+        const refGen = generations.find((g) => g.id === intent.referenceMediaId);
+        if (refGen?.mode === "mask" && refGen.background === "transparent") setRemoveBackground(false);
+      }
       setShowRefInTextMode(nextMode === "generate" || nextMode === "t2v");
       setTimeout(() => promptRef.current?.focus(), 0);
     }
@@ -1428,9 +1473,10 @@ export function MediaStudio({
   const isUpscaleMode = mode === "upscale_image";
   const isVideoUpscaleMode = mode === "upscale_video";
   const isMaskMode = mode === "mask";
+  const isShapeMode = mode === "shape";
   const isSpeechMode = mode === "speech";
   const isMusicMode = mode === "music" || mode === "t2a";
-  const isFilterMode = isUpscaleMode || isVideoUpscaleMode || isMaskMode;
+  const isFilterMode = isUpscaleMode || isVideoUpscaleMode || isMaskMode || isShapeMode;
 
   const activeEndpointSource = isVideoUpscaleMode ? activeVideoUpscaleEndpointSource(settings) : activeMediaEndpointSource(settings, kind);
   const sourceModelsForKind = useMemo(() => {
@@ -1450,6 +1496,7 @@ export function MediaStudio({
     if (mode === "upscale_video") return modelsForVideoUpscale(settings, models);
     if (mode === "speech") return modelsForSpeech(settings, models);
     if (mode === "music" || mode === "t2a") return modelsForMusic(settings, models);
+    if (mode === "shape") return modelsForShape(settings, models);
     return sourceModelsForKind;
   }, [mode, settings, models, sourceModelsForKind]);
   const editTabDisabled = !((mode === "generate" || mode === "edit") && customModelMode) && !mediaImageEditAvailable(settings, models);
@@ -1466,6 +1513,8 @@ export function MediaStudio({
     if (!imageTabAvailable && kind === "image") {
       switchMode(fallbackVideoMode);
     } else if (!audioAvailable && kind === "audio") {
+      switchMode(imageGenerateAvailable ? "generate" : imageUpscaleAvailable ? "upscale_image" : imageMaskAvailable ? "mask" : fallbackVideoMode);
+    } else if (!shapeAvailable && kind === "shape") {
       switchMode(imageGenerateAvailable ? "generate" : imageUpscaleAvailable ? "upscale_image" : imageMaskAvailable ? "mask" : fallbackVideoMode);
     } else if (mode === "generate" && !imageGenerateAvailable) {
       switchMode(imageUpscaleAvailable ? "upscale_image" : imageMaskAvailable ? "mask" : fallbackVideoMode);
@@ -1506,6 +1555,7 @@ export function MediaStudio({
     audioAvailable,
     showSpeechSubmode,
     showMusicSubmode,
+    shapeAvailable,
     kind,
     mode,
     editTabDisabled,
@@ -1749,6 +1799,36 @@ export function MediaStudio({
     }
   }, [isUpscaleMode, isVideoUpscaleMode, upscaleScale, activeModelObj, videoUpscaleScales]);
 
+  const shapeFormats = useMemo(
+    () =>
+      activeModelObj?.capabilities.shapeFormats?.filter((fmt): fmt is MediaShapeFormat =>
+        fmt === "glb" || fmt === "obj" || fmt === "ply" || fmt === "stl",
+      ),
+    [activeModelObj?.capabilities.shapeFormats],
+  );
+  const shapeResolutionBounds = activeModelObj?.capabilities.shapeResolutions;
+  const shapeMaxSteps = activeModelObj?.capabilities.shapeMaxSteps;
+
+  useEffect(() => {
+    if (!isShapeMode) return;
+    if (shapeFormats && shapeFormats.length > 0 && !shapeFormats.includes(shapeFormat)) {
+      setShapeFormat(shapeFormats[0]!);
+    }
+    if (octreeResolution.trim() !== "") {
+      const n = Number(octreeResolution);
+      const invalid =
+        !Number.isInteger(n) ||
+        n < 2 ||
+        (shapeResolutionBounds !== undefined && (n < shapeResolutionBounds[0] || n > shapeResolutionBounds[1]));
+      if (invalid) setOctreeResolution("");
+    }
+    if (steps.trim() !== "") {
+      const n = Number(steps);
+      const invalid = !Number.isInteger(n) || n < 2 || (shapeMaxSteps !== undefined && n > shapeMaxSteps);
+      if (invalid) setSteps("");
+    }
+  }, [isShapeMode, shapeFormats, shapeFormat, shapeResolutionBounds, octreeResolution, shapeMaxSteps, steps]);
+
   useEffect(() => {
     if (isUpscaleMode && creativity !== "" && !isValidCreativitySelection(creativity, activeModelObj?.capabilities.upscaleLevels)) {
       setCreativity("");
@@ -1891,7 +1971,8 @@ export function MediaStudio({
       setReference(EMPTY_IMAGE_INPUT);
       setUploadingRef(false);
     }
-    const crossFilter = isFilterMode || next === "upscale_image" || next === "upscale_video" || next === "mask";
+    const crossFilter = isFilterMode || next === "upscale_image" || next === "upscale_video" || next === "mask" || next === "shape";
+    const crossShape = mode === "shape" || next === "shape";
     if (prevKind !== nextKind || crossFilter) {
       setSize("");
       setCustomSizeMode(false);
@@ -1901,6 +1982,11 @@ export function MediaStudio({
       setOutscale("");
       setCreativity("");
       setSeed("");
+      setOctreeResolution("");
+    }
+    if (prevKind !== nextKind || crossShape) {
+      setSteps("");
+      setGuidance("");
     }
     if (prevKind !== nextKind) {
       setAspectRatio("");
@@ -1910,6 +1996,7 @@ export function MediaStudio({
       setCustomDurationMode(false);
       setSampler("");
       setUpscaleRefineSteps("");
+      setRemoveBackground(false);
     }
     if (next === "mask" && maskBackground === "transparent" && outputFormat === "jpeg") {
       setOutputFormat("png");
@@ -2008,6 +2095,74 @@ export function MediaStudio({
       }
       if (!reference.mediaId && !reference.uploadId) {
         setComposerError(words.needsReference);
+        return;
+      }
+      if (isShapeMode) {
+        const effectiveShapeFormat: MediaShapeFormat =
+          shapeFormats && shapeFormats.length > 0 && !shapeFormats.includes(shapeFormat)
+            ? shapeFormats[0]!
+            : shapeFormat;
+        const input: MediaGenerateInput = {
+          kind: "shape",
+          mode: "shape",
+          prompt: "",
+          shapeFormat: effectiveShapeFormat,
+          volumeDecoding,
+          ...(imageMaskAvailable && removeBackground && { removeBackground: true }),
+          caller: "studio",
+          resume: false,
+          ...(workspaceId ? { workspaceId } : {}),
+          ...(conversationId ? { conversationId } : {}),
+        };
+        if (modelValue.trim()) input.model = modelValue.trim();
+        if (reference.mediaId) input.referenceMediaId = reference.mediaId;
+        else if (reference.uploadId) input.referenceUploadId = reference.uploadId;
+        if (octreeResolution.trim() !== "") {
+          const n = Number(octreeResolution);
+          const inBounds =
+            Number.isInteger(n) &&
+            n >= 2 &&
+            (shapeResolutionBounds === undefined || (n >= shapeResolutionBounds[0] && n <= shapeResolutionBounds[1]));
+          if (inBounds) input.octreeResolution = n;
+        }
+        if (steps.trim() !== "") {
+          const n = Number(steps);
+          const inBounds = Number.isInteger(n) && n >= 2 && (shapeMaxSteps === undefined || n <= shapeMaxSteps);
+          if (inBounds) input.steps = n;
+        }
+        if (guidance.trim() !== "") {
+          const n = Number(guidance);
+          if (Number.isFinite(n) && n >= 0) input.guidanceScale = n;
+        }
+        if (seed.trim() !== "") {
+          const n = Number(seed);
+          if (Number.isInteger(n)) input.seed = n;
+        }
+
+        setSubmitting(true);
+        setComposerError(null);
+        const requestId = randomId();
+        const finish = (unsubscribe: () => void) => {
+          unsubscribe();
+          clearTimeout(timer);
+          setSubmitting(false);
+        };
+        const unsubscribe = connection.onMessage((message) => {
+          if (message.type === "media.update" && message.requestId === requestId) {
+            finish(unsubscribe);
+            setSelectedId(message.generation.id);
+            return;
+          }
+          if (message.type === "error" && message.requestId === requestId) {
+            finish(unsubscribe);
+            setComposerError(hostErrorText(message));
+          }
+        });
+        const timer = setTimeout(() => {
+          finish(unsubscribe);
+          setComposerError(words.startTimeout);
+        }, 30_000);
+        connection.send({ type: "media.generate", requestId, input });
         return;
       }
       const input: MediaGenerateInput = {
@@ -2377,6 +2532,7 @@ export function MediaStudio({
           !voiceInLibrary,
       ),
     );
+    let reusedSteps = gen.steps !== null ? String(gen.steps) : "";
     if (sameKind && nextMode === "upscale_image") {
       const nextScale = gen.scale !== undefined ? String(gen.scale) : "";
       const nextCreativity = gen.creativity !== undefined ? String(gen.creativity) : "";
@@ -2397,6 +2553,33 @@ export function MediaStudio({
       const nextMaskBg = gen.background === "auto" ? "auto" : "transparent";
       setMaskBackground(nextMaskBg);
       if (nextMaskBg === "transparent" && outputFormat === "jpeg") setOutputFormat("png");
+    } else if (sameKind && nextMode === "shape") {
+      const allowedFormats = targetModelObj?.capabilities.shapeFormats?.filter((fmt): fmt is MediaShapeFormat =>
+        fmt === "glb" || fmt === "obj" || fmt === "ply" || fmt === "stl",
+      );
+      const requestedFormat = gen.shapeFormat ?? "glb";
+      setShapeFormat(
+        allowedFormats && allowedFormats.length > 0 && !allowedFormats.includes(requestedFormat)
+          ? allowedFormats[0]!
+          : requestedFormat,
+      );
+      const targetResBounds = targetModelObj?.capabilities.shapeResolutions;
+      const validRes =
+        gen.octreeResolution !== undefined &&
+        Number.isInteger(gen.octreeResolution) &&
+        gen.octreeResolution >= 2 &&
+        (targetResBounds === undefined ||
+          (gen.octreeResolution >= targetResBounds[0] && gen.octreeResolution <= targetResBounds[1]));
+      setOctreeResolution(validRes ? String(gen.octreeResolution) : "");
+      const targetMaxSteps = targetModelObj?.capabilities.shapeMaxSteps;
+      const validSteps =
+        gen.steps !== null &&
+        Number.isInteger(gen.steps) &&
+        gen.steps >= 2 &&
+        (targetMaxSteps === undefined || gen.steps <= targetMaxSteps);
+      reusedSteps = validSteps ? String(gen.steps) : "";
+      setVolumeDecoding(gen.volumeDecoding ?? "hierarchical");
+      setRemoveBackground(Boolean(gen.removeBackground));
     } else if (sameKind && gen.kind === "image") {
       if (gen.aspectRatio) setAspectRatio(gen.aspectRatio);
       if (gen.size) {
@@ -2432,7 +2615,7 @@ export function MediaStudio({
       setLatentUpscale(gen.latentUpscale !== null ? String(gen.latentUpscale) : "");
       setUpscaleRefineSteps(gen.upscaleRefineSteps !== undefined ? String(gen.upscaleRefineSteps) : "");
     }
-    setSteps(gen.steps !== null ? String(gen.steps) : "");
+    setSteps(reusedSteps);
     setGuidance(gen.guidanceScale !== null ? String(gen.guidanceScale) : "");
     setSeed(gen.seed !== null ? String(gen.seed) : "");
     if (gen.sourceMediaId) {
@@ -2464,8 +2647,13 @@ export function MediaStudio({
   const activeVideoSizePresets = effectiveProvider === "gemini" ? GEMINI_VIDEO_SIZE_PRESETS : VIDEO_SIZE_PRESETS;
   const activeDurationPresets =
     kind === "audio" ? SOUND_DURATION_PRESETS : effectiveProvider === "gemini" ? GEMINI_VIDEO_DURATION_PRESETS : VIDEO_DURATION_PRESETS;
-  const galleryFilters: ("all" | MediaKind)[] =
-    audioAvailable || generations.some((gen) => gen.kind === "audio") ? ["all", "image", "video", "audio"] : ["all", "image", "video"];
+  const galleryFilters: ("all" | MediaKind)[] = [
+    "all",
+    "image",
+    "video",
+    ...(audioAvailable || generations.some((gen) => gen.kind === "audio") ? (["audio"] as const) : []),
+    ...(shapeAvailable || generations.some((gen) => gen.kind === "shape") ? (["shape"] as const) : []),
+  ];
   const selectModelValue = customModelMode ? "__custom__" : modelValue;
   const selectSizeValue = customSizeMode ? "__custom__" : size;
   const selectDurationValue = customDurationMode ? "__custom__" : duration;
@@ -2505,6 +2693,17 @@ export function MediaStudio({
                 onClick={() => switchModality("audio")}
               >
                 {words.modalities.audio}
+              </button>
+            )}
+            {shapeAvailable && (
+              <button
+                type="button"
+                role="tab"
+                aria-selected={kind === "shape"}
+                className={kind === "shape" ? "active" : undefined}
+                onClick={() => switchModality("shape")}
+              >
+                {words.modalities.shape}
               </button>
             )}
           </div>
@@ -2618,6 +2817,11 @@ export function MediaStudio({
               )}
             </>
           )}
+          {kind === "shape" && (
+            <button type="button" role="tab" aria-selected className="active">
+              {words.modes.shape}
+            </button>
+          )}
         </div>
       </div>
 
@@ -2673,7 +2877,7 @@ export function MediaStudio({
           )}
         </div>
 
-        {kind !== "image" && modelsForKind.length === 0 && (
+        {kind !== "image" && kind !== "shape" && modelsForKind.length === 0 && (
           <div className="media-settings-hint-box media-studio-video-hint">
             <span>{isSpeechMode ? words.noSpeechModelHint : kind === "audio" ? words.noSoundModelHint : words.noVideoModelHint}</span>{" "}
             <button type="button" className="link" onClick={onOpenSettings}>
@@ -2846,6 +3050,89 @@ export function MediaStudio({
               </div>
             )}
 
+            {isShapeMode && (
+              <div className="media-studio-params">
+                {imageMaskAvailable && (
+                  <label className="media-studio-checkbox media-studio-param-wide">
+                    <input
+                      type="checkbox"
+                      checked={removeBackground}
+                      onChange={(event) => setRemoveBackground(event.target.checked)}
+                    />
+                    <span>{words.cutOutFirst}</span>
+                  </label>
+                )}
+
+                <label className="media-studio-param">
+                  <span>{words.shapeFormat}</span>
+                  <select value={shapeFormat} onChange={(event) => setShapeFormat(event.target.value as MediaShapeFormat)}>
+                    {(shapeFormats && shapeFormats.length > 0 ? shapeFormats : (["glb", "obj", "ply", "stl"] as const)).map((fmt) => (
+                      <option key={fmt} value={fmt}>
+                        {fmt.toUpperCase()}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+
+                <label className="media-studio-param">
+                  <span>{words.octreeResolution}</span>
+                  <input
+                    type="number"
+                    min={shapeResolutionBounds?.[0] ?? 2}
+                    max={shapeResolutionBounds?.[1]}
+                    step="1"
+                    value={octreeResolution}
+                    placeholder={words.auto}
+                    onChange={(event) => setOctreeResolution(event.target.value)}
+                  />
+                </label>
+
+                <label className="media-studio-param">
+                  <span>{words.volumeDecoding}</span>
+                  <select value={volumeDecoding} onChange={(event) => setVolumeDecoding(event.target.value as MediaVolumeDecoding)}>
+                    <option value="hierarchical">{words.volumeDecodings.hierarchical}</option>
+                    <option value="dense">{words.volumeDecodings.dense}</option>
+                  </select>
+                </label>
+
+                <label className="media-studio-param">
+                  <span>{words.steps}</span>
+                  <input
+                    type="number"
+                    min="2"
+                    max={activeModelObj?.capabilities.shapeMaxSteps}
+                    step="1"
+                    value={steps}
+                    placeholder={words.auto}
+                    onChange={(event) => setSteps(event.target.value)}
+                  />
+                </label>
+
+                <label className="media-studio-param">
+                  <span>{words.guidance}</span>
+                  <input
+                    type="number"
+                    min="0"
+                    step="0.5"
+                    value={guidance}
+                    placeholder={words.auto}
+                    onChange={(event) => setGuidance(event.target.value)}
+                  />
+                </label>
+
+                <label className="media-studio-param">
+                  <span>{words.seed}</span>
+                  <input
+                    type="number"
+                    step="1"
+                    value={seed}
+                    placeholder={words.seedPlaceholder}
+                    onChange={(event) => setSeed(event.target.value)}
+                  />
+                </label>
+              </div>
+            )}
+
             <div className="media-studio-prompt-footer">
               <div />
               <div className="media-studio-submit-row">
@@ -2855,15 +3142,19 @@ export function MediaStudio({
                   disabled={submitting || visibleRefUploading || (!reference.mediaId && !reference.uploadId)}
                   onClick={generate}
                 >
-                  {isUpscaleMode || isVideoUpscaleMode
+                  {isShapeMode
                     ? submitting
-                      ? words.upscaling
-                      : words.upscaleAction
-                    : submitting
-                      ? words.masking
-                      : maskBackground === "auto"
-                        ? words.maskCreateAction
-                        : words.maskCutoutAction}
+                      ? words.generatingShape
+                      : words.generateShape
+                    : isUpscaleMode || isVideoUpscaleMode
+                      ? submitting
+                        ? words.upscaling
+                        : words.upscaleAction
+                      : submitting
+                        ? words.masking
+                        : maskBackground === "auto"
+                          ? words.maskCreateAction
+                          : words.maskCutoutAction}
                 </button>
               </div>
             </div>
@@ -3561,12 +3852,21 @@ export function MediaStudio({
               setMask(EMPTY_IMAGE_INPUT);
               setShowRefInTextMode(false);
             }}
+            onMake3D={(gen) => {
+              switchMode("shape");
+              setReference({ mediaId: gen.id, uploadId: null, previewUrl: null });
+              setLastFrame(EMPTY_IMAGE_INPUT);
+              setMask(EMPTY_IMAGE_INPUT);
+              setShowRefInTextMode(false);
+              if (gen.mode === "mask" && gen.background === "transparent") setRemoveBackground(false);
+            }}
             onReuse={handleReuse}
             canEditImage={imageGenerateAvailable && !editTabDisabled}
             canAnimateImage={!i2vTabDisabled}
             canUpscaleImage={imageUpscaleAvailable}
             canUpscaleVideo={videoUpscaleAvailable}
             canMaskImage={imageMaskAvailable}
+            canGenerateShape={shapeAvailable}
             onDeleted={(id) => {
               if (selectedId === id) setSelectedId(null);
             }}
@@ -3624,7 +3924,7 @@ export function MediaStudio({
                     <img src={previewSrc} alt={tileLabel} loading="lazy" />
                   ) : (
                     <div className="media-studio-tile-placeholder" aria-hidden="true">
-                      {{ image: "✦", video: "▶", audio: "♪" }[gen.kind]}
+                      {{ image: "✦", video: "▶", audio: "♪", shape: "◇" }[gen.kind]}
                     </div>
                   )}
                   {gen.kind === "video" && !active && (
@@ -3635,6 +3935,11 @@ export function MediaStudio({
                   {gen.kind === "audio" && !active && (
                     <span className="media-studio-tile-badge" aria-label={words.soundGroup}>
                       ♪
+                    </span>
+                  )}
+                  {gen.kind === "shape" && !active && (
+                    <span className="media-studio-tile-badge" aria-label={words.shapeGroup}>
+                      {words.modalities.shape}
                     </span>
                   )}
                   {active && (

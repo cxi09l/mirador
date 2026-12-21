@@ -9,6 +9,7 @@ import { CanvasService } from "../host/canvas/service.ts";
 import {
   BUILT_IN_CANVAS_TOOLS,
   EDIT_IMAGE_TOOL,
+  GENERATE_3D_TOOL,
   GENERATE_AUDIO_TOOL,
   GENERATE_IMAGE_TOOL,
   GENERATE_VIDEO_TOOL,
@@ -1130,5 +1131,99 @@ describe("media generation MCP tools", () => {
     const chainedId = parseMediaId(chainedRes.content[0]!.text);
     const chainedDone = await env.mediaGen.awaitGeneration(chainedId, 10_000);
     expect(chainedDone.generation.state).toBe("ready");
+  });
+
+  test("generate_3d registers only when discovered, is Gemini-safe, supports cutout + workspace save, and refuses read-only side chats", async () => {
+    const glbBytes = (() => {
+      const json = Buffer.from('{"asset":{"version":"2.0"}}');
+      const pad = (4 - (json.byteLength % 4)) % 4;
+      const chunkLen = json.byteLength + pad;
+      const total = 12 + 8 + chunkLen;
+      const out = new Uint8Array(total);
+      const view = new DataView(out.buffer);
+      out.set(Buffer.from("glTF"), 0);
+      view.setUint32(4, 2, true);
+      view.setUint32(8, total, true);
+      view.setUint32(12, chunkLen, true);
+      view.setUint32(16, 0x4e4f534a, true);
+      out.set(json, 20);
+      for (let i = 0; i < pad; i++) out[20 + json.byteLength + i] = 0x20;
+      return out;
+    })();
+    const seenPaths: string[] = [];
+    const radiance = serve(async (req) => {
+      const url = new URL(req.url);
+      seenPaths.push(`${req.method} ${url.pathname}${url.search}`);
+      if (url.pathname === "/v1/models") {
+        return Response.json({
+          data: [
+            { id: "u2netp", capabilities: { image_mask: true } },
+            {
+              id: "hunyuan3d-2",
+              capabilities: { shape_generation: true, shape_max_steps: 50, shape_resolutions: [128, 512], shape_formats: ["glb", "obj"] },
+            },
+          ],
+        });
+      }
+      if (url.pathname === "/v1/images/mask") {
+        return Response.json({ data: [{ b64_json: b64(PNG_BYTES) }] });
+      }
+      if (url.pathname === "/send") {
+        return Response.json({ uid: "shape_mcp_1" });
+      }
+      if (url.pathname === "/status/shape_mcp_1") {
+        return Response.json({ status: "completed", type: "glb", model_base64: b64(glbBytes) });
+      }
+      return new Response("not found", { status: 404 });
+    });
+
+    const env = setupMcpEnv({ pollIntervalMs: 15 });
+    const unconfiguredTools = await env.listTools("this-computer", env.ownerConvId);
+    expect(unconfiguredTools.map((t) => t.name)).not.toContain(GENERATE_3D_TOOL);
+    const unconfiguredInit = await env.initialize("this-computer", env.ownerConvId);
+    expect(unconfiguredInit.instructions).not.toContain("generate_3d");
+
+    env.mediaGen.saveSettings({
+      ...defaultMediaGenSettings,
+      server: { provider: "openai", url: `http://127.0.0.1:${radiance.port}`, apiKey: "" },
+    });
+    await env.mediaGen.discoverModels();
+
+    const tools = await env.listTools("this-computer", env.ownerConvId);
+    const names = tools.map((t) => t.name);
+    expect(names).toContain(GENERATE_3D_TOOL);
+
+    const shapeTool = tools.find((t) => t.name === GENERATE_3D_TOOL) as { name: string; inputSchema: unknown };
+    const serialized = JSON.stringify(shapeTool.inputSchema);
+    expect(serialized).not.toContain('"exclusiveMinimum"');
+    expect(serialized).not.toContain('"anyOf"');
+
+    const init = await env.initialize("this-computer", env.ownerConvId);
+    expect(init.instructions).toContain("generate_3d");
+
+    writeFileSync(join(env.workspaceDir, "vase.png"), PNG_BYTES);
+    const roRes = await env.callTool(env.sideConvId, GENERATE_3D_TOOL, {
+      image: "vase.png",
+      save_to: "out/vase.glb",
+    });
+    expect(roRes.isError).toBe(true);
+    expect(roRes.content[0]!.text).toMatch(/read-only/i);
+
+    const res = await env.callTool(env.ownerConvId, GENERATE_3D_TOOL, {
+      image: "vase.png",
+      format: "glb",
+      remove_background: true,
+      octree_resolution: 256,
+      save_to: "out/vase.glb",
+    });
+    expect(res.isError).toBeUndefined();
+    expect(res.content[0]!.text).toContain("3D shape generation started");
+    const mediaId = parseMediaId(res.content[0]!.text);
+    const done = await env.mediaGen.awaitGeneration(mediaId, 10_000);
+    expect(done.generation.state).toBe("ready");
+    expect(done.generation.savedPaths).toEqual(["out/vase.glb"]);
+    expect(seenPaths).toContain("POST /v1/images/mask");
+    expect(seenPaths).toContain("POST /send");
+    expect(seenPaths).toContain("GET /status/shape_mcp_1");
   });
 });

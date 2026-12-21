@@ -71,6 +71,7 @@ async function buildAssets(entrypoint: string): Promise<Map<string, BundledAsset
   const built = await Bun.build({
     entrypoints: [entrypoint],
     minify: true,
+    splitting: true,
     publicPath: "/",
     define: { "process.env.NODE_ENV": '"production"' },
     naming: {

@@ -8,6 +8,7 @@ import {
   createOpenAIVideo,
   detectAudioFormat,
   detectImageFormat,
+  detectShapeFormat,
   detectVideoFormat,
   discoverGeminiModels,
   discoverOpenAIModels,
@@ -17,18 +18,23 @@ import {
   generateGeminiImage,
   generateOpenAIAudio,
   generateOpenAIImage,
+  generateOpenAIShape,
   getGeminiVideoJob,
+  getOpenAIShapeStatus,
   getOpenAIVideoJob,
   inferAspectRatioFromSize,
   listOpenAIAudioVoices,
   maskOpenAIImage,
+  MediaFatalError,
+  parseOpenAIShapeStatus,
   safeFetchDownload,
+  sendOpenAIShape,
   upscaleOpenAIImage,
   upscaleOpenAIVideo,
   wavLayout,
   withWavLengths,
 } from "../host/media-gen-client.ts";
-import type { MediaProviderEndpoint } from "../shared/media-gen.ts";
+import { mediaProviderRootUrl, type MediaProviderEndpoint } from "../shared/media-gen.ts";
 
 // Minimal valid magic-byte payloads.
 const PNG_BYTES = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44, 0x52]);
@@ -743,7 +749,7 @@ describe("OpenAI / Radiance provider", () => {
     );
 
     const models = await discoverOpenAIModels({ provider: "openai", url: `http://127.0.0.1:${capServer.port}`, apiKey: "" }, "shared");
-    expect(models.map((m) => m.id)).toEqual(["krea-2", "minimax-h3", "breeze-tts"]);
+    expect(models.map((m) => m.id)).toEqual(["krea-2", "minimax-h3", "breeze-tts", "trellis-3d"]);
     expect(models[0]!.capabilities).toMatchObject({
       imageMaxOutputPixels: 4194304,
       imageGuidanceOff: 0,
@@ -1188,6 +1194,217 @@ describe("OpenAI / Radiance provider", () => {
       output_format: "jpeg",
       response_format: "b64_json",
     });
+  });
+});
+
+describe("Radiance 3D shape client", () => {
+  const GLB_BYTES = (() => {
+    const json = Buffer.from('{"asset":{"version":"2.0"}}');
+    const pad = (4 - (json.byteLength % 4)) % 4;
+    const chunkLen = json.byteLength + pad;
+    const total = 12 + 8 + chunkLen;
+    const out = new Uint8Array(total);
+    const view = new DataView(out.buffer);
+    out.set(Buffer.from("glTF"), 0);
+    view.setUint32(4, 2, true);
+    view.setUint32(8, total, true);
+    view.setUint32(12, chunkLen, true);
+    view.setUint32(16, 0x4e4f534a, true);
+    out.set(json, 20);
+    for (let i = 0; i < pad; i++) out[20 + json.byteLength + i] = 0x20;
+    return out;
+  })();
+
+  const BINARY_STL_BYTES = (() => {
+    const out = new Uint8Array(84 + 50);
+    new DataView(out.buffer).setUint32(80, 1, true);
+    return out;
+  })();
+
+  test("mediaProviderRootUrl strips trailing /v1 and preserves reverse-proxy subpaths", () => {
+    expect(mediaProviderRootUrl({ provider: "openai", url: "http://host:8000/v1" })).toBe("http://host:8000");
+    expect(mediaProviderRootUrl({ provider: "openai", url: "http://host:8000/" })).toBe("http://host:8000");
+    expect(mediaProviderRootUrl({ provider: "openai", url: "https://host/rad/v1" })).toBe("https://host/rad");
+    expect(mediaProviderRootUrl({ provider: "openai", url: "https://host/rad" })).toBe("https://host/rad");
+  });
+
+  test("detectShapeFormat recognizes GLB, PLY, binary STL, ASCII STL, and OBJ while rejecting invalid payloads", () => {
+    expect(detectShapeFormat(GLB_BYTES)).toEqual({ mimeType: "model/gltf-binary", ext: "glb" });
+    expect(detectShapeFormat(Buffer.from("ply\nformat ascii 1.0\nend_header\n"))).toEqual({ mimeType: "model/ply", ext: "ply" });
+    expect(detectShapeFormat(Buffer.from("ply\r\nformat ascii 1.0\r\nend_header\r\n"))).toEqual({ mimeType: "model/ply", ext: "ply" });
+    expect(detectShapeFormat(BINARY_STL_BYTES)).toEqual({ mimeType: "model/stl", ext: "stl" });
+    expect(detectShapeFormat(Buffer.from("solid cube\n  facet normal 0 0 1\n  endfacet\nendsolid cube\n"))).toEqual({
+      mimeType: "model/stl",
+      ext: "stl",
+    });
+    expect(detectShapeFormat(Buffer.from("# mesh\nv 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n"))).toEqual({
+      mimeType: "model/obj",
+      ext: "obj",
+    });
+    // Reject HTML, JSON, PNG, and arbitrary text.
+    expect(detectShapeFormat(Buffer.from("<html><body>v 1 2 3</body></html>"))).toBeNull();
+    expect(detectShapeFormat(Buffer.from('{"error":"v 1 2 3"}'))).toBeNull();
+    expect(detectShapeFormat(PNG_BYTES)).toBeNull();
+    expect(detectShapeFormat(Buffer.from("just plain text without geometry"))).toBeNull();
+    expect(detectShapeFormat(new Uint8Array(0))).toBeNull();
+  });
+
+  test("discoverOpenAIModels detects shape_generation capabilities and hunyuan3d fallback", async () => {
+    const capServer = serve(() =>
+      Response.json({
+        data: [
+          {
+            id: "hunyuan3d-2",
+            capabilities: {
+              shape_generation: true,
+              shape_max_steps: 50,
+              shape_resolutions: [128, 512],
+              shape_formats: ["glb", "obj", "ply", "stl"],
+            },
+          },
+        ],
+      }),
+    );
+    const capModels = await discoverOpenAIModels({ provider: "openai", url: `http://127.0.0.1:${capServer.port}`, apiKey: "" }, "shared");
+    expect(capModels).toEqual([
+      {
+        id: "hunyuan3d-2",
+        provider: "openai",
+        source: "shared",
+        kinds: ["shape"],
+        capabilities: {
+          shapeGeneration: true,
+          shapeMaxSteps: 50,
+          shapeResolutions: [128, 512],
+          shapeFormats: ["glb", "obj", "ply", "stl"],
+        },
+      },
+    ]);
+
+    const fallbackServer = serve(() =>
+      Response.json({
+        data: [
+          { id: "Hunyuan3D-2-mini" },
+          { id: "triposr-v1" },
+          { id: "trellis-large" },
+          { id: "instantmesh-base" },
+        ],
+      }),
+    );
+    const fbModels = await discoverOpenAIModels({ provider: "openai", url: `http://127.0.0.1:${fallbackServer.port}`, apiKey: "" }, "shared");
+    expect(fbModels.map((m) => m.id)).toEqual(["Hunyuan3D-2-mini"]);
+    expect(fbModels[0]?.kinds).toEqual(["shape"]);
+    expect(fbModels[0]?.capabilities).toEqual({ shapeGeneration: true });
+  });
+
+  test("getOpenAIShapeStatus throws MediaFatalError on oversized/invalid payloads and returns status error cleanly", async () => {
+    const server = serve((req) => {
+      const url = new URL(req.url);
+      if (url.pathname === "/status/oversized") {
+        return new Response("{}", {
+          status: 200,
+          headers: {
+            "Content-Type": "application/json",
+            "Content-Length": String(300 * 1024 * 1024),
+          },
+        });
+      }
+      if (url.pathname === "/status/bad-json") {
+        return new Response("not-json{{{", { status: 200, headers: { "Content-Type": "application/json" } });
+      }
+      if (url.pathname === "/status/missing-b64") {
+        return Response.json({ status: "completed", type: "glb" });
+      }
+      if (url.pathname === "/status/bad-mesh") {
+        return Response.json({ status: "completed", type: "glb", model_base64: b64(Buffer.from("<html>nope</html>")) });
+      }
+      if (url.pathname === "/status/unknown") {
+        return Response.json({ status: "teleported" });
+      }
+      if (url.pathname === "/status/err") {
+        return Response.json({ status: "error", message: "out of memory" });
+      }
+      return new Response("not found", { status: 404 });
+    });
+
+    const endpoint: MediaProviderEndpoint = { provider: "openai", url: `http://127.0.0.1:${server.port}/v1`, apiKey: "" };
+    await expect(getOpenAIShapeStatus(endpoint, "oversized")).rejects.toBeInstanceOf(MediaFatalError);
+    await expect(getOpenAIShapeStatus(endpoint, "bad-json")).rejects.toBeInstanceOf(MediaFatalError);
+    await expect(getOpenAIShapeStatus(endpoint, "missing-b64")).rejects.toBeInstanceOf(MediaFatalError);
+    await expect(getOpenAIShapeStatus(endpoint, "bad-mesh")).rejects.toBeInstanceOf(MediaFatalError);
+    await expect(getOpenAIShapeStatus(endpoint, "unknown")).rejects.toBeInstanceOf(MediaFatalError);
+    expect(() => parseOpenAIShapeStatus({ status: "completed", model_base64: b64(new Uint8Array(64)) }, 16)).toThrow(MediaFatalError);
+    expect(await getOpenAIShapeStatus(endpoint, "err")).toEqual({ status: "error", message: "out of memory" });
+  });
+
+  test("sendOpenAIShape, getOpenAIShapeStatus, and generateOpenAIShape use server root routes with strict fields", async () => {
+    const requests: Array<{ method: string; path: string; search: string; body?: Record<string, unknown> }> = [];
+    let pollStep = 0;
+    const server = serve(async (req) => {
+      const url = new URL(req.url);
+      const body = req.method === "POST" ? ((await req.json()) as Record<string, unknown>) : undefined;
+      requests.push({ method: req.method, path: url.pathname, search: url.search, body });
+      if (req.method === "POST" && url.pathname === "/rad/send") {
+        return Response.json({ uid: "shape_abc123" });
+      }
+      if (req.method === "GET" && url.pathname === "/rad/status/shape_abc123") {
+        pollStep += 1;
+        if (pollStep === 1) return Response.json({ status: "processing", steps_done: 5, steps: 20 });
+        if (pollStep === 2) return Response.json({ status: "completed", type: "glb", model_base64: b64(GLB_BYTES) });
+        return Response.json({ status: "error", message: "bad input" });
+      }
+      if (req.method === "POST" && url.pathname === "/rad/generate") {
+        return new Response(BINARY_STL_BYTES, { headers: { "Content-Type": "model/stl" } });
+      }
+      return new Response("not found", { status: 404 });
+    });
+
+    const endpoint: MediaProviderEndpoint = { provider: "openai", url: `http://127.0.0.1:${server.port}/rad/v1`, apiKey: "" };
+    const image = { bytes: PNG_BYTES, mimeType: "image/png", ext: "png" };
+
+    const { uid } = await sendOpenAIShape(endpoint, {
+      model: "hunyuan3d-2",
+      image,
+      type: "glb",
+      seed: 42,
+      octreeResolution: 256,
+      steps: 20,
+      guidanceScale: 5.5,
+      volumeDecoding: "dense",
+    });
+    expect(uid).toBe("shape_abc123");
+    expect(requests[0]?.path).toBe("/rad/send");
+    expect(requests[0]?.body).toEqual({
+      model: "hunyuan3d-2",
+      image: `data:image/png;base64,${b64(PNG_BYTES)}`,
+      type: "glb",
+      seed: 42,
+      octree_resolution: 256,
+      num_inference_steps: 20,
+      guidance_scale: 5.5,
+      volume_decoding: "dense",
+    });
+
+    const p1 = await getOpenAIShapeStatus(endpoint, uid);
+    expect(p1).toEqual({ status: "processing", stepsDone: 5, steps: 20 });
+    expect(requests[1]?.path).toBe("/rad/status/shape_abc123");
+    expect(requests[1]?.search).toBe("");
+
+    const p2 = await getOpenAIShapeStatus(endpoint, uid);
+    expect(p2.status).toBe("completed");
+    if (p2.status === "completed") {
+      expect(p2.shape.mimeType).toBe("model/gltf-binary");
+      expect(p2.shape.ext).toBe("glb");
+    }
+
+    const p3 = await getOpenAIShapeStatus(endpoint, uid);
+    expect(p3).toEqual({ status: "error", message: "bad input" });
+
+    const sync = await generateOpenAIShape(endpoint, { image, type: "stl" });
+    expect(sync.mimeType).toBe("model/stl");
+    expect(sync.ext).toBe("stl");
+    expect(requests[4]?.path).toBe("/rad/generate");
+    expect(Object.keys(requests[4]?.body ?? {}).sort()).toEqual(["image", "type"]);
   });
 });
 

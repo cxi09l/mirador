@@ -353,6 +353,7 @@ export const chat: Messages["chat"] = {
     video: "Genera un video en el lienzo: /video descripción",
     sound: "Crea una canción en el lienzo: /sound descripción, y la letra en las líneas siguientes",
     speech: "Sintetiza voz en el lienzo: /speech [voice=...] [lang=...] texto",
+    "3d": "Convierte una imagen adjunta en una forma 3D: /3d [format=glb] [resolution=256] [steps=30] [volume=dense] [cutout=true]",
     plugin: "Instala, activa y desactiva plugins, en una pestaña de terminal",
     hooks: "Muestra y cambia los comandos que Claude Code ejecuta alrededor del agente, en una pestaña de terminal",
     permissions: "Muestra y cambia lo que el agente puede hacer sin preguntar, en una pestaña de terminal",
@@ -377,6 +378,7 @@ export const chat: Messages["chat"] = {
     noSpeechServer: "La voz necesita un servidor de medios compatible con OpenAI con un modelo de voz. Configura uno en Ajustes > Medios.",
     emptyLyrics: "Escribe la letra, o las palabras que se dirán, en las líneas después de la descripción.",
     emptySpeechText: "Añade el texto que se dirá después de /speech, o ejecútalo sin argumentos para abrir el Estudio de medios.",
+    noShapeServer: "La generación de formas 3D necesita un servidor de medios compatible con OpenAI con un modelo 3D. Configura uno en Ajustes > Medios.",
   },
   duration: {
     seconds: (seconds) => `${seconds} s`,

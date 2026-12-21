@@ -6,6 +6,7 @@ import { besideThePage, connection } from "./connection.ts";
 import { hostErrorText } from "./host-error.ts";
 import { t } from "./i18n/index.ts";
 import { MIN_MEDIA_DETAILS_HEIGHT, MIN_MEDIA_STAGE_HEIGHT, mediaStageShareIn } from "./layout.ts";
+import { Media3DViewer } from "./Media3DViewer.tsx";
 import { setMediaStageShare, useMediaStageShare } from "./paneLayouts.ts";
 import { Splitter } from "./Splitter.tsx";
 import { attachImagesToComposer } from "./tab-handoffs.ts";
@@ -38,8 +39,16 @@ export const mediaExtension = (gen: MediaGeneration): string => {
       return "flac";
     case "audio/wav":
       return "wav";
+    case "model/gltf-binary":
+      return "glb";
+    case "model/obj":
+      return "obj";
+    case "model/ply":
+      return "ply";
+    case "model/stl":
+      return "stl";
     default:
-      return { image: "png", video: "mp4", audio: "wav" }[gen.kind];
+      return { image: "png", video: "mp4", audio: "wav", shape: "glb" }[gen.kind];
   }
 };
 
@@ -69,6 +78,9 @@ export const mediaDisplayLabel = (gen: MediaGeneration): string => {
     if (snippet) return snippet;
     return t.media.studio.emptyAudioLabel;
   }
+  if (gen.kind === "shape") {
+    return gen.sourceLabel?.trim() || t.media.studio.emptyShapeLabel;
+  }
   return gen.model;
 };
 
@@ -84,7 +96,7 @@ export const mediaDownloadName = (gen: MediaGeneration): string => {
             : "cutout"
           : gen.mode === "speech"
             ? "speech"
-            : { image: "image", video: "video", audio: "sound" }[gen.kind];
+            : { image: "image", video: "video", audio: "sound", shape: "shape" }[gen.kind];
   const seedText =
     gen.mode === "speech"
       ? gen.lyrics?.trim() || gen.prompt.trim()
@@ -126,6 +138,7 @@ export function MediaCanvasView({
   canUpscaleImage = false,
   canUpscaleVideo = false,
   canMaskImage = false,
+  canGenerateShape = false,
   onOpenInStudio,
 }: {
   item: MediaCanvasItem;
@@ -138,6 +151,7 @@ export function MediaCanvasView({
   canUpscaleImage?: boolean;
   canUpscaleVideo?: boolean;
   canMaskImage?: boolean;
+  canGenerateShape?: boolean;
   onOpenInStudio?: (generation: MediaGeneration, mode?: MediaGenerationMode) => void;
 }) {
   const words = t.canvas.media;
@@ -205,13 +219,16 @@ export function MediaCanvasView({
 
   const isActive = gen.state === "queued" || gen.state === "generating";
   const progressPercent = gen.progress === null ? null : Math.max(0, Math.min(100, Math.round(gen.progress)));
+  const rawProgressText = gen.progressText?.trim();
   const statusLabel =
-    gen.progressText?.trim() ||
-    (gen.state === "queued"
-      ? words.queued
-      : progressPercent !== null
-        ? `${words.generating} ${progressPercent}%`
-        : words.generating);
+    rawProgressText === "cutout"
+      ? t.media.studio.cuttingOutSubject
+      : rawProgressText ||
+        (gen.state === "queued"
+          ? words.queued
+          : progressPercent !== null
+            ? `${words.generating} ${progressPercent}%`
+            : words.generating);
 
   const handleCancel = () => {
     if (cancelling) return;
@@ -306,7 +323,13 @@ export function MediaCanvasView({
   const displaySize = gen.resultSize ?? gen.size;
   if (displaySize) chips.push(displaySize);
   else if (gen.aspectRatio) chips.push(gen.aspectRatio);
-  if (gen.kind !== "image" && gen.seconds !== null) {
+  if (gen.kind === "shape") {
+    if (gen.shapeFormat) chips.push(gen.shapeFormat.toUpperCase());
+    if (gen.octreeResolution !== undefined) chips.push(t.media.studio.resolutionChip(gen.octreeResolution));
+    if (gen.volumeDecoding) chips.push(t.media.studio.volumeDecodings[gen.volumeDecoding]);
+    if (gen.removeBackground) chips.push(t.media.studio.cutoutChip);
+  }
+  if (gen.kind !== "image" && gen.kind !== "shape" && gen.seconds !== null) {
     chips.push(gen.seconds === "auto" ? words.autoLength : t.media.studio.seconds(gen.seconds));
   }
   if (gen.voice) chips.push(`${t.media.studio.voice}: ${gen.voice}`);
@@ -366,6 +389,15 @@ export function MediaCanvasView({
         )}
 
         {gen.state === "ready" && gen.kind === "audio" && <audio className="media-canvas-audio" controls preload="metadata" src={mediaUrl} />}
+
+        {gen.state === "ready" && gen.kind === "shape" && (
+          <Media3DViewer
+            url={mediaUrl}
+            format={gen.shapeFormat ?? (mediaExtension(gen) as "glb" | "obj" | "ply" | "stl")}
+            label={displayLabel}
+            byteSize={gen.byteSize}
+          />
+        )}
 
         {(gen.state === "failed" || gen.state === "cancelled") && (
           <div className={`media-canvas-banner ${gen.state}`} role="alert">
@@ -439,7 +471,7 @@ export function MediaCanvasView({
 
         {gen.state === "ready" && (
           <div className="media-canvas-actions">
-            {conversationId && !readOnly && gen.kind !== "audio" && (
+            {conversationId && !readOnly && gen.kind !== "audio" && gen.kind !== "shape" && (
               <button type="button" className="media-canvas-btn primary" onClick={() => void handleAttach()} disabled={attachState === "busy"}>
                 {attachState === "busy" ? words.attaching : attachState === "done" ? words.attached : words.attachToChat}
               </button>
@@ -464,6 +496,11 @@ export function MediaCanvasView({
                 {canMaskImage && (
                   <button type="button" className="media-canvas-btn" onClick={() => onOpenInStudio(gen, "mask")}>
                     {words.cutOutSubject}
+                  </button>
+                )}
+                {canGenerateShape && (
+                  <button type="button" className="media-canvas-btn" onClick={() => onOpenInStudio(gen, "shape")}>
+                    {words.make3d}
                   </button>
                 )}
               </>

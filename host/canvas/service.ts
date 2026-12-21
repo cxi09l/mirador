@@ -185,7 +185,7 @@ export class CanvasService {
               : "Subject cutout"
             : generation.mode === "speech"
               ? "Generated speech"
-              : { image: "Generated image", video: "Generated video", audio: "Generated sound" }[generation.kind];
+              : { image: "Generated image", video: "Generated video", audio: "Generated sound", shape: "3D shape" }[generation.kind];
     const promptTitle = generation.prompt.trim().slice(0, 80);
     const lyricsTitle = generation.kind === "audio" ? (generation.lyrics?.trim().slice(0, 60) ?? "") : "";
     const preferredTitle = generation.mode === "speech" ? lyricsTitle || promptTitle : promptTitle || lyricsTitle;

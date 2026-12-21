@@ -2,17 +2,21 @@ import { lookup } from "node:dns/promises";
 import { isIP } from "node:net";
 import {
   mediaProviderBaseUrl,
+  mediaProviderRootUrl,
   type DiscoveredMediaCapabilities,
   type DiscoveredMediaModel,
   type GeminiModelMethod,
   type MediaKind,
   type MediaProviderEndpoint,
+  type MediaShapeFormat,
+  type MediaVolumeDecoding,
 } from "../shared/media-gen.ts";
 import { isPrivateOrReservedIp } from "./room-gifs.ts";
 
 export const MAX_MEDIA_IMAGE_BYTES = 25 * 1024 * 1024;
 export const MAX_MEDIA_VIDEO_BYTES = 500 * 1024 * 1024;
 export const MAX_MEDIA_AUDIO_BYTES = 200 * 1024 * 1024;
+export const MAX_MEDIA_SHAPE_BYTES = 200 * 1024 * 1024;
 const MAX_REDIRECTS = 3;
 const DISCOVER_TIMEOUT_MS = 15_000;
 const REQUEST_TIMEOUT_MS = 300_000;
@@ -30,6 +34,14 @@ export class MediaHttpError extends Error {
     super(message);
     this.name = "MediaHttpError";
     this.status = status;
+  }
+}
+
+/** Error thrown for permanent payload or protocol failures that should not be retried. */
+export class MediaFatalError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "MediaFatalError";
   }
 }
 
@@ -162,6 +174,22 @@ export interface OpenAIAudioParams {
   seed?: number;
 }
 
+export interface OpenAIShapeParams {
+  model?: string;
+  image: MediaBinaryAsset;
+  type?: MediaShapeFormat;
+  seed?: number;
+  octreeResolution?: number;
+  steps?: number;
+  guidanceScale?: number;
+  volumeDecoding?: MediaVolumeDecoding;
+}
+
+export type OpenAIShapeStatus =
+  | { status: "processing"; stepsDone?: number; steps?: number }
+  | { status: "completed"; shape: MediaBinaryAsset }
+  | { status: "error"; message: string };
+
 export interface MediaAudioRequestOptions extends MediaRequestOptions {
   onAudioMade?: (seconds: number) => void;
 }
@@ -288,6 +316,55 @@ export function detectAudioFormat(bytes: Uint8Array): DetectedMediaFormat | null
   if (bytes.byteLength >= 4 && ascii(bytes, 0, 4) === "OggS") return { mimeType: "audio/ogg", ext: "ogg" };
   const isMpegFrame = bytes.byteLength >= 2 && bytes[0] === 0xff && (bytes[1]! & 0xe0) === 0xe0;
   if ((bytes.byteLength >= 3 && ascii(bytes, 0, 3) === "ID3") || isMpegFrame) return { mimeType: "audio/mpeg", ext: "mp3" };
+  return null;
+}
+
+const OBJ_VERTEX_LINE_PATTERN = /(?:^|\n)v\s+-?\d/;
+
+/** Detects GLB, PLY, binary/ASCII STL, or OBJ 3D shape meshes. Rejects HTML, JSON, images, and arbitrary text. */
+export function detectShapeFormat(bytes: Uint8Array): DetectedMediaFormat | null {
+  if (bytes.byteLength === 0) return null;
+  // GLB binary container header ("glTF" magic + version + length = 12 bytes minimum)
+  if (bytes.byteLength >= 12 && ascii(bytes, 0, 4) === "glTF") {
+    return { mimeType: "model/gltf-binary", ext: "glb" };
+  }
+  // Never misclassify known raster images as meshes.
+  if (detectImageFormat(bytes)) return null;
+  // PLY header starts with "ply\n" or "ply\r\n"
+  if (
+    bytes.byteLength >= 4 &&
+    bytes[0] === 0x70 &&
+    bytes[1] === 0x6c &&
+    bytes[2] === 0x79 &&
+    (bytes[3] === 0x0a || (bytes.byteLength >= 5 && bytes[3] === 0x0d && bytes[4] === 0x0a))
+  ) {
+    return { mimeType: "model/ply", ext: "ply" };
+  }
+  // Binary STL: 80-byte header + uint32LE triangle count + 50 bytes per triangle
+  if (bytes.byteLength >= 84) {
+    const triCount = readUint32(bytes, 80);
+    if (triCount > 0 && 84 + triCount * 50 === bytes.byteLength) {
+      return { mimeType: "model/stl", ext: "stl" };
+    }
+  }
+  // Text-based mesh formats (ASCII STL, OBJ): decode UTF-8 strictly and reject NULs, HTML/XML, or JSON.
+  const sampleLimit = Math.min(bytes.byteLength, 64 * 1024);
+  const sample = bytes.subarray(0, sampleLimit);
+  if (sample.includes(0)) return null;
+  let text: string;
+  try {
+    text = new TextDecoder("utf-8", { fatal: true }).decode(sample, { stream: sampleLimit < bytes.byteLength });
+  } catch {
+    return null;
+  }
+  const stripped = text.replace(/^\uFEFF/, "").trimStart();
+  if (!stripped || stripped.startsWith("<") || stripped.startsWith("{")) return null;
+  if (/^solid(?:\s|$)/i.test(stripped) && (/\bfacet\s+normal\b/i.test(text) || /\bendsolid\b/i.test(text))) {
+    return { mimeType: "model/stl", ext: "stl" };
+  }
+  if (OBJ_VERTEX_LINE_PATTERN.test(text)) {
+    return { mimeType: "model/obj", ext: "obj" };
+  }
   return null;
 }
 
@@ -506,6 +583,14 @@ function requireBaseUrl(endpoint: MediaProviderEndpoint): string {
   return baseUrl;
 }
 
+function requireRootUrl(endpoint: MediaProviderEndpoint): string {
+  const rootUrl = mediaProviderRootUrl(endpoint);
+  if (!rootUrl) {
+    throw new Error("Media server address is missing.");
+  }
+  return rootUrl;
+}
+
 const asBool = (value: unknown): boolean | undefined => (typeof value === "boolean" ? value : undefined);
 const asNum = (value: unknown): number | undefined => (typeof value === "number" && Number.isFinite(value) ? value : undefined);
 const asStr = (value: unknown): string | undefined => (typeof value === "string" && value.trim() ? value.trim() : undefined);
@@ -613,6 +698,7 @@ const IMAGE_MASK_PATTERN = /u2net|isnet|is-net/i;
 const VIDEO_MODEL_PATTERN = /sora|ltx|wan|minimax-h3(?!-image)|fasth3|veo|kling|cogvideo/i;
 const SPEECH_MODEL_PATTERN = /breeze[-_]?tts|fish|drama[-_]?3|ming[-_. ]*3.*tts|voxcpm|\btts\b/i;
 const MUSIC_MODEL_PATTERN = /music|song|lyria|stable-audio|ace-step|audioldm/i;
+const SHAPE_MODEL_PATTERN = /hunyuan3d/i;
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -654,6 +740,7 @@ export async function discoverOpenAIModels(
       }
       if (capabilities.videoGeneration === true || capabilities.videoUpscale === true) kinds.push("video");
       if (capabilities.audioGeneration === true) kinds.push("audio");
+      if (capabilities.shapeGeneration === true) kinds.push("shape");
       if (kinds.length === 0) continue;
       models.push({
         id,
@@ -679,11 +766,13 @@ export async function discoverOpenAIModels(
     const isVideoGen = VIDEO_MODEL_PATTERN.test(id);
     const isSpeechGen = SPEECH_MODEL_PATTERN.test(id);
     const isMusicGen = MUSIC_MODEL_PATTERN.test(id);
+    const isShapeGen = SHAPE_MODEL_PATTERN.test(id);
     const isAudioGen = isSpeechGen || isMusicGen;
     const inferredAudioKind = isSpeechGen && !isMusicGen ? "speech" : isMusicGen && !isSpeechGen ? "music" : undefined;
     if (isImageGen || isImageUpscale || isImageMask) kinds.push("image");
     if (isVideoGen || isVideoUpscale) kinds.push("video");
     if (isAudioGen) kinds.push("audio");
+    if (isShapeGen) kinds.push("shape");
     if (kinds.length === 0) continue;
     classified.push({
       id,
@@ -700,6 +789,7 @@ export async function discoverOpenAIModels(
         ...(isVideoUpscale && { videoUpscale: true }),
         ...(isAudioGen && { audioGeneration: true }),
         ...(inferredAudioKind && { audioKind: inferredAudioKind }),
+        ...(isShapeGen && { shapeGeneration: true }),
       },
     });
   }
@@ -1178,6 +1268,163 @@ export async function generateOpenAIAudio(
     ext: detected.ext,
     ...(Number.isSafeInteger(seed) && { seed }),
   };
+}
+
+/** Builds strictly-vetted JSON body for Radiance 3D shape routes (`shapes.cpp:vet_known_fields`). */
+function buildOpenAIShapeBody(params: OpenAIShapeParams): string {
+  const body: Record<string, unknown> = {
+    image: toDataUrl(params.image.bytes, params.image.mimeType),
+    type: params.type ?? "glb",
+  };
+  const model = params.model?.trim();
+  if (model) body.model = model;
+  if (params.seed !== undefined) body.seed = Math.trunc(params.seed);
+  if (params.octreeResolution !== undefined) body.octree_resolution = Math.trunc(params.octreeResolution);
+  if (params.steps !== undefined) body.num_inference_steps = Math.trunc(params.steps);
+  if (params.guidanceScale !== undefined && Number.isFinite(params.guidanceScale) && params.guidanceScale >= 0) {
+    body.guidance_scale = params.guidanceScale;
+  }
+  if (params.volumeDecoding !== undefined) body.volume_decoding = params.volumeDecoding;
+  return JSON.stringify(body);
+}
+
+/** Starts an async 3D shape job via Radiance `POST ${rootUrl}/send` (server root, NOT `/v1`). */
+export async function sendOpenAIShape(
+  endpoint: MediaProviderEndpoint,
+  params: OpenAIShapeParams,
+  options: MediaRequestOptions = {},
+): Promise<{ uid: string }> {
+  const rootUrl = requireRootUrl(endpoint);
+  const url = `${rootUrl}/send`;
+  assertNotMiradorPort(url, options.forbiddenPorts);
+
+  const response = await fetch(url, {
+    method: "POST",
+    redirect: "error",
+    headers: { "Content-Type": "application/json", ...openAIAuthHeaders(endpoint) },
+    body: buildOpenAIShapeBody(params),
+    signal: combineSignals(REQUEST_TIMEOUT_MS, options.signal),
+  });
+  if (!response.ok) throw await readHttpError("3D shape generation failed", response);
+  const payload = await parseJsonStrict(response, "3D shape generation");
+  if (!isPlainObject(payload) || typeof payload.uid !== "string" || !payload.uid.trim()) {
+    throw new Error("3D shape job response did not include a uid.");
+  }
+  return { uid: payload.uid.trim() };
+}
+
+/** Parses and validates a Radiance `/status/:uid` JSON payload with a hard decoded byte cap. */
+export function parseOpenAIShapeStatus(payload: unknown, maxBytes = MAX_MEDIA_SHAPE_BYTES): OpenAIShapeStatus {
+  if (!isPlainObject(payload) || typeof payload.status !== "string") {
+    throw new MediaFatalError("3D shape status response did not include a status.");
+  }
+  const status = payload.status.toLowerCase();
+  if (status === "processing" || status === "queued" || status === "pending") {
+    const stepsDone = asNum(payload.steps_done);
+    const steps = asNum(payload.steps);
+    return {
+      status: "processing",
+      ...(stepsDone !== undefined && { stepsDone }),
+      ...(steps !== undefined && { steps }),
+    };
+  }
+  if (status === "completed") {
+    if (typeof payload.model_base64 !== "string" || !payload.model_base64.trim()) {
+      throw new MediaFatalError("3D shape completed without model_base64 data.");
+    }
+    const compact = payload.model_base64.replace(/\s+/g, "");
+    const maxMb = Math.round(maxBytes / (1024 * 1024));
+    if (compact.length * 0.75 > maxBytes + 4) {
+      throw new MediaFatalError(`Generated 3D shape exceeds maximum allowed size (${maxMb >= 1 ? `${maxMb} MB` : `${maxBytes} B`}).`);
+    }
+    const bytes = new Uint8Array(Buffer.from(compact, "base64"));
+    if (bytes.byteLength > maxBytes) {
+      throw new MediaFatalError(`Generated 3D shape exceeds maximum allowed size (${maxMb >= 1 ? `${maxMb} MB` : `${maxBytes} B`}).`);
+    }
+    const detected = detectShapeFormat(bytes);
+    if (!detected) {
+      throw new MediaFatalError("Provider returned unsupported or invalid 3D shape data.");
+    }
+    return {
+      status: "completed",
+      shape: { bytes, mimeType: detected.mimeType, ext: detected.ext },
+    };
+  }
+  if (status === "error" || status === "failed") {
+    return {
+      status: "error",
+      message: cleanErrorFromJson(payload) ?? "3D shape generation failed.",
+    };
+  }
+  throw new MediaFatalError(`Unexpected 3D shape job status: ${payload.status}`);
+}
+
+/**
+ * Polls a Radiance 3D shape job via `GET ${rootUrl}/status/${uid}` (NO `?model=` query param so
+ * Radiance's `Front::forward` never wakes cold models).
+ */
+export async function getOpenAIShapeStatus(
+  endpoint: MediaProviderEndpoint,
+  uid: string,
+  options: MediaRequestOptions = {},
+): Promise<OpenAIShapeStatus> {
+  const rootUrl = requireRootUrl(endpoint);
+  const url = `${rootUrl}/status/${encodeURIComponent(uid)}`;
+  assertNotMiradorPort(url, options.forbiddenPorts);
+
+  const response = await fetch(url, {
+    method: "GET",
+    redirect: "error",
+    headers: { Accept: "application/json", ...openAIAuthHeaders(endpoint) },
+    signal: combineSignals(DOWNLOAD_TIMEOUT_MS, options.signal),
+  });
+  if (!response.ok) throw await readHttpError("3D shape status check failed", response);
+
+  const maxResponseBytes = Math.ceil((MAX_MEDIA_SHAPE_BYTES * 4) / 3) + 64 * 1024;
+  let rawBytes: Uint8Array;
+  try {
+    rawBytes = await readResponseWithin(response, maxResponseBytes);
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    if (/exceeds maximum allowed size/i.test(message)) {
+      throw new MediaFatalError(message);
+    }
+    throw error;
+  }
+
+  let payload: unknown;
+  try {
+    payload = JSON.parse(new TextDecoder("utf-8").decode(rawBytes));
+  } catch {
+    throw new MediaFatalError(`3D shape status returned invalid JSON (HTTP ${response.status}).`);
+  }
+  return parseOpenAIShapeStatus(payload, MAX_MEDIA_SHAPE_BYTES);
+}
+
+/** Sync fallback for Radiance 3D shape generation via `POST ${rootUrl}/generate` (returns raw mesh bytes). */
+export async function generateOpenAIShape(
+  endpoint: MediaProviderEndpoint,
+  params: OpenAIShapeParams,
+  options: MediaRequestOptions = {},
+): Promise<MediaBinaryAsset> {
+  const rootUrl = requireRootUrl(endpoint);
+  const url = `${rootUrl}/generate`;
+  assertNotMiradorPort(url, options.forbiddenPorts);
+
+  const response = await fetch(url, {
+    method: "POST",
+    redirect: "error",
+    headers: { "Content-Type": "application/json", ...openAIAuthHeaders(endpoint) },
+    body: buildOpenAIShapeBody(params),
+    signal: combineSignals(REQUEST_TIMEOUT_MS, options.signal),
+  });
+  if (!response.ok) throw await readHttpError("3D shape generation failed", response);
+  const bytes = await readResponseWithin(response, MAX_MEDIA_SHAPE_BYTES);
+  const detected = detectShapeFormat(bytes);
+  if (!detected) {
+    throw new Error("Provider returned unsupported or invalid 3D shape data.");
+  }
+  return { bytes, mimeType: detected.mimeType, ext: detected.ext };
 }
 
 function parseOpenAIVideoJob(payload: unknown): OpenAIVideoJob {

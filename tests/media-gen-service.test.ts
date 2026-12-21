@@ -14,6 +14,7 @@ import {
 } from "../host/server.ts";
 import { MAX_MEDIA_LIBRARY_IMAGE_REF_BYTES, MAX_UPLOADED_IMAGE_REF_BYTES, MAX_UPLOADED_VIDEO_REF_BYTES } from "../host/media-gen.ts";
 import { PROBLEM_HEADER, problemInHeader } from "../shared/host-problems.ts";
+import { defaultMediaGenSettings } from "../shared/media-gen.ts";
 import { Store } from "../host/store.ts";
 import type { SystemNotifications } from "../host/system-notifications.ts";
 import type { Conversation, Workspace } from "../shared/model.ts";
@@ -190,12 +191,14 @@ describe("MediaGenService availability", () => {
       audio: false,
       speech: false,
       music: false,
+      shape: false,
       imageModels: [],
       imageUpscaleModels: [],
       imageMaskModels: [],
       videoModels: [],
       videoUpscaleModels: [],
       audioModels: [],
+      shapeModels: [],
     });
 
     service.saveSettings({
@@ -208,6 +211,7 @@ describe("MediaGenService availability", () => {
       defaultMaskModel: "",
       defaultAudioModel: "",
       defaultSpeechModel: "",
+      defaultShapeModel: "",
     });
     expect(availabilityChanges).toBe(1);
 
@@ -241,6 +245,7 @@ describe("MediaGenService availability", () => {
       defaultMaskModel: "",
       defaultAudioModel: "",
       defaultSpeechModel: "",
+      defaultShapeModel: "",
     });
     await service.discoverModels();
     expect(service.availability().audio).toBe(false);
@@ -262,6 +267,7 @@ describe("MediaGenService availability", () => {
       defaultMaskModel: "",
       defaultAudioModel: "minimax-music3",
       defaultSpeechModel: "",
+      defaultShapeModel: "",
     });
     expect(service.availability().audio).toBe(false);
     await expect(service.startGeneration({ kind: "audio", prompt: "pop", lyrics: "la la" })).rejects.toThrow(/No sound generation server/);
@@ -293,6 +299,7 @@ describe("MediaGenService generation & lifecycle", () => {
       defaultMaskModel: "",
       defaultAudioModel: "",
       defaultSpeechModel: "",
+      defaultShapeModel: "",
     });
 
     const started = await service.startGeneration({
@@ -382,6 +389,7 @@ describe("MediaGenService generation & lifecycle", () => {
       defaultMaskModel: "",
       defaultAudioModel: "",
       defaultSpeechModel: "",
+      defaultShapeModel: "",
     });
     const snapshot = await service.discoverModels();
     expect(snapshot.models.map((model) => [model.id, model.source, model.kinds])).toEqual([
@@ -400,7 +408,7 @@ describe("MediaGenService generation & lifecycle", () => {
     expect(primaryVideoPosts).toBe(0);
     expect(videoServerVideoPosts).toBe(1);
 
-    service.saveSettings({ server: null, videoServer: videoEndpoint, defaultImageModel: "", defaultImageUpscaleModel: "", defaultMaskModel: "", defaultVideoUpscaleModel: "", defaultVideoModel: "", defaultAudioModel: "", defaultSpeechModel: "" });
+    service.saveSettings({ server: null, videoServer: videoEndpoint, defaultImageModel: "", defaultImageUpscaleModel: "", defaultMaskModel: "", defaultVideoUpscaleModel: "", defaultVideoModel: "", defaultAudioModel: "", defaultSpeechModel: "", defaultShapeModel: "" });
     await service.discoverModels();
     expect(service.availability().image).toBe(false);
     expect(service.availability().video).toBe(true);
@@ -445,6 +453,7 @@ describe("MediaGenService generation & lifecycle", () => {
       defaultMaskModel: "",
       defaultAudioModel: "",
       defaultSpeechModel: "",
+      defaultShapeModel: "",
     });
 
     const v1 = await service.startGeneration({
@@ -536,6 +545,7 @@ describe("MediaGenService generation & lifecycle", () => {
       defaultMaskModel: "",
       defaultAudioModel: "minimax-music3",
       defaultSpeechModel: "",
+      defaultShapeModel: "",
     });
 
     await expect(service.startGeneration({ kind: "audio", prompt: "synth pop", lyrics: "   " })).rejects.toThrow(/Lyrics/);
@@ -590,6 +600,7 @@ describe("MediaGenService generation & lifecycle", () => {
       defaultMaskModel: "",
       defaultAudioModel: "minimax-music3",
       defaultSpeechModel: "",
+      defaultShapeModel: "",
     });
     const started = await service.startGeneration({ kind: "audio", prompt: "ballad", lyrics: "oh", conversationId: conversation.id, resume: true });
     const { generation } = await service.awaitGeneration(started.id, 5000);
@@ -675,6 +686,7 @@ describe("MediaGenService generation & lifecycle", () => {
       defaultMaskModel: "",
       defaultAudioModel: "minimax-music3",
       defaultSpeechModel: "ming-3.0-tts",
+      defaultShapeModel: "",
     });
     await service.discoverModels();
     expect(service.availability().speech).toBe(true);
@@ -857,6 +869,7 @@ describe("MediaGenService generation & lifecycle", () => {
       defaultMaskModel: "",
       defaultAudioModel: "",
       defaultSpeechModel: "",
+      defaultShapeModel: "",
     });
     await service.discoverModels();
 
@@ -881,6 +894,7 @@ describe("MediaGenService generation & lifecycle", () => {
       defaultMaskModel: "",
       defaultAudioModel: "",
       defaultSpeechModel: "",
+      defaultShapeModel: "",
     });
 
     const started = await service.startGeneration({ kind: "image", prompt: "icon" });
@@ -939,6 +953,7 @@ describe("MediaGenService generation & lifecycle", () => {
       defaultMaskModel: "",
       defaultAudioModel: "",
       defaultSpeechModel: "",
+      defaultShapeModel: "",
     });
 
     const started = await service.startGeneration({
@@ -977,6 +992,7 @@ describe("MediaGenService generation & lifecycle", () => {
       defaultMaskModel: "",
       defaultAudioModel: "",
       defaultSpeechModel: "",
+      defaultShapeModel: "",
     });
     const started = await service.startGeneration({ kind: "image", prompt: "range test" });
     await service.awaitGeneration(started.id, 5000);
@@ -1053,6 +1069,7 @@ describe("MediaGenService generation & lifecycle", () => {
       defaultMaskModel: "",
       defaultAudioModel: "",
       defaultSpeechModel: "",
+      defaultShapeModel: "",
     });
 
     const img = await service.startGeneration({ kind: "image", prompt: "vanishing image", conversationId: conversation.id });
@@ -1104,6 +1121,7 @@ describe("MediaGenService generation & lifecycle", () => {
       defaultMaskModel: "",
       defaultAudioModel: "",
       defaultSpeechModel: "",
+      defaultShapeModel: "",
     });
 
     const started = await service.startGeneration({ kind: "video", prompt: "resilient poll" });
@@ -1153,6 +1171,7 @@ describe("MediaGenService generation & lifecycle", () => {
       defaultMaskModel: "",
       defaultAudioModel: "",
       defaultSpeechModel: "",
+      defaultShapeModel: "",
     });
 
     const started = await service.startGeneration({ kind: "video", prompt: "cancel in flight" });
@@ -1181,6 +1200,7 @@ describe("MediaGenService generation & lifecycle", () => {
       defaultMaskModel: "",
       defaultAudioModel: "",
       defaultSpeechModel: "",
+      defaultShapeModel: "",
     });
 
     const started = await service.startGeneration({ kind: "image", prompt: "to delete", conversationId: conversation.id });
@@ -1238,6 +1258,7 @@ describe("MediaGenService generation & lifecycle", () => {
       defaultMaskModel: "",
       defaultAudioModel: "",
       defaultSpeechModel: "",
+      defaultShapeModel: "",
     });
     const started = await service.startGeneration({
       kind: "video",
@@ -1296,6 +1317,7 @@ describe("MediaGenService generation & lifecycle", () => {
       defaultMaskModel: "",
       defaultAudioModel: "",
       defaultSpeechModel: "",
+      defaultShapeModel: "",
     });
     const started = await service.startGeneration({
       kind: "video",
@@ -1343,6 +1365,7 @@ describe("MediaGenService generation & lifecycle", () => {
       defaultMaskModel: "",
       defaultAudioModel: "",
       defaultSpeechModel: "",
+      defaultShapeModel: "",
     });
     let deleted = false;
     const broadcast = hub.broadcast.bind(hub);
@@ -1412,6 +1435,7 @@ describe("MediaGenService generation & lifecycle", () => {
       defaultMaskModel: "",
       defaultAudioModel: "",
       defaultSpeechModel: "",
+      defaultShapeModel: "",
     });
     const started = await service.startGeneration({
       kind: "video",
@@ -1465,6 +1489,7 @@ describe("MediaGenService generation & lifecycle", () => {
       defaultMaskModel: "",
       defaultAudioModel: "",
       defaultSpeechModel: "",
+      defaultShapeModel: "",
     });
     await service.discoverModels();
     const source = await service.startGeneration({ kind: "image", prompt: "source", model: "gemini-2.5-flash-image" });
@@ -1523,6 +1548,7 @@ describe("MediaGenService generation & lifecycle", () => {
       defaultMaskModel: "",
       defaultAudioModel: "",
       defaultSpeechModel: "",
+      defaultShapeModel: "",
     });
     const oldPromise = service.discoverModels();
 
@@ -1536,6 +1562,7 @@ describe("MediaGenService generation & lifecycle", () => {
       defaultMaskModel: "",
       defaultAudioModel: "",
       defaultSpeechModel: "",
+      defaultShapeModel: "",
     });
     await service.discoverModels();
     releaseOld();
@@ -1627,6 +1654,7 @@ describe("MediaGenService generation & lifecycle", () => {
       defaultMaskModel: "",
       defaultAudioModel: "",
       defaultSpeechModel: "",
+      defaultShapeModel: "",
     });
     await service.discoverModels();
 
@@ -1840,6 +1868,7 @@ describe("MediaGenService generation & lifecycle", () => {
       defaultMaskModel: "",
       defaultAudioModel: "",
       defaultSpeechModel: "",
+      defaultShapeModel: "",
     });
     await service.discoverModels();
 
@@ -1930,6 +1959,7 @@ describe("MediaGenService generation & lifecycle", () => {
       defaultMaskModel: "",
       defaultAudioModel: "",
       defaultSpeechModel: "",
+      defaultShapeModel: "",
     });
     await service.discoverModels();
 
@@ -1979,6 +2009,7 @@ describe("MediaGenService generation & lifecycle", () => {
       defaultMaskModel: "",
       defaultAudioModel: "",
       defaultSpeechModel: "",
+      defaultShapeModel: "",
     });
     const afterExact = store.listMediaGenerations().length;
     await expect(
@@ -2040,6 +2071,7 @@ describe("MediaGenService generation & lifecycle", () => {
       defaultVideoUpscaleModel: "",
       defaultAudioModel: "",
       defaultSpeechModel: "",
+      defaultShapeModel: "",
     });
     await service.discoverModels();
 
@@ -2144,6 +2176,7 @@ describe("MediaGenService generation & lifecycle", () => {
       defaultVideoUpscaleModel: "",
       defaultAudioModel: "",
       defaultSpeechModel: "",
+      defaultShapeModel: "",
     });
     await expect(
       service.startGeneration({ kind: "image", mode: "upscale_image", prompt: "", referenceUploadId: ref.refId }),
@@ -2189,6 +2222,7 @@ describe("MediaGenService generation & lifecycle", () => {
       defaultVideoUpscaleModel: "",
       defaultAudioModel: "",
       defaultSpeechModel: "",
+      defaultShapeModel: "",
     });
     await service.discoverModels();
 
@@ -2240,6 +2274,7 @@ describe("MediaGenService generation & lifecycle", () => {
       defaultVideoUpscaleModel: "",
       defaultAudioModel: "",
       defaultSpeechModel: "",
+      defaultShapeModel: "",
     });
     await service.discoverModels();
 
@@ -2370,6 +2405,7 @@ describe("MediaGenService generation & lifecycle", () => {
       defaultVideoUpscaleModel: "",
       defaultAudioModel: "",
       defaultSpeechModel: "",
+      defaultShapeModel: "",
     });
     await service.discoverModels();
 
@@ -2460,6 +2496,7 @@ describe("MediaGenService generation & lifecycle", () => {
       defaultVideoUpscaleModel: "flashvsr-plus",
       defaultAudioModel: "",
       defaultSpeechModel: "",
+      defaultShapeModel: "",
     });
     await expect(
       service.startGeneration({ kind: "video", mode: "upscale_video", prompt: "", referenceVideoUploadId: mp4Ref.refId }),
@@ -2541,6 +2578,7 @@ describe("MediaGenService generation & lifecycle", () => {
       defaultVideoUpscaleModel: "",
       defaultAudioModel: "",
       defaultSpeechModel: "",
+      defaultShapeModel: "",
     });
     await service.discoverModels();
 
@@ -2580,5 +2618,254 @@ describe("MediaGenService generation & lifecycle", () => {
     const t2vDone = await service.awaitGeneration(t2v.id, 10_000);
     expect(t2vDone.generation.state).toBe("ready");
     expect(geminiT2vCalls).toBe(1);
+  });
+
+  test("3D shape generation: async /send + /status polling, cutout chaining, sync /generate fallback, validation, and restart resume", async () => {
+    const glbBytes = (() => {
+      const json = Buffer.from('{"asset":{"version":"2.0"}}');
+      const pad = (4 - (json.byteLength % 4)) % 4;
+      const chunkLen = json.byteLength + pad;
+      const total = 12 + 8 + chunkLen;
+      const out = new Uint8Array(total);
+      const view = new DataView(out.buffer);
+      out.set(Buffer.from("glTF"), 0);
+      view.setUint32(4, 2, true);
+      view.setUint32(8, total, true);
+      view.setUint32(12, chunkLen, true);
+      view.setUint32(16, 0x4e4f534a, true);
+      out.set(json, 20);
+      for (let i = 0; i < pad; i++) out[20 + json.byteLength + i] = 0x20;
+      return out;
+    })();
+
+    const CUTOUT_PNG_BYTES = new Uint8Array([
+      0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a,
+      0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44, 0x52,
+      0x00, 0x00, 0x00, 0x02,
+    ]);
+    const calls: string[] = [];
+    const seenSendBodies: Record<string, unknown>[] = [];
+    let pollCount = 0;
+    let sendStatus = 200;
+    let statusMode: "normal" | "fatal" | "hold" = "normal";
+    let holdMask = false;
+    let releaseMask!: () => void;
+    let markMaskStarted!: () => void;
+    let maskGate = Promise.resolve();
+    let maskStarted = Promise.resolve();
+    let releasePoll!: () => void;
+    let markPollStarted!: () => void;
+    let pollGate = Promise.resolve();
+    let pollStarted = Promise.resolve();
+    let statusHits = 0;
+
+    const server = serve(async (req) => {
+      const url = new URL(req.url);
+      calls.push(`${req.method} ${url.pathname}${url.search}`);
+      if (url.pathname === "/v1/models") {
+        return Response.json({
+          data: [
+            { id: "u2netp", capabilities: { image_mask: true } },
+            {
+              id: "hunyuan3d-2",
+              capabilities: {
+                shape_generation: true,
+                shape_max_steps: 50,
+                shape_resolutions: [128, 512],
+                shape_formats: ["glb", "obj", "ply", "stl"],
+              },
+            },
+          ],
+        });
+      }
+      if (req.method === "POST" && url.pathname === "/v1/images/mask") {
+        if (holdMask) {
+          markMaskStarted();
+          await maskGate;
+        }
+        return Response.json({ data: [{ b64_json: b64(CUTOUT_PNG_BYTES) }], size: "512x512" });
+      }
+      if (req.method === "POST" && url.pathname === "/send") {
+        if (sendStatus !== 200) return new Response("not implemented", { status: sendStatus });
+        seenSendBodies.push((await req.json()) as Record<string, unknown>);
+        return Response.json({ uid: "shape_job_1" });
+      }
+      if (req.method === "GET" && url.pathname === "/status/shape_job_1") {
+        statusHits += 1;
+        if (statusMode === "fatal") {
+          return Response.json({ status: "completed", type: "glb", model_base64: b64(Buffer.from("<html>bad</html>")) });
+        }
+        if (statusMode === "hold") {
+          markPollStarted();
+          await pollGate;
+        }
+        pollCount += 1;
+        if (pollCount === 1) return Response.json({ status: "processing", steps_done: 10, steps: 20 });
+        return Response.json({ status: "completed", type: "glb", model_base64: b64(glbBytes) });
+      }
+      if (req.method === "POST" && url.pathname === "/generate") {
+        return new Response(glbBytes, { headers: { "Content-Type": "model/gltf-binary" } });
+      }
+      return new Response("not found", { status: 404 });
+    });
+
+    const { service, workspace, broadcasts } = setupEnv();
+    service.saveSettings({
+      ...defaultMediaGenSettings,
+      server: { provider: "openai", url: `http://127.0.0.1:${server.port}/v1`, apiKey: "" },
+    });
+    await service.discoverModels();
+    expect(service.availability().shape).toBe(true);
+    expect(service.availability().shapeModels.map((m) => m.id)).toEqual(["hunyuan3d-2"]);
+
+    const ref = await service.storeUploadedReference(PNG_BYTES, "image");
+    // Validation errors
+    await expect(
+      service.startGeneration({ kind: "shape", mode: "shape", referenceUploadId: ref.refId, octreeResolution: 64 }),
+    ).rejects.toThrow(/between 128 and 512/);
+    await expect(
+      service.startGeneration({ kind: "shape", mode: "shape", referenceUploadId: ref.refId, steps: 1 }),
+    ).rejects.toThrow(/at least 2/);
+
+    // Cutout -> 3D async flow + workspace save; verify /send receives cutout PNG bytes and sentinel progressText
+    const started = await service.startGeneration({
+      kind: "shape",
+      mode: "shape",
+      referenceUploadId: ref.refId,
+      removeBackground: true,
+      shapeFormat: "glb",
+      octreeResolution: 256,
+      steps: 20,
+      volumeDecoding: "dense",
+      saveTo: "models/chair.glb",
+      workspaceId: workspace.id,
+    });
+    expect(started.hasThumbnail).toBe(true);
+    const done = await service.awaitGeneration(started.id, 10_000);
+    expect(done.generation.state).toBe("ready");
+    expect(done.generation.mimeType).toBe("model/gltf-binary");
+    expect(done.generation.savedPaths).toEqual(["models/chair.glb"]);
+    expect(calls).toContain("POST /v1/images/mask");
+    expect(calls).toContain("POST /send");
+    expect(calls).toContain("GET /status/shape_job_1");
+    expect(calls.some((c) => c.includes("?model="))).toBe(false);
+    expect(seenSendBodies[0]?.volume_decoding).toBe("dense");
+    expect(seenSendBodies[0]?.octree_resolution).toBe(256);
+    expect(seenSendBodies[0]?.image).toBe(`data:image/png;base64,${b64(CUTOUT_PNG_BYTES)}`);
+    expect(seenSendBodies[0]?.image).not.toBe(`data:image/png;base64,${b64(PNG_BYTES)}`);
+    const cutoutProgressTexts = broadcasts.flatMap((m) =>
+      m.type === "media.update" && m.generation.id === started.id ? [m.generation.progressText] : [],
+    );
+    expect(cutoutProgressTexts).toContain("cutout");
+    expect(done.generation.progressText).toBeNull();
+
+    // Sync /generate fallback when /send returns 501 and 404
+    for (const fallbackCode of [501, 404] as const) {
+      calls.length = 0;
+      sendStatus = fallbackCode;
+      const syncStart = await service.startGeneration({
+        kind: "shape",
+        mode: "shape",
+        referenceUploadId: ref.refId,
+        shapeFormat: "glb",
+      });
+      const syncDone = await service.awaitGeneration(syncStart.id, 10_000);
+      expect(syncDone.generation.state).toBe("ready");
+      expect(calls).toContain("POST /generate");
+    }
+    sendStatus = 200;
+
+    // MediaFatalError during polling fails immediately on first poll without retrying 5 times
+    statusHits = 0;
+    statusMode = "fatal";
+    const fatalStart = await service.startGeneration({
+      kind: "shape",
+      mode: "shape",
+      referenceUploadId: ref.refId,
+      shapeFormat: "glb",
+    });
+    const fatalDone = await service.awaitGeneration(fatalStart.id, 10_000);
+    expect(fatalDone.generation.state).toBe("failed");
+    expect(statusHits).toBe(1);
+    statusMode = "normal";
+
+    // Cancelling during the cutout step prevents /send from ever being called
+    const sendCountBeforeCancelCutout = seenSendBodies.length;
+    holdMask = true;
+    maskGate = new Promise<void>((resolve) => {
+      releaseMask = resolve;
+    });
+    maskStarted = new Promise<void>((resolve) => {
+      markMaskStarted = resolve;
+    });
+    const cancelCutoutStart = await service.startGeneration({
+      kind: "shape",
+      mode: "shape",
+      referenceUploadId: ref.refId,
+      removeBackground: true,
+      shapeFormat: "glb",
+    });
+    await maskStarted;
+    await service.cancel(cancelCutoutStart.id);
+    releaseMask();
+    const cancelCutoutDone = await service.awaitGeneration(cancelCutoutStart.id, 10_000);
+    expect(cancelCutoutDone.generation.state).toBe("cancelled");
+    expect(seenSendBodies.length).toBe(sendCountBeforeCancelCutout);
+    holdMask = false;
+
+    // Cancelling during /status/:uid polling ends cleanly as cancelled
+    statusMode = "hold";
+    pollGate = new Promise<void>((resolve) => {
+      releasePoll = resolve;
+    });
+    pollStarted = new Promise<void>((resolve) => {
+      markPollStarted = resolve;
+    });
+    const cancelPollStart = await service.startGeneration({
+      kind: "shape",
+      mode: "shape",
+      referenceUploadId: ref.refId,
+      shapeFormat: "glb",
+    });
+    await pollStarted;
+    await service.cancel(cancelPollStart.id);
+    releasePoll();
+    const cancelPollDone = await service.awaitGeneration(cancelPollStart.id, 10_000);
+    expect(cancelPollDone.generation.state).toBe("cancelled");
+    statusMode = "normal";
+
+    // Restart recovery: resumePendingJobs resumes pending shape job via /status/:uid
+    pollCount = 0;
+    const { service: resumedService, store: resumedStore, dataDir: resumedDir } = setupEnv();
+    void resumedDir;
+    resumedService.saveSettings({
+      ...defaultMediaGenSettings,
+      server: { provider: "openai", url: `http://127.0.0.1:${server.port}/v1`, apiKey: "" },
+    });
+    resumedStore.upsertMediaGeneration({
+      ...started,
+      id: "shape_resume_01",
+      state: "generating",
+      remoteJobId: "shape_job_1",
+      savedPaths: [],
+      saveToOnComplete: null,
+      completedAt: null,
+      fileName: null,
+      mimeType: null,
+      byteSize: null,
+    });
+    resumedService.resumePendingJobs();
+    const resumedDone = await resumedService.awaitGeneration("shape_resume_01", 10_000);
+    expect(resumedDone.generation.state).toBe("ready");
+    expect(resumedDone.generation.mimeType).toBe("model/gltf-binary");
+
+    // Gemini rejected
+    service.saveSettings({
+      ...defaultMediaGenSettings,
+      server: { provider: "gemini", url: "", apiKey: "gem-key" },
+    });
+    await expect(
+      service.startGeneration({ kind: "shape", mode: "shape", referenceUploadId: ref.refId }),
+    ).rejects.toThrow(/OpenAI-compatible/);
   });
 });
