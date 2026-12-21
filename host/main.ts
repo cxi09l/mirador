@@ -234,9 +234,10 @@ canvasPlugins.enableableAppsFrom(
 );
 conversations.hearWorktreeRemovalsWith((folderId) => apps.forgetFolder(folderId));
 await apps.reopenAll();
-const stopWatchingViews = watchViews(loadedPlugins, () =>
+const viewWatching = watchViews(loadedPlugins, () =>
   hub.broadcast({ type: "plugins.views", installedApps: apps.installed(), canvasViews: canvasPlugins.viewPaths() }),
 );
+plugins.letsGoOfFoldersWith(viewWatching.letGoOf);
 const rooms = new RoomService(
   store,
   hub,
@@ -727,7 +728,7 @@ function machineSignedOut(machineId: string) {
 }
 
 async function stopServices() {
-  stopWatchingViews();
+  viewWatching.stop();
   rooms.shutdown();
   mediaGen.stop();
   const voiceEngineStopped = voiceEngine.stop();

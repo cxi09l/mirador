@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { existsSync, readdirSync, readFileSync, realpathSync, watch } from "node:fs";
+import { existsSync, readdirSync, readFileSync, realpathSync, watch, type FSWatcher } from "node:fs";
 import { basename, dirname, join, resolve, sep } from "node:path";
 import { APP_PLUGIN_API, CANVAS_PLUGIN_API, CONTEXT_HINT_API, CONVERSATION_SPEND_API, DESCRIBE_SETTINGS_API, PLUGIN_COMMAND_API, PLUGIN_GUIDE_API, PLUGIN_SCOPE_API, PLUGIN_SWITCH_API, PLUGIN_TRANSFER_API, PLUGIN_WINDOW_API, PROFILE_SETTING_GROUPS_API, PROFILE_SETTING_LAYOUT_API, PROFILE_SETTINGS_PLUGIN_API, REQUIRED_SETTING_API, ROOM_TAB_API, STARTS_CONVERSATIONS_PLUGIN_API, STATUSLINE_PLUGIN_API, WORKSPACE_TAB_API, hasRequiredSetting, isFutureApiManifest, isPluginManifest, resolvedPluginScope, switchOf, usesProfileSettingGroupsApi, usesProfileSettingLayoutApi, usesTypedProfileSettings, type AppHost, type AppTask, type InstalledApp, type PluginManifest, type PluginSetting } from "../../shared/apps.ts";
 import { itemRooms, PLUGIN_TOOL_NAME, pluginItemPlacements, type CanvasHost } from "../../shared/canvas-plugins.ts";
@@ -218,44 +218,67 @@ async function loadPlugin(folder: string): Promise<{ app: AppPlugin | null; canv
 
 const VIEW_SETTLES_MS = 100;
 
+export interface ViewWatching {
+  stop(): void;
+  /**
+   * Stops following the views of the plugin in `folder`, whose folder Windows won't rename while a watch is open in it;
+   * the function it returns follows them again, for when the folder stayed where it was.
+   */
+  letGoOf(folder: string): () => void;
+}
+
 /**
  * Follows the plugins' views: a view built again is read again under its new hash, and `onChange` hears of it, for the
- * pages to load it. Each view's folder is watched rather than the file, which a build may replace. Returns the function
- * that stops it.
+ * pages to load it. Each view's folder is watched rather than the file, which a build may replace.
  */
-export function watchViews({ apps, canvases }: Pick<LoadedPlugins, "apps" | "canvases">, onChange: () => void): () => void {
+export function watchViews({ apps, canvases }: Pick<LoadedPlugins, "apps" | "canvases">, onChange: () => void): ViewWatching {
   const views = [
     ...apps.map((plugin) => ({ plugin, viewFile: pluginFiles(plugin.folder, plugin.manifest).app!.viewFile })),
     ...canvases.map((plugin) => ({ plugin, viewFile: pluginFiles(plugin.folder, plugin.manifest).canvas!.viewFile })),
-  ];
-  const timers = new Set<Timer>();
-  const watchers = views.map(({ plugin, viewFile }) => {
-    let settling: Timer | undefined;
-    const readAgain = async () => {
-      timers.delete(settling!);
-      const view = await viewCode(viewFile).catch(() => null);
-      if (!view || view.hash === plugin.view.hash) return;
-      plugin.view = view;
-      onChange();
-    };
-    const settle = (_event: string, file: string | null) => {
-      if (file !== basename(viewFile)) return;
-      clearTimeout(settling);
-      timers.delete(settling!);
-      settling = setTimeout(readAgain, VIEW_SETTLES_MS);
-      timers.add(settling);
-    };
+  ].map(({ plugin, viewFile }) => ({ folder: resolve(plugin.folder), ...followedView(plugin, viewFile, onChange) }));
+  return {
+    stop: () => views.forEach((view) => view.stop()),
+    letGoOf: (folder) => {
+      const letGo = views.filter((view) => view.folder === resolve(folder));
+      letGo.forEach((view) => view.stop());
+      return () => letGo.forEach((view) => view.start());
+    },
+  };
+}
+
+/** One view, followed from the start; a read under way when it stops is dropped, so a stale build never replaces a newer one. */
+function followedView(plugin: AppPlugin | CanvasPlugin, viewFile: string, onChange: () => void) {
+  let watcher: FSWatcher | null = null;
+  let settling: Timer | undefined;
+  let watchRound = 0;
+  const readAgain = async (round: number) => {
+    const view = await viewCode(viewFile).catch(() => null);
+    if (round !== watchRound || !view || view.hash === plugin.view.hash) return;
+    plugin.view = view;
+    onChange();
+  };
+  const settleFor = (round: number) => (_event: string, file: string | null) => {
+    if (round !== watchRound || file !== basename(viewFile)) return;
+    clearTimeout(settling);
+    settling = setTimeout(() => readAgain(round), VIEW_SETTLES_MS);
+  };
+  const start = () => {
+    if (watcher) return;
+    watchRound++;
     try {
-      return watch(dirname(viewFile), settle);
+      watcher = watch(dirname(viewFile), settleFor(watchRound));
     } catch (error) {
       console.warn(`A new build of ${viewFile} shows only after a restart: ${messageOf(error)}`);
-      return null;
     }
-  });
-  return () => {
-    for (const watcher of watchers) watcher?.close();
-    for (const timer of timers) clearTimeout(timer);
   };
+  const stop = () => {
+    watchRound++;
+    clearTimeout(settling);
+    watcher?.close();
+    watcher = null;
+  };
+  start();
+  return { start, stop };
 }
 
 async function viewCode(viewFile: string): Promise<ViewCode> {

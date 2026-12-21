@@ -1,9 +1,9 @@
 import { afterAll, describe, expect, test } from "bun:test";
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { canonicalRepoFor, InstalledPlugins, previousFolderOf, runPluginCommand, withoutCredentials } from "../host/apps/installed-plugins.ts";
-import { loadPlugins } from "../host/apps/plugins.ts";
+import { loadPlugins, watchViews } from "../host/apps/plugins.ts";
 import { resolvedGit, resolveGitBinary } from "../host/git-environment.ts";
 import { APP_PLUGIN_API } from "../shared/apps.ts";
 
@@ -457,6 +457,41 @@ describe("adding, updating and removing plugins", () => {
     expect(readFileSync(join(previousFolderOf(plugins), "counter", "local-note.txt"), "utf8")).toBe("uncommitted local work\n");
     expect(leftInStaging(plugins)).toEqual([]);
   });
+
+  test("a plugin whose view the host follows is put back, updated and removed, its folder let go of before each move, as Windows wants; a move that fails takes it back up", async () => {
+    const repo = builtCounterRepo("followed-view-repo");
+    writeFileSync(join(repo, ".gitignore"), "/dist/\n");
+    writeFileSync(join(repo, "build.ts"), 'await Bun.write("dist/view.js", Bun.file("src/view.js"));\n');
+    writeFileSync(join(repo, "plugin.json"), JSON.stringify({ ...JSON.parse(readFileSync(join(repo, "plugin.json"), "utf8")), app: { host: "host.ts", view: "dist/view.js" } }));
+    git(repo, "commit", "--quiet", "-am", "Build the view into dist, as a bundled view is");
+    const plugins = pluginsIn("followed-view");
+    const installed = new InstalledPlugins(plugins, []);
+    await installed.add(repo, null);
+    const watching = watchViews(await loadPlugins(plugins), () => {});
+    const moves: string[] = [];
+    installed.letsGoOfFoldersWith((folder) => {
+      moves.push(`let go of ${basename(folder)}`);
+      const takeBackUp = watching.letGoOf(folder);
+      return () => {
+        moves.push(`took ${basename(folder)} back up`);
+        takeBackUp();
+      };
+    });
+    try {
+      await expect(installed.putBack("counter", join(root, "followed-view-nowhere"), "1.0.0")).rejects.toThrow();
+      expect(moves).toEqual(["let go of counter", "took counter back up"]);
+
+      commit(repo, "src/view.js", "document.body.textContent = 'Counting by two';\n", "Count by two");
+      await installed.update("counter");
+      expect(readFileSync(join(plugins, "counter", "dist", "view.js"), "utf8")).toBe("document.body.textContent = 'Counting by two';\n");
+
+      expect(await installed.remove("counter")).toBe("counter");
+      expect(readdirSync(plugins)).toEqual([]);
+      expect(moves).toEqual(["let go of counter", "took counter back up", "let go of counter", "let go of counter"]);
+    } finally {
+      watching.stop();
+    }
+  }, 60_000);
 
   test("the updates found by itself name each git plugin with new commits and its commit then; offline, a plugin keeps what was found last", async () => {
     const repo = builtCounterRepo("updates-found-repo");

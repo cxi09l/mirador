@@ -441,6 +441,9 @@ export interface Revocations {
 
 const NO_REVOCATIONS: Revocations = { revocationOf: () => null };
 
+/** Lets go of what the running host holds open in a plugin's folder; the function it returns takes it back up. */
+export type LetsGoOfFolder = (folder: string) => () => void;
+
 const headOf = (folder: string) => gitOutput(folder, ["rev-parse", "HEAD"]);
 
 /** The commit each folder's checkout is at, for the ones in a git repo. */
@@ -481,6 +484,7 @@ export class InstalledPlugins {
   private updatesByItself: UpdatesByItself = () => false;
   private pins: PluginPins = NO_PINS;
   private revocations: Revocations = NO_REVOCATIONS;
+  private letGoOf: LetsGoOfFolder = () => () => {};
 
   constructor(
     readonly folder: string,
@@ -506,6 +510,21 @@ export class InstalledPlugins {
 
   refusesRevokedFrom(revocations: Revocations) {
     this.revocations = revocations;
+  }
+
+  letsGoOfFoldersWith(letGoOf: LetsGoOfFolder) {
+    this.letGoOf = letGoOf;
+  }
+
+  /** Moves a plugin's folder once the running host has let go of it; a move that fails takes the folder back up. */
+  private async movingFolder<T>(folder: string, move: () => Promise<T>): Promise<T> {
+    const takeBackUp = this.letGoOf(folder);
+    try {
+      return await move();
+    } catch (error) {
+      takeBackUp();
+      throw error;
+    }
   }
 
   /** Lists again once the changes are done when one was under way while it listed, so that it never shows a plugin half gone. */
@@ -636,13 +655,15 @@ export class InstalledPlugins {
             rmSync(previous, { recursive: true, force: true });
           } catch {}
           const replaced = existsSync(previous) ? join(previousRoot, `${offer.replaces.folder}-${crypto.randomUUID()}`) : previous;
-          await renameWhenFree(folder, replaced);
-          try {
-            await renameWhenFree(staged, folder);
-          } catch (error) {
-            await renameWhenFree(replaced, folder);
-            throw error;
-          }
+          await this.movingFolder(folder, async () => {
+            await renameWhenFree(folder, replaced);
+            try {
+              await renameWhenFree(staged, folder);
+            } catch (error) {
+              await renameWhenFree(replaced, folder);
+              throw error;
+            }
+          });
           this.changed.add(offer.replaces.folder);
         } else {
           await this.refuseTakenName(manifest.name);
@@ -878,9 +899,9 @@ export class InstalledPlugins {
    */
   putBack(folderName: string, replacement: string, undoneRelease: string, undoneBecause: TakenBackBecause = "undone"): Promise<void> {
     return this.oneAtATime(async () => {
-      this.installedFolder(folderName);
+      const folder = this.installedFolder(folderName);
       const movedOutTo = join(parkedFolderOf(this.folder), `${folderName}-${crypto.randomUUID()}`);
-      await swapPlugin(this.folder, { folder: folderName, movedOutTo, movingIn: replacement, whenCutShort: "finish", undoneRelease, undoneBecause });
+      await this.movingFolder(folder, () => swapPlugin(this.folder, { folder: folderName, movedOutTo, movingIn: replacement, whenCutShort: "finish", undoneRelease, undoneBecause }));
       this.changed.add(folderName);
     });
   }
@@ -894,7 +915,7 @@ export class InstalledPlugins {
         unlinkSync(folder);
       } else {
         mkdirSync(this.staging, { recursive: true });
-        await renameWhenFree(folder, join(this.staging, `${folderName}-removed-${crypto.randomUUID()}`));
+        await this.movingFolder(folder, () => renameWhenFree(folder, join(this.staging, `${folderName}-removed-${crypto.randomUUID()}`)));
       }
       this.changed.add(folderName);
       return name;
