@@ -207,6 +207,13 @@ import { holdsAFavourite, restsWithAllItHolds } from "../shared/deleting-togethe
 /** How a turn's end is told to the user: it finished, or failed. */
 type TurnEndNotice = Extract<NotificationReason, { kind: "finished" | "error" }>;
 
+function turnEndNoticeOf(turn: StoredEvent[]): TurnEndNotice | null {
+  const ended = turn.map(({ event }) => event).findLast(endsTurnWithSpend);
+  if (!ended) return null;
+  if (ended.type === "error") return { kind: "error", message: ended.message, ...(ended.problem && { problem: ended.problem }) };
+  return ended.stopReason === "cancelled" ? null : finishedReasonOf(turn);
+}
+
 /** The plugin that starts a conversation of its own, and the sidebar fold it keeps it in, if any. */
 export interface PluginOwner {
   plugin: string;
@@ -273,7 +280,7 @@ export interface DeleteOptions {
   keepsUnmergedBranch?: boolean;
 }
 
-export type HearReply = (started: StartedConversation, startedBy: StartedBy, reply: ConversationReply) => void | Promise<void>;
+export type HearReply = (started: StartedConversation, startedBy: StartedBy, reply: ConversationReply, onPrompted?: () => void) => void | Promise<void>;
 
 interface NotesForAgent {
   commands: UserCommand[];
@@ -701,6 +708,8 @@ export class ConversationService {
     }
   });
   private readonly unseenTurnEnds: Map<string, UnseenTurnEnd>;
+  /** Conversations whose finished turn end was held back while a tellsCaller delegated task ran or reported back. */
+  private readonly heldTurnEnds: Set<string>;
   private readonly lastWords = new Map<string, string>();
   /** Each conversation's newest open question while it holds the agent up, as `syncAskWaitedOn` keeps it. */
   private readonly asksWaitedOn = new Map<string, PendingAsk>();
@@ -737,6 +746,8 @@ export class ConversationService {
   private toolCallFinished: (conversationId: string, toolCallId: string, ending: { cutShortByStop: boolean }) => void = () => {};
   private hearReply: HearReply = () => {};
   private pluginTellsItsCaller: (plugin: string) => boolean = () => false;
+  /** Delegated replies already recorded in SQLite whose `hearReply` has not yet prompted the caller. */
+  private readonly repliesBeingDelivered = new Map<string, Set<string>>();
   private hearActivity: (conversationId: string, activity: PluginActivity) => void = () => {};
   private turnsHeard: TurnListener = { turnStarted: () => {}, turnEnded: () => {} };
   private broughtTasks = NO_BROUGHT_TASKS;
@@ -783,6 +794,7 @@ export class ConversationService {
     this.contextUsage = new Map(store.listContextUsages());
     this.unseenTurnEnds = new Map(store.listUnseenTurnEnds());
     this.unseenTurnEnds.forEach((_, conversationId) => this.keepLastWords(conversationId));
+    this.heldTurnEnds = new Set(store.listHeldTurnEnds());
     new Set(store.listCanvasItemsWithStatus("waiting").flatMap((item) => (item.kind === "ask" ? [item.conversationId] : []))).forEach((conversationId) => this.syncAskWaitedOn(conversationId));
     this.jobWaits = new JobWaits(store, {
       changed: (conversationId) => {
@@ -1211,7 +1223,7 @@ export class ConversationService {
   /**
    * For a plugin's own work: moves a conversation it keeps in a sidebar fold of the workspace into the list, and tells
    * the user its last turn ended, as that turn's end would have, when it ended to wait for the user; one still at work, or
-   * that a job will resume, tells the user when its turn ends. One already in the list is let be.
+   * that a job or delegated task will resume, tells the user when its turn ends. One already in the list is let be.
    */
   bringUpForPlugin(workspaceId: string, plugin: string, conversationId: string) {
     const conversation = this.store.findConversation(conversationId);
@@ -1219,8 +1231,16 @@ export class ConversationService {
     if (conversation.ownedByPlugin !== plugin) throw new Error(`Conversation ${conversationId} wasn't started by the ${plugin} plugin, so it can't bring it up.`);
     if (!conversation.pluginFold) return;
     this.store.setPluginFold(conversationId, null);
-    const reason = this.runtime(conversationId).running || this.resumedByAJob(conversationId) ? null : this.howLastTurnEnded(conversationId);
-    if (reason) this.tellTurnEnded(conversationId, reason);
+    if (!this.runtime(conversationId).running && !this.resumedByAJob(conversationId)) {
+      const reason = this.howLastTurnEnded(conversationId);
+      if (reason) {
+        if (reason.kind === "finished" && this.resumedByADelegation(conversationId)) {
+          if (!this.hub.isWatched(conversationId)) this.holdTurnEnd(conversationId);
+        } else {
+          this.tellTurnEnded(conversationId, reason);
+        }
+      }
+    }
     this.republish(conversationId);
   }
 
@@ -1232,11 +1252,22 @@ export class ConversationService {
 
   /** How the latest turn ended, as its end would have told the user: null for one not ended yet, or that the user stopped. */
   private howLastTurnEnded(conversationId: string): TurnEndNotice | null {
-    const turn = this.store.listEventsFrom(conversationId, this.store.latestTurnStart(conversationId)?.seq ?? 0);
-    const ended = turn.map(({ event }) => event).findLast(endsTurnWithSpend);
-    if (!ended) return null;
-    if (ended.type === "error") return { kind: "error", message: ended.message, ...(ended.problem && { problem: ended.problem }) };
-    return ended.stopReason === "cancelled" ? null : finishedReasonOf(turn);
+    return turnEndNoticeOf(this.store.listEventsFrom(conversationId, this.store.latestTurnStart(conversationId)?.seq ?? 0));
+  }
+
+  /**
+   * The events of the latest turn that ended. Normally that matches `latestTurnStart`, but in a non-git folder (no
+   * checkpoints) a late steered `user-message` appended after `turn-end` becomes `latestTurnStart`, so fall back to the
+   * prior ended turn.
+   */
+  private latestEndedTurnEvents(conversationId: string): StoredEvent[] {
+    const events = this.store.listEventsFrom(conversationId, this.store.latestTurnStart(conversationId)?.seq ?? 0);
+    if (events.some(({ event }) => endsTurnWithSpend(event))) return events;
+    const markers = this.store.listEventsOfTypes(conversationId, ["turn-end", "error", "user-message"]);
+    const ended = markers.findLast(({ event }) => endsTurnWithSpend(event));
+    if (!ended) return [];
+    const startSeq = markers.findLast(({ seq, event }) => seq < ended.seq && event.type === "user-message")?.seq ?? 0;
+    return this.store.listEventsFrom(conversationId, startSeq).filter(({ seq }) => seq <= ended.seq);
   }
 
   private profileWithId(profileId: string) {
@@ -1337,6 +1368,30 @@ export class ConversationService {
   /** A job it left running will wake its agent, so the turn that ended isn't the end of its work. */
   private resumedByAJob(conversationId: string) {
     return this.jobWaits.in(conversationId).some(({ resume }) => resume);
+  }
+
+  private trackReplyBeingDelivered(callerId: string, conversationId: string) {
+    let pending = this.repliesBeingDelivered.get(callerId);
+    if (!pending) {
+      pending = new Set();
+      this.repliesBeingDelivered.set(callerId, pending);
+    }
+    pending.add(conversationId);
+  }
+
+  private untrackReplyBeingDelivered(callerId: string, conversationId: string) {
+    const pending = this.repliesBeingDelivered.get(callerId);
+    if (!pending) return;
+    pending.delete(conversationId);
+    if (pending.size === 0) this.repliesBeingDelivered.delete(callerId);
+  }
+
+  /** A conversation a plugin started from this one hasn't reported back yet, or its reply is still on its way, and its plugin tells the caller. */
+  private resumedByADelegation(conversationId: string) {
+    return (
+      (this.repliesBeingDelivered.get(conversationId)?.size ?? 0) > 0 ||
+      this.store.unfinishedDelegatedPlugins(conversationId).some((plugin) => this.pluginTellsItsCaller(plugin))
+    );
   }
 
   /** The plugin whose tool or action started a conversation hears how its work ended; `tellsItsCaller` says whether it passes that on. */
@@ -1441,6 +1496,7 @@ export class ConversationService {
   }
 
   private stopWaitingForUser(conversationId: string) {
+    this.forgetHeldTurnEnd(conversationId);
     this.forgetUnseenTurnEnd(conversationId);
     this.withdrawQuestions(conversationId);
   }
@@ -1459,17 +1515,25 @@ export class ConversationService {
     const turn = this.store.listEventsFrom(conversationId, turnStart);
     const reply = replyOf(turn);
     const told = endedAs ? { ...reply, ended: endedAs } : reply;
+    const tellsCaller = this.pluginTellsItsCaller(startedBy.plugin);
+    const hasCaller = this.store.hasConversation(startedBy.conversationId);
+    const untrack = () => this.untrackReplyBeingDelivered(startedBy.conversationId, conversationId);
+    if (tellsCaller && hasCaller) this.trackReplyBeingDelivered(startedBy.conversationId, conversationId);
     this.store.recordDelegatedReply(conversationId, { ended: told.ended, opening: told.text && cutWithEllipsis(told.text, REPLY_OPENING_GRAPHEMES) });
     this.republish(conversationId);
-    if (!this.store.hasConversation(startedBy.conversationId)) return;
+    if (!hasCaller) return;
     const started = this.startedOf(conversation);
     this.ranOnOfTurn(conversation, turn, told.ended)
-      .then((ranOn) => this.hearReply(started, startedBy, ranOn ? { ...told, ranOn } : told))
+      .then((ranOn) => this.hearReply(started, startedBy, ranOn ? { ...told, ranOn } : told, untrack))
       .catch((error: unknown) => {
         console.error(`the ${startedBy.plugin} plugin failed to hear the reply of ${conversationId}:`, error);
-        if (this.pluginTellsItsCaller(startedBy.plugin)) {
+        if (tellsCaller) {
           this.notifications.notify(conversationId, finishedReasonOf(turn));
         }
+      })
+      .finally(() => {
+        untrack();
+        if (tellsCaller) this.settleHeldTurnEnd(startedBy.conversationId);
       });
   }
 
@@ -2641,6 +2705,8 @@ export class ConversationService {
     this.contextUsage.delete(conversationId);
     this.stopReadingCredits(conversationId);
     this.unseenTurnEnds.delete(conversationId);
+    this.heldTurnEnds.delete(conversationId);
+    this.repliesBeingDelivered.delete(conversationId);
     this.lastWords.delete(conversationId);
     this.asksWaitedOn.delete(conversationId);
     this.keepCanvasOf(conversation);
@@ -3099,6 +3165,7 @@ export class ConversationService {
     runtime.turn = turn;
     runtime.openToolCalls.clear();
     this.forgetUnseenTurnEnd(conversationId);
+    this.forgetHeldTurnEnd(conversationId);
     this.retitleFromFirstMessage(conversationId, text);
     const slashCommand = text.trimStart().startsWith("/");
     const notes = slashCommand ? NO_NOTES : this.notesForAgent(conversationId, { fromUser: !fromScript && !fromMirador && !fromPlugin && !continuesTurn });
@@ -3250,7 +3317,10 @@ export class ConversationService {
    * waiting prompts resume in the microtasks that settling queued, so a microtask queued after them comes last.
    */
   private sendQueueAfterPromptsThatWaited(conversationId: string) {
-    queueMicrotask(() => this.sendNextQueuedMessage(conversationId));
+    queueMicrotask(() => {
+      this.sendNextQueuedMessage(conversationId);
+      this.settleHeldTurnEnd(conversationId);
+    });
   }
 
   /** Armed before anything that may start the next turn, which disarms it. */
@@ -3819,6 +3889,7 @@ export class ConversationService {
 
   /** A focused window shows the conversation, or the owner marked it read: either way its Done, Failed or Unread mark goes. */
   markSeen(conversationId: string) {
+    this.forgetHeldTurnEnd(conversationId);
     if (this.forgetUnseenTurnEnd(conversationId)) this.republish(conversationId);
   }
 
@@ -4399,6 +4470,7 @@ export class ConversationService {
       this.deliverOwedReply(id, cutShort ? "failed" : undefined);
       if (!this.resumeUsageLimitWait(id)) this.sendNextQueuedMessage(id);
     });
+    [...this.heldTurnEnds].forEach((id) => this.settleHeldTurnEnd(id));
     this.announceWaiting();
   }
 
@@ -6100,6 +6172,7 @@ export class ConversationService {
     if (turn && !turn.ended) return void turn.steered.push(steered);
     await this.returnUnansweredSteers(conversationId, runtime, [steered]);
     this.sendNextQueuedMessage(conversationId);
+    this.settleHeldTurnEnd(conversationId);
   }
 
   private oldestOwnToolCall({ openToolCalls, harness, settingsDisableBackgroundTasks }: Runtime) {
@@ -6494,15 +6567,15 @@ export class ConversationService {
     this.store.saveQueuedMessages(conversationId, queue);
   }
 
-  private holdsQueue(runtime: Runtime) {
-    return this.whatHoldsQueue(runtime) !== null;
+  private holdsQueue(runtime: Runtime, { ignoreSteer = false } = {}) {
+    return this.whatHoldsQueue(runtime, { ignoreSteer }) !== null;
   }
 
-  private whatHoldsQueue(runtime: Runtime) {
+  private whatHoldsQueue(runtime: Runtime, { ignoreSteer = false } = {}) {
     if (runtime.holdingQueue) return "the queue waits for a profile switch or for a stopped turn to go on";
     if (this.stopping) return "the host is stopping";
     if (runtime.usageLimit?.timer !== undefined) return "the queue waits for the usage limit to reset";
-    if (runtime.steerInFlight) return "messages are on their way into the turn";
+    if (!ignoreSteer && runtime.steerInFlight) return "messages are on their way into the turn";
     if (runtime.forkSummary) return "the queue waits for the fork's summary";
     if (runtime.outsideTurn) return "the queue waits for Mirador's keep-alive or idle compaction to be answered";
     return null;
@@ -6654,23 +6727,28 @@ export class ConversationService {
     const reason = turnEndReason(outcome, {
       messagesQueued: runtime.queuedMessages.length > 0,
       resumedByAJob: this.resumedByAJob(conversationId),
-      holdsQueue: runtime.holdingQueue || this.holdsQueue(runtime),
+      holdsQueue: runtime.holdingQueue || this.holdsQueue(runtime, { ignoreSteer: true }),
     });
     if (!reason || this.stopping) return;
     const conversation = this.get(conversationId);
     if (this.itsPluginTellsTheCaller(conversationId) || worksForARoom(conversation) || conversation.pluginFold) return;
+    if (reason.kind === "finished" && (this.resumedByADelegation(conversationId) || runtime.steerInFlight === true)) {
+      if (!this.hub.isWatched(conversationId)) this.holdTurnEnd(conversationId);
+      return;
+    }
+    this.forgetHeldTurnEnd(conversationId);
     this.tellTurnEnded(conversationId, reason);
   }
 
   /** Tells the user a turn ended, and marks it so until they see it, unless they watch it now. */
-  private tellTurnEnded(conversationId: string, reason: TurnEndNotice) {
+  private tellTurnEnded(conversationId: string, reason: TurnEndNotice, turn?: StoredEvent[]) {
     const watched = this.hub.isWatched(conversationId);
-    const turn = watched ? null : this.store.listEventsFrom(conversationId, this.store.latestTurnStart(conversationId)?.seq ?? 0);
-    this.notifications.notify(conversationId, reason.kind === "finished" && turn ? finishedReasonOf(turn) : reason);
+    const events = watched ? null : (turn ?? this.store.listEventsFrom(conversationId, this.store.latestTurnStart(conversationId)?.seq ?? 0));
+    this.notifications.notify(conversationId, reason.kind === "finished" && events ? finishedReasonOf(events) : reason);
     if (watched) return;
     this.unseenTurnEnds.set(conversationId, reason.kind);
     this.store.setUnseenTurnEnd(conversationId, reason.kind);
-    this.keepLastWords(conversationId, turn!);
+    this.keepLastWords(conversationId, events!);
   }
 
   /**
@@ -6692,6 +6770,49 @@ export class ConversationService {
     this.lastWords.delete(conversationId);
     this.store.setUnseenTurnEnd(conversationId, null);
     return true;
+  }
+
+  private holdTurnEnd(conversationId: string) {
+    if (this.heldTurnEnds.has(conversationId)) return;
+    this.heldTurnEnds.add(conversationId);
+    this.store.setHeldTurnEnd(conversationId, true);
+  }
+
+  private forgetHeldTurnEnd(conversationId: string) {
+    if (!this.heldTurnEnds.delete(conversationId)) return false;
+    this.store.setHeldTurnEnd(conversationId, false);
+    return true;
+  }
+
+  /** Tells the user about a finished turn end that waited on delegations, once nothing else is about to resume the caller. */
+  private settleHeldTurnEnd(conversationId: string) {
+    if (!this.heldTurnEnds.has(conversationId) || this.stopping) return;
+    const conversation = this.store.findConversation(conversationId);
+    if (!conversation) {
+      this.forgetHeldTurnEnd(conversationId);
+      return;
+    }
+    const runtime = this.runtimes.get(conversationId);
+    if (
+      runtime?.running ||
+      runtime?.holdingQueue ||
+      runtime?.outsideTurn !== undefined ||
+      (runtime?.queuedMessages.length ?? conversation.queuedMessages.length) > 0 ||
+      runtime?.steerInFlight ||
+      this.resumedByAJob(conversationId) ||
+      this.resumedByADelegation(conversationId)
+    ) {
+      return;
+    }
+    this.forgetHeldTurnEnd(conversationId);
+    if (this.itsPluginTellsTheCaller(conversationId) || worksForARoom(conversation) || conversation.pluginFold) return;
+    const unseen = this.unseenTurnEnds.get(conversationId);
+    if (unseen === "finished" || unseen === "error") return;
+    const events = this.latestEndedTurnEvents(conversationId);
+    const reason = turnEndNoticeOf(events);
+    if (!reason) return;
+    this.tellTurnEnded(conversationId, reason, events);
+    this.republish(conversationId);
   }
 
   /** Worked out once when a turn ends unseen, since publishing, which happens all the time, must not read the events. */

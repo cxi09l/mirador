@@ -923,8 +923,10 @@ export interface CanvasHost<Data = unknown> {
    * or, when that turn left a job running that will wake its agent, the turn the wake-up began; or the turn a restart of
    * Mirador resumed it in. The context is the conversation that started it. A turn cut short by a crash reports as failed
    * at the next start, and one stopped while it waits for its job as stopped. With this hook and `tellsCaller` in plugin.json, Mirador doesn't notify the user
-   * that turn ended: the plugin tells the conversation that started it (with `prompt`), whose own turn end does. Later
-   * turns notify as usual.
+   * that turn ended: the plugin tells the conversation that started it (with `prompt`), whose own turn end does once no
+   * such delegated conversations are still running. A multi-stage plugin that starts further conversations after
+   * `replied` should keep its `replied` promise pending until the next conversation starts or the work concludes, so
+   * Mirador doesn't settle the caller's turn end during the gap. Later turns notify as usual.
    */
   replied?(started: StartedConversation, reply: ConversationReply, context: CanvasActionContext<Data>): void | Promise<void>;
   /**

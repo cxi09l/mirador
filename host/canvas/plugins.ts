@@ -1586,10 +1586,15 @@ export class CanvasPlugins {
   }
 
   /** The plugin whose tool started a conversation hears how its work ended; one no longer installed hears nothing. */
-  async replied(started: StartedConversation, { conversationId, plugin: name }: StartedBy, reply: ConversationReply) {
+  async replied(started: StartedConversation, { conversationId, plugin: name }: StartedBy, reply: ConversationReply, onPrompted?: () => void) {
     const plugin = this.plugins.find(({ manifest }) => manifest.name === name);
     if (!plugin) return;
-    await plugin.host.replied?.(started, reply, { ...this.actionContext(plugin, conversationId), prompt: this.promptOfItsOwn(plugin, conversationId) });
+    const send = this.promptOfItsOwn(plugin, conversationId);
+    const prompt: typeof send = (text, options) => {
+      onPrompted?.();
+      return send(text, options);
+    };
+    await plugin.host.replied?.(started, reply, { ...this.actionContext(plugin, conversationId), prompt });
   }
 
   /**

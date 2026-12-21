@@ -160,8 +160,11 @@ export interface PluginManifest {
   profileSettingGroups?: PluginProfileSettingGroup[];
   /**
    * The plugin tells the conversation whose tool started a conversation how that conversation's first turn ended, with
-   * `replied`'s `prompt`, so Mirador doesn't notify the user of that turn's end. Any api may name it: an older Mirador
-   * ignores it and notifies as usual.
+   * `replied`'s `prompt`, so Mirador doesn't notify the user of that turn's end, and waits to notify of the caller's
+   * turn end while such delegated conversations are still running. A multi-stage plugin that starts further
+   * conversations after `replied` should keep its `replied` promise pending until the next conversation starts or the
+   * work concludes, so Mirador doesn't settle the caller's turn end during the gap. Any api may name it: an older
+   * Mirador ignores it and notifies as usual.
    */
   tellsCaller?: boolean;
   /**

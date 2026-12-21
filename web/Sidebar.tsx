@@ -427,7 +427,7 @@ const rowClasses = (conversation: Conversation, underCaller: boolean, selectedCo
     conversation.sideChatOf && "side-chat-row",
   ].filter(Boolean);
 
-const isWorking = ({ status }: Conversation) => status === "starting" || status === "running";
+const isWorking = ({ status, jobWaits }: Conversation) => status === "starting" || status === "running" || jobWaits.some(({ resume }) => resume);
 
 const countsUnder = (under: Conversation[]) => {
   const sideChats = under.filter(({ sideChatOf }) => sideChatOf).length;

@@ -161,6 +161,7 @@ export class FakeClaudeApi {
   private server?: Server;
   private limitedSubagent: LimitedSubagent | null = null;
   private heldReplies: (() => void)[] | null = null;
+  private readonly heldMatching = new Map<string, (() => void)[]>();
   private heldNotificationReplies: (() => void)[] = [];
   private replies = 0;
   /** The command `ADVISOR CUT OFF ` runs once Claude Code asks again after its reply stopped streaming. */
@@ -211,6 +212,18 @@ export class FakeClaudeApi {
     held.forEach((answer) => answer());
   }
 
+  /** Keeps replies whose latest user text matches `text` exactly waiting until `answerMatching(text)`. */
+  holdMatching(text: string) {
+    if (!this.heldMatching.has(text)) this.heldMatching.set(text, []);
+  }
+
+  /** Sends the replies held for `text` since `holdMatching(text)`, and answers it at once again. */
+  answerMatching(text: string) {
+    const held = this.heldMatching.get(text) ?? [];
+    this.heldMatching.delete(text);
+    held.forEach((answer) => answer());
+  }
+
   /** The reply of `ADVISOR CUT OFF ` stops pinging, so Claude Code gives up on it once its stream idle timeout passes. */
   stallAdvisorReply() {
     this.stopPinging();
@@ -232,6 +245,10 @@ export class FakeClaudeApi {
       return void this.heldReplies.push(() => this.reply(body, response));
     }
     const typed = lastTypedText(body);
+    if (!asksForTitle(body) && this.heldMatching.has(typed)) {
+      this.held.push(typed);
+      return void this.heldMatching.get(typed)!.push(() => this.reply(body, response));
+    }
     this.systemPrompts.set(typed, systemTextOf(body));
     this.userMessages.set(typed, textOf(body.messages.findLast(({ role }) => role === "user")?.content ?? ""));
     this.images.set(typed, imageTypesIn(body.messages.findLast(({ role }) => role === "user")?.content ?? ""));

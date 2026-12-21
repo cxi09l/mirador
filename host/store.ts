@@ -507,6 +507,7 @@ const addedColumns = [
   { table: "room_messages", column: "edited_at", definition: "INTEGER" },
   { table: "conversations", column: "plugin_fold", definition: "TEXT" },
   { table: "conversations", column: "owned_by_plugin", definition: "TEXT" },
+  { table: "conversations", column: "held_turn_end", definition: "INTEGER NOT NULL DEFAULT 0" },
   { table: "rooms", column: "started_from_in_room", definition: "INTEGER NOT NULL DEFAULT 0" },
 ];
 
@@ -1944,6 +1945,15 @@ export class Store {
     this.db.query("UPDATE conversations SET delegated_reply = ? WHERE id = ?").run(JSON.stringify(reply), conversationId);
   }
 
+  /** The plugins that started unfinished conversations from `callerId`, each once. */
+  unfinishedDelegatedPlugins(callerId: string): string[] {
+    return (
+      this.db
+        .query("SELECT DISTINCT started_by_plugin FROM conversations WHERE started_by = ? AND delegated_reply IS NULL AND started_by_plugin IS NOT NULL")
+        .all(callerId) as { started_by_plugin: string }[]
+    ).map(({ started_by_plugin }) => started_by_plugin);
+  }
+
   dismissDelegation(conversationId: string): boolean {
     return this.db.query("UPDATE conversations SET delegation_dismissed = 1 WHERE id = ? AND started_by IS NOT NULL").run(conversationId).changes > 0;
   }
@@ -2044,6 +2054,14 @@ export class Store {
     return (this.db.query("SELECT id, unseen_turn_end FROM conversations WHERE unseen_turn_end IS NOT NULL").all() as { id: string; unseen_turn_end: UnseenTurnEnd }[]).map(
       ({ id, unseen_turn_end }) => [id, unseen_turn_end],
     );
+  }
+
+  setHeldTurnEnd(conversationId: string, held: boolean) {
+    this.db.query("UPDATE conversations SET held_turn_end = ? WHERE id = ?").run(held ? 1 : 0, conversationId);
+  }
+
+  listHeldTurnEnds(): string[] {
+    return (this.db.query("SELECT id FROM conversations WHERE held_turn_end = 1").all() as { id: string }[]).map(({ id }) => id);
   }
 
   /** The agent's latest report of its context window, kept so the meter is not empty when the host comes back. */

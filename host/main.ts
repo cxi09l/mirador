@@ -187,7 +187,7 @@ canvasPlugins.asksProfileChoicesWith((profileId) => conversations.profileChoices
 canvasPlugins.knowsProfileChoicesWith((profileId) => conversations.lastKnownProfileChoices(profileId));
 conversations.hearProfileChoicesWith(() => canvasPlugins.profilesChanged());
 conversations.hearRepliesWith(
-  (started, startedBy, reply) => canvasPlugins.replied(started, startedBy, reply),
+  (started, startedBy, reply, onPrompted) => canvasPlugins.replied(started, startedBy, reply, onPrompted),
   (plugin) => canvasPlugins.tellsItsCaller(plugin),
 );
 conversations.hearActivityWith((conversationId, activity) => {
