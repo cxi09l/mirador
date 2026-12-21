@@ -19978,19 +19978,6 @@ button.shared-badge.has-waiting {
   background: color-mix(in srgb, var(--danger) 10%, var(--panel));
 }
 
-/* Built-in Media Studio sidebar icon */
-.media-studio-tool-icon {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 16px;
-  height: 16px;
-  flex-shrink: 0;
-  color: var(--accent);
-  font-size: 13px;
-  line-height: 1;
-}
-
 /* Settings > Media */
 .media-settings-card {
   display: flex;
@@ -20266,8 +20253,10 @@ button.shared-badge.has-waiting {
   font-size: 13.5px;
 }
 
-.media-window-title span:first-child {
-  color: var(--accent);
+.media-window-title .plugin-icon {
+  width: 20px;
+  height: 20px;
+  border-radius: 5px;
 }
 
 .media-window-body {

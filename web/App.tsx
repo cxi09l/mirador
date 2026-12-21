@@ -59,6 +59,7 @@ import { hints } from "./hints.ts";
 import { t } from "./i18n/index.ts";
 import { canOpenItemWindows, openMediaWindow, openPluginWindow, useCanOpenItemWindows } from "./item-window.ts";
 import { MediaStudio, type MediaStudioIntent } from "./MediaStudio.tsx";
+import { MediaStudioIcon } from "./MediaStudioIcon.tsx";
 import type { MediaGenerationMode } from "../shared/media-gen.ts";
 import { launchLabel } from "./launch-label.ts";
 import { useProgramRequest } from "./program-request.ts";
@@ -1405,7 +1406,7 @@ export function App() {
             <header className="tool-pane-bar" data-pane-bar>
               <LayoutToggles />
               <span className="tool-pane-heading">
-                <span className="media-studio-tool-icon" aria-hidden="true">✦</span>
+                <MediaStudioIcon />
                 <h2>{t.media.studio.title}</h2>
               </span>
               {canPopOutCanvas && (

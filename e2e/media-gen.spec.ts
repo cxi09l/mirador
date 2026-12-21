@@ -1061,6 +1061,7 @@ test.describe.serial("Media generation workflows", () => {
     await popout.goto(`${host.origin}/#/media`);
     const popoutStudio = popout.locator(".media-window .media-studio");
     await expect(popoutStudio).toBeVisible();
+    await expect(popout.locator(".media-window-title img.plugin-icon")).toBeVisible();
     await expect(popoutStudio.locator(".media-studio-gallery .media-studio-tile")).toHaveCount(remainingCount);
     await popout.close();
 
@@ -1375,8 +1376,10 @@ test.describe.serial("Media generation workflows", () => {
     await page.reload();
     const mainTool = page.locator('[data-tool-builtin="media-studio"]');
     await expect(mainTool).toBeVisible();
+    await expect(mainTool.locator("img.plugin-icon")).toHaveCSS("width", "20px");
     await mainTool.click();
     await expect(page.locator(".media-studio-main-pane .media-studio")).toBeVisible();
+    await expect(page.locator(".media-studio-main-pane .tool-pane-heading img.plugin-icon")).toBeVisible();
 
     const conversationRow = page.locator(`li[data-reorder-id="${freshConversationId}"]:visible`).first();
     await expect(conversationRow).toBeVisible();
@@ -1610,6 +1613,7 @@ test.describe.serial("Media generation workflows", () => {
     await studio.locator(".media-studio-param", { hasText: "Size" }).locator("select").selectOption("1024x1024");
     await studio.locator(".media-studio-prompt").fill("base portrait");
     await studio.getByRole("button", { name: "Generate", exact: true }).click();
+    await expect(studio.locator(".media-studio-stage-card .media-canvas-prompt")).toHaveText("base portrait");
     await expect(studio.locator(".media-studio-stage-card")).toHaveAttribute("data-media-state", "ready", { timeout: 20_000 });
     expect(radianceRequests.filter((r) => r.method === "POST" && r.path === "/v1/images/generations").at(-1)?.body).toMatchObject({
       size: "1024x1024",
