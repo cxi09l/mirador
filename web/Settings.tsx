@@ -80,6 +80,7 @@ import { VoiceSettings } from "./VoiceSettings.tsx";
 import { MediaGenSettings } from "./MediaGenSettings.tsx";
 import { useTimestampsShown } from "./timestamps.ts";
 import { setCodeWrap, useCodeWrap } from "./code-wrap.ts";
+import { setFoldFinishedTurns, useFoldFinishedTurns } from "./turn-folds.ts";
 import { NAME_FIELD_ATTRIBUTES, setTypingAids, useTypingAids, type TypingAids } from "./typing-aids.ts";
 import { SettingsPageList, settingsPanel } from "./SettingsPages.tsx";
 import { sandboxUnavailableText } from "./problem-text.ts";
@@ -582,10 +583,11 @@ function AppearanceSettings() {
   );
 }
 
-/** How the messages of a conversation look: the shell commands in them, their times, and their code blocks' long lines. */
+/** How the messages of a conversation look: the shell commands in them, their times, their code blocks' long lines, and the steps of finished turns. */
 function TranscriptSettings() {
   const [timestampsShown, setTimestampsShown] = useTimestampsShown();
   const codeWrap = useCodeWrap();
+  const foldsFinishedTurns = useFoldFinishedTurns();
   const shellOutputStyle = useShellOutputStyle();
   const shellAppearance = useShellAppearance();
   const row = useSettingRow();
@@ -617,6 +619,10 @@ function TranscriptSettings() {
         <label {...row(text.appearance.wrapCodeLines, hints.codeWrap)}>
           <input type="checkbox" checked={codeWrap === "wrap"} onChange={(event) => setCodeWrap(event.target.checked ? "wrap" : "scroll")} />
           {text.appearance.wrapCodeLines}
+        </label>
+        <label {...row(text.appearance.foldFinishedTurns, hints.foldFinishedTurns)}>
+          <input type="checkbox" checked={foldsFinishedTurns} onChange={(event) => setFoldFinishedTurns(event.target.checked)} />
+          {text.appearance.foldFinishedTurns}
         </label>
       </div>
     </SettingsSection>

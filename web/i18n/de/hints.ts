@@ -231,6 +231,10 @@ export const hints: Messages["hints"] = {
   shellFontSize: "Die Textgröße in Shell-Blöcken, im Verhältnis zur Textgröße der App.",
   timestamps: "Aus: Die Uhrzeit steht neben dem Namen jedes Autors und in einer späteren Zeile, solange du darauf zeigst.\nAn: Jede Zeile zeigt ihre Uhrzeit.",
   codeWrap: "Aus: Lange Zeilen eines Codeblocks scrollen seitlich.\nAn: Sie werden umbrochen, damit sie in die Breite passen. Kopieren und das Kopieren einer Auswahl übernehmen jede Zeile weiterhin so, wie sie geschrieben ist.\nDie Schaltfläche Umbrechen eines Codeblocks ändert nur diesen Block.",
+  foldFinishedTurns: "Aus: Eine fertige Runde zeigt weiterhin alle ihre Schritte.\nAn: Sobald eine Runde fertig ist, steht zwischen deiner Nachricht und der Antwort eine einzige Zeile für ihre Schritte, etwa „28 Schritte · 6 min · 4 Dateien bearbeitet“. Klicke auf die Zeile, um sie zu sehen. Eine laufende Runde zeigt ihre Schritte immer.",
+  foldTurn: "Klappt die Schritte dieser Runde wieder in diese Zeile ein.",
+  unfoldTurn: "Zeigt, was der Agent in dieser Runde vor seiner Antwort getan hat.",
+  turnHeldOpen: "Die Suche hat in dieser Runde einen Treffer, deshalb bleiben ihre Schritte offen, bis du die Suchleiste schließt.",
   wrapCodeBlock: "Bricht die langen Zeilen dieses Blocks um, damit sie passen. Kopieren übernimmt jede Zeile weiterhin so, wie sie geschrieben ist.",
   unwrapCodeBlock: "Die langen Zeilen dieses Blocks scrollen seitlich.",
   pulses:

@@ -3835,6 +3835,58 @@ input.picker-search {
   background: var(--row-hover);
 }
 
+/* Takes no room, and stays in the layout rather than hidden: the reader's place is searched for by where each entry ends. */
+.timeline-entry.folded {
+  margin-top: -6px;
+  padding-block: 0;
+}
+
+.timeline-entry.folded:has(.entry-body > *) {
+  margin-top: 0;
+  padding: 2px 8px 2px 46px;
+}
+
+.turn-fold {
+  align-self: flex-start;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-left: 30px;
+  padding: 3px 8px;
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  color: var(--muted);
+  font-size: calc(12px * var(--font-scale));
+  font-variant-numeric: tabular-nums;
+  text-align: start;
+}
+
+.turn-fold:hover:not(:disabled) {
+  background: var(--row-hover);
+  color: var(--text);
+}
+
+.turn-fold:disabled {
+  opacity: 1;
+  cursor: default;
+}
+
+.turn-fold::before {
+  content: "";
+  flex: none;
+  width: 9px;
+  height: 6px;
+  -webkit-mask: var(--select-chevron) no-repeat center / contain;
+  mask: var(--select-chevron) no-repeat center / contain;
+  background-color: currentColor;
+  transform: rotate(-90deg);
+}
+
+.turn-fold[aria-expanded="true"]::before {
+  transform: none;
+}
+
 .timeline-entry.group-start {
   margin-top: 10px;
 }
@@ -13533,7 +13585,8 @@ span.voice-engine-problem {
 
 /* High-contrast mode strips masks: there the chevron is a text arrow, turned the same way */
 @media (forced-colors: active) {
-  .section-toggle::before {
+  .section-toggle::before,
+  .turn-fold::before {
     content: "▾";
     width: auto;
     height: auto;

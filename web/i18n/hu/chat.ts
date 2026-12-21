@@ -170,6 +170,7 @@ export const chat: Messages["chat"] = {
     loadingEarlier: "Korábbi bejegyzések betöltése…",
     working: "Dolgozik…",
     step: (number, title) => `${number}. lépés: ${title}`,
+    foldedTurn: (steps, duration, filesEdited) => [`${steps} lépés`, duration, filesEdited > 0 && `${filesEdited} szerkesztett fájl`].filter(Boolean).join(" · "),
     jumpToLatest: "Ugrás a legújabbhoz",
     openInTerminal: (activity) =>
       `Ez a munkamenet a Claude Code-ban egy terminálban is nyitva van (ott: ${activity}). Ami ott történik, az itt nem jelenik meg, és egy innen küldött üzenet kettéágaztatja a munkamenet előzményeit: folytasd a terminálban, vagy előbb lépj ki ott.`,

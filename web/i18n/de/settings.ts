@@ -55,6 +55,7 @@ export const settings: Messages["settings"] = {
     shellColours: "Shell-Farben",
     showTimestamps: "Zeitstempel anzeigen",
     wrapCodeLines: "Lange Zeilen in Codeblöcken umbrechen",
+    foldFinishedTurns: "Fertige Runden einklappen",
     pulseStatusDots: "Statuspunkte pulsieren lassen",
     resetColours: "Farben zurücksetzen",
     shellFont: "Shell-Schrift",

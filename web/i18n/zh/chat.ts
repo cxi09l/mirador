@@ -170,6 +170,7 @@ export const chat: Messages["chat"] = {
     loadingEarlier: "正在加载更早的条目…",
     working: "工作中…",
     step: (number, title) => `第 ${number} 步：${title}`,
+    foldedTurn: (steps, duration, filesEdited) => [`${steps} 步`, duration, filesEdited > 0 && `编辑了 ${filesEdited} 个文件`].filter(Boolean).join(" · "),
     jumpToLatest: "跳到最新",
     openInTerminal: (activity) =>
       `这个会话也在终端的 Claude Code 中打开着（那边${activity}）。那边发生的事不会显示在这里，从这里发消息会让会话历史分成两份：请在终端中继续，或先在那边退出。`,

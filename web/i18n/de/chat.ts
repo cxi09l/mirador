@@ -175,6 +175,8 @@ export const chat: Messages["chat"] = {
     loadingEarlier: "Frühere Einträge werden geladen…",
     working: "Arbeitet…",
     step: (number, title) => `Schritt ${number}: ${title}`,
+    foldedTurn: (steps, duration, filesEdited) =>
+      [plural(steps, "1 Schritt", `${steps} Schritte`), duration, filesEdited > 0 && plural(filesEdited, "1 Datei bearbeitet", `${filesEdited} Dateien bearbeitet`)].filter(Boolean).join(" · "),
     jumpToLatest: "Zum Neuesten springen",
     openInTerminal: (activity) =>
       `Diese Sitzung ist auch in Claude Code in einem Terminal offen (dort: ${activity}). Was dort passiert, erscheint hier nicht, und eine Nachricht von hier spaltet den Verlauf der Sitzung: Mach im Terminal weiter oder beende es dort zuerst.`,

@@ -16,9 +16,10 @@ import { END_OF_OTHERS_WORDS, ROOM_MESSAGES_HEADING } from "../shared/rooms.ts";
  * and a JSON array of `{"kind": toolKind, "title": text}` does the same for tools of any kind.
  * `WRITE ` and a JSON array of steps changes files as it goes: `{"edit": path, "content": text}` writes the file with
  * an edit tool call and its diff, `{"shell": path, "content": text}` writes it from a shell command, `{"read": path}`
- * reads it with a tool call that names it, and `{"waitFor": path}` holds the turn until that file exists. Its paths
- * and texts fill in `{{folder}}` with the folder the session was started in, as `FOLDER` says, and `{{env:NAME}}`
- * with the agent process's environment variable NAME, or nothing when it isn't set; no other command fills them in.
+ * reads it with a tool call that names it, `{"say": text}` answers with that text, and `{"waitFor": path}` holds the
+ * turn until that file exists. Its paths and texts fill in `{{folder}}` with the folder the session was started in, as
+ * `FOLDER` says, and `{{env:NAME}}` with the agent process's environment variable NAME, or nothing when it isn't set;
+ * no other command fills them in.
  * `{"usage": "<used> <size> [costUsd]"}` reports that usage as `USAGE ` does, and ends the turn with those tokens as
  * the turn's own, so a run's totals show them; `{"tokens": "<input> <output> <cachedRead> <cachedWrite>"}` ends it with
  * those as the turn's own instead, and `{"pause": "<ms>"}` takes that long before the next step. `CANVAS `, a canvas
@@ -324,7 +325,7 @@ async function askFromSubagent(client: acp.AgentContext, sessionId: string, titl
   return askPermissions(client, sessionId, [{ toolCallId: "subagent-0-step", title, kind: "execute", status: "pending" }]);
 }
 
-type WriteStep = { edit: string; content: string } | { shell: string; content: string } | { read: string } | { waitFor: string } | { usage: string } | { tokens: string } | { pause: string };
+type WriteStep = { edit: string; content: string } | { shell: string; content: string } | { read: string } | { say: string } | { waitFor: string } | { usage: string } | { tokens: string } | { pause: string };
 
 let nextToolCall = 0;
 
@@ -353,6 +354,10 @@ async function writeFiles(client: acp.AgentContext, sessionId: string, steps: Wr
     }
     if ("waitFor" in step) {
       while (!existsSync(step.waitFor)) await Bun.sleep(50);
+      continue;
+    }
+    if ("say" in step) {
+      await update({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: step.say } });
       continue;
     }
     const toolCallId = `write-${++nextToolCall}`;

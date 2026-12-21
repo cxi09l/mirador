@@ -223,6 +223,10 @@ export const hints: Messages["hints"] = {
   shellFontSize: "A shell-blokkok szövegének mérete az alkalmazás szövegméretéhez képest.",
   timestamps: "Kikapcsolva: az idő minden szerző neve mellett látszik, egy későbbi soron pedig akkor, ha fölé viszed az egeret.\nBekapcsolva: minden sor mutatja az idejét.",
   codeWrap: "Kikapcsolva: a kódblokk hosszú sorai oldalra görgethetők.\nBekapcsolva: a sorok tördelődnek, hogy elférjenek. A Másolás és a kijelölt szöveg másolása továbbra is az eredeti sorokat viszi.\nA kódblokkok saját Tördelés gombja csak az adott blokkot állítja át.",
+  foldFinishedTurns: "Kikapcsolva: a kész kör minden lépése látszik.\nBekapcsolva: ha egy kör kész, a lépései helyett egyetlen sor áll az üzeneted és a válasz között, például „28 lépés · 6 perc · 4 szerkesztett fájl”. A sorra kattintva megjelennek. A futó kör mindig mutatja a lépéseit.",
+  foldTurn: "A kör lépéseinek összecsukása ebbe a sorba.",
+  unfoldTurn: "Megmutatja, mit csinált az ágens ebben a körben a válasza előtt.",
+  turnHeldOpen: "A keresésnek van találata ebben a körben, ezért a lépései nyitva maradnak, amíg be nem zárod a keresősávot.",
   wrapCodeBlock: "Tördeli a blokk hosszú sorait, hogy elférjenek. A Másolás továbbra is az eredeti sorokat viszi.",
   unwrapCodeBlock: "A blokk hosszú sorai oldalra görgethetők.",
   pulses:

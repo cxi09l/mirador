@@ -55,6 +55,7 @@ export const settings = {
     shellColours: "Shell colours",
     showTimestamps: "Show timestamps",
     wrapCodeLines: "Wrap long lines in code blocks",
+    foldFinishedTurns: "Fold finished turns",
     pulseStatusDots: "Pulse status dots",
     resetColours: "Reset colours",
     shellFont: "Shell font",

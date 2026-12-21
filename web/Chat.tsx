@@ -82,6 +82,7 @@ import { CopyReply, TimelineNow } from "./CopyReply.tsx";
 import { replyEnds, type ReplyEnd } from "../shared/replies.ts";
 import { workspaceSandbox } from "../shared/sandbox.ts";
 import { turnEnds, turnStarts } from "../shared/timeline-turns.ts";
+import { drawnEntries, useFoldsHeldOpen, useTurnFolds, type TurnFold } from "./turn-folds.ts";
 import { askedInBroughtTask, BROUGHT_AGENT_ROLE, parseRoomCatchUp, roomMessageSeqInBroughtTask } from "../shared/rooms.ts";
 import { awaitSpokenReply, forgetSpokenReply, readWhenSpokenTurnEnds, stopReading, stopReadingIn } from "./reply-player.ts";
 import { canFork } from "./actions.ts";
@@ -1208,6 +1209,30 @@ const TimestampedEntry = memo(function TimestampedEntry({
   );
 });
 
+/** Holds a folded entry's place among the timeline's, which are matched with their blocks by their order. */
+function FoldedEntry({ endsTurnBegunAt }: { endsTurnBegunAt: number | undefined }) {
+  return (
+    <div className="timeline-entry folded">
+      <div className="entry-body">{endsTurnBegunAt !== undefined && <TurnNetworkLine turnStart={endsTurnBegunAt} />}</div>
+    </div>
+  );
+}
+
+function TurnFoldLine({ fold, open, heldOpen, onToggle }: { fold: TurnFold; open: boolean; heldOpen: boolean; onToggle: (line: Element) => void }) {
+  return (
+    <button
+      type="button"
+      className="turn-fold"
+      aria-expanded={open || heldOpen}
+      disabled={heldOpen}
+      data-hint={heldOpen ? hints.turnHeldOpen : open ? hints.foldTurn : hints.unfoldTurn}
+      onClick={(event) => onToggle(event.currentTarget)}
+    >
+      {words.timeline.foldedTurn(fold.steps, formatDuration(fold.tookMs), fold.filesEdited)}
+    </button>
+  );
+}
+
 const tellsOfMode = (block: TimelineBlock) => block.kind === "notice" && block.about.kind === "mode";
 
 /** What each turn of the timeline reached through the conversation's sandbox, with the last block of each turn and when it began. */
@@ -1510,6 +1535,8 @@ export function useScrollAnchor() {
   const ignoringScrollUntil = useRef(0);
   const size = useRef({ width: 0, height: 0 });
   const held = useRef<ScrollAnchor | "bottom" | null>(null);
+  const heightSeen = useRef(0);
+  const changesSeen = useRef<MutationObserver | null>(null);
   const [awayFromLatest, setAwayFromLatest] = useState(false);
 
   const resizedSinceLastLook = (timeline: HTMLElement) => timeline.clientWidth !== size.current.width || timeline.clientHeight !== size.current.height;
@@ -1520,11 +1547,10 @@ export function useScrollAnchor() {
 
   useLayoutEffect(() => {
     const timeline = ref.current!;
-    let heightSeen = 0;
     /** Only growth moves the view, so a clock ticking in an entry doesn't pull back a reader a few pixels up. */
     const followGrowth = () => {
-      if (pinned.current && timeline.scrollHeight > heightSeen) timeline.scrollTop = timeline.scrollHeight;
-      heightSeen = timeline.scrollHeight;
+      if (pinned.current && timeline.scrollHeight > heightSeen.current) timeline.scrollTop = timeline.scrollHeight;
+      heightSeen.current = timeline.scrollHeight;
     };
     followGrowth();
     size.current = { width: timeline.clientWidth, height: timeline.clientHeight };
@@ -1540,7 +1566,7 @@ export function useScrollAnchor() {
         else if (anchor.current) scrollBackTo(timeline, anchor.current);
       }
       size.current = { width: timeline.clientWidth, height: timeline.clientHeight };
-      heightSeen = timeline.scrollHeight;
+      heightSeen.current = timeline.scrollHeight;
     });
     resizes.observe(timeline);
     /**
@@ -1553,8 +1579,9 @@ export function useScrollAnchor() {
     const changes = new MutationObserver((records) => {
       if (!records.every(fromOpen)) return followGrowth();
       if (timeline.clientHeight) rememberPlaceIn(timeline);
-      heightSeen = timeline.scrollHeight;
+      heightSeen.current = timeline.scrollHeight;
     });
+    changesSeen.current = changes;
     changes.observe(timeline, { childList: true, subtree: true, characterData: true, attributeFilter: ["open"] });
     const stopFollowOnUserScroll = () => clearFollow();
     const finishProgrammaticScroll = () => {
@@ -1626,13 +1653,35 @@ export function useScrollAnchor() {
   const holdPlace = () => {
     if (ref.current) held.current = pinned.current ? "bottom" : entryAtTop(ref.current);
   };
+  /**
+   * Makes a change to what the reader folds or unfolds, with what they look at staying where it is: the element given,
+   * or where that is out of view, the first one in view that the change leaves in the page.
+   */
+  const keepPlaceThrough = (change: () => void, lookedAt: Element | null) => {
+    const timeline = ref.current;
+    if (!timeline) return change();
+    const view = timeline.getBoundingClientRect();
+    const isInView = (element: Element) => {
+      const { top, bottom } = element.getBoundingClientRect();
+      return bottom > view.top && top < view.bottom;
+    };
+    const candidates = lookedAt ? [lookedAt, ...timeline.children] : [...timeline.children];
+    const places = candidates.filter(isInView).map((element) => ({ element, top: element.getBoundingClientRect().top }));
+    flushSync(change);
+    const kept = places.find(({ element }) => element.isConnected);
+    if (kept) timeline.scrollTop += kept.element.getBoundingClientRect().top - kept.top;
+    else lookedAt?.scrollIntoView({ block: "center" });
+    changesSeen.current?.takeRecords();
+    heightSeen.current = timeline.scrollHeight;
+    rememberPlace();
+  };
   const unpin = () => {
     clearFollow();
     pinned.current = false;
     anchor.current = null;
   };
   const isPinned = () => pinned.current;
-  return { ref, onScroll, holdPlace, isPinned, rememberPlace, unpin, awayFromLatest, jumpToLatest, followTarget };
+  return { ref, onScroll, holdPlace, keepPlaceThrough, isPinned, rememberPlace, unpin, awayFromLatest, jumpToLatest, followTarget };
 }
 
 export function JumpToLatest({ onJump }: { onJump: () => void }) {
@@ -3165,7 +3214,7 @@ export function ChatPanel({
   useLayoutEffect(() => {
     timelineNow.current = timeline;
   }, [timeline]);
-  const { ref, onScroll, holdPlace, isPinned, rememberPlace, awayFromLatest, jumpToLatest, followTarget } = useScrollAnchor();
+  const { ref, onScroll, holdPlace, keepPlaceThrough, isPinned, rememberPlace, awayFromLatest, jumpToLatest, followTarget } = useScrollAnchor();
   const earlier = useEarlierHistory(open);
   const { firstLoaded, loadFrom, loadEarlier } = useLoadedEntries(timeline, open.loaded, { holdPlace, isPinned }, earlier);
   const [subagentToShow, setSubagentToShow] = useState<readonly string[] | null>(null);
@@ -3188,12 +3237,15 @@ export function ChatPanel({
     if (scroller && scroller.scrollTop < scroller.clientHeight) loadEarlier();
   };
   const busy = isBusy(conversation);
+  const turnFolds = useTurnFolds(timeline, conversation.turnBegunAt ?? null, { isPinned, holdPlace, keepPlaceThrough });
   const subagents = useMemo(() => subagentsIn(timeline), [timeline]);
   const subagentStates = useMemo(() => new Map(subagents.map((block) => [block.toolCallId, subagentState(block, busy)])), [subagents, busy]);
   const runningSteps = useMemo(() => (busy ? stepsRunning(timeline) : new Set<string>()), [timeline, busy]);
   const runningSubagents = subagents.filter((block) => subagentStates.get(block.toolCallId) === "running");
   const showSubagent = (subagent: SubagentBlock) => {
-    loadFrom(timeline.findIndex((block) => subagentsIn([block]).includes(subagent)));
+    const holder = timeline.findIndex((block) => subagentsIn([block]).includes(subagent));
+    loadFrom(holder);
+    if (timeline[holder]) turnFolds.openHolding(timeline[holder].key);
     setSubagentToShow([...subagentsAround(timeline, subagent), subagent].map(({ toolCallId }) => toolCallId));
   };
   const showRunningSubagent = () => {
@@ -3212,7 +3264,9 @@ export function ChatPanel({
     setApprovalToShow(approval.permissionId);
   };
   useOwnMessageSteps({ timeline, timelineRef: ref, firstLoaded, loadFrom, earlier, rememberPlace, jumpToLatest, takesSteps: !side });
-  const find = useFind({ conversationId: conversation.id, historyLoaded: open.loaded, timeline, timelineRef: ref, firstLoaded, loadFrom, earlier, firstHeldSeq: open.events[0]?.seq, rememberPlace });
+  const find = useFind({ conversationId: conversation.id, historyLoaded: open.loaded, timeline, timelineRef: ref, firstLoaded, loadFrom, earlier, firstHeldSeq: open.events[0]?.seq, rememberPlace, keepPlaceThrough, onShown: turnFolds.openHolding });
+  const heldOpen = useFoldsHeldOpen(turnFolds.folds, find.matches);
+  const openFolds = useMemo(() => new Set([...turnFolds.opened, ...heldOpen]), [turnFolds.opened, heldOpen]);
   const editsInCanvas = useEditsInCanvas();
   const canvasShowsEdits = canvasVisible && editsInCanvas;
   return (
@@ -3261,18 +3315,31 @@ export function ChatPanel({
                                 {earlierEntriesLabel(firstLoaded, earlier)}
                               </button>
                             )}
-                            {timeline.slice(firstLoaded).map((block, offset) => (
-                              <TimestampedEntry
-                                key={block.key}
-                                block={block}
-                                startsGroup={offset === 0 || startsAuthorGroup(timeline, firstLoaded + offset)}
-                                harness={conversation.harness}
-                                agentName={agentNames[conversation.harness]}
-                                conversationId={conversation.id}
-                                endsReply={endsOfReplies.get(block.key)}
-                                endsTurnBegunAt={endsOfTurns.get(block.key)}
-                              />
-                            ))}
+                            {drawnEntries(timeline, firstLoaded, turnFolds.folds, openFolds).flatMap(({ block, startsGroup, hidden, lineAbove }) => [
+                              lineAbove && (
+                                <TurnFoldLine
+                                  key={`fold-${lineAbove.key}`}
+                                  fold={lineAbove}
+                                  open={turnFolds.opened.has(lineAbove.key)}
+                                  heldOpen={heldOpen.has(lineAbove.key)}
+                                  onToggle={(line) => turnFolds.toggle(lineAbove.key, line)}
+                                />
+                              ),
+                              hidden ? (
+                                <FoldedEntry key={block.key} endsTurnBegunAt={endsOfTurns.get(block.key)} />
+                              ) : (
+                                <TimestampedEntry
+                                  key={block.key}
+                                  block={block}
+                                  startsGroup={startsGroup}
+                                  harness={conversation.harness}
+                                  agentName={agentNames[conversation.harness]}
+                                  conversationId={conversation.id}
+                                  endsReply={endsOfReplies.get(block.key)}
+                                  endsTurnBegunAt={endsOfTurns.get(block.key)}
+                                />
+                              ),
+                            ])}
                             {conversation.status === "running" && (
                               <div className="working">
                                 {words.timeline.working}

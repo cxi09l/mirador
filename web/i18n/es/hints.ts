@@ -231,6 +231,10 @@ export const hints: Messages["hints"] = {
   shellFontSize: "El tamaño del texto de los bloques de shell, respecto al tamaño del texto de la aplicación.",
   timestamps: "Desactivado: la hora se muestra junto al nombre de cada autor, y en una línea posterior mientras la señalas.\nActivado: cada línea muestra su hora.",
   codeWrap: "Desactivado: las líneas largas de un bloque de código se desplazan horizontalmente.\nActivado: se ajustan al ancho disponible. Copiar, y copiar una selección, siguen tomando cada línea tal como está escrita.\nEl botón Ajustar de cada bloque de código cambia solo ese bloque.",
+  foldFinishedTurns: "Desactivado: un turno terminado sigue mostrando todos sus pasos.\nActivado: cuando un turno termina, una sola línea sustituye a sus pasos entre tu mensaje y la respuesta, como «28 pasos · 6 min · 4 archivos editados». Haz clic en la línea para verlos. Un turno en curso siempre muestra sus pasos.",
+  foldTurn: "Vuelve a contraer los pasos de este turno en esta línea.",
+  unfoldTurn: "Muestra lo que hizo el agente en este turno antes de su respuesta.",
+  turnHeldOpen: "La búsqueda tiene una coincidencia en este turno, así que sus pasos siguen visibles hasta que cierres la barra de búsqueda.",
   wrapCodeBlock: "Ajusta las líneas largas de este bloque al ancho. Copiar sigue tomando cada línea tal como está escrita.",
   unwrapCodeBlock: "Las líneas largas de este bloque se desplazan horizontalmente.",
   pulses:

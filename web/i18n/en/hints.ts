@@ -212,6 +212,10 @@ export const hints = {
   shellFontSize: "The size of shell blocks' text, against the app's text size.",
   timestamps: "Off: the time shows next to each author's name, and on a later line while you point at it.\nOn: every line shows its time.",
   codeWrap: "Off: a code block's long lines scroll sideways.\nOn: they break to fit the width. Copy, and copying a selection, still take each line as written.\nEach code block's own Wrap button changes just that block.",
+  foldFinishedTurns: "Off: a finished turn keeps showing all its steps.\nOn: once a turn is finished, one line stands for its steps between your message and the answer, such as “28 steps · 6 min · 4 files edited”. Click the line to see them. A running turn always shows its steps.",
+  foldTurn: "Fold this turn's steps into this line again.",
+  unfoldTurn: "Show what the agent did in this turn before its answer.",
+  turnHeldOpen: "Find shows a match in this turn, so its steps stay open until you close the find bar.",
   wrapCodeBlock: "Break this block's long lines to fit. Copy still takes each line as written.",
   unwrapCodeBlock: "Let this block's long lines scroll sideways.",
   pulses:
