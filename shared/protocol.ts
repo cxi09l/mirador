@@ -310,7 +310,8 @@ export type ClientMessage =
   /** Without a launch, the conversation starts on the workspace's default as the host has it when the message arrives. */
   /** With a prompt, the new conversation's agent starts on it at once. */
   /** Without `startsIn`, where the workspace starts its conversations. */
-  | { type: "conversation.create"; workspaceId: string; launch?: Launch; prompt?: string; startsIn?: ConversationPlace }
+  /** With a request id, the host answers `conversation.created`, as it does for the other two that make a new conversation. */
+  | { type: "conversation.create"; workspaceId: string; launch?: Launch; prompt?: string; startsIn?: ConversationPlace; requestId?: string }
   /** Puts the conversation just before another of its workspace in the sidebar, or last. */
   | { type: "conversation.move"; conversationId: string; beforeConversationId: string | null }
   /** Without a launch, lists sessions from every profile's distinct session store, newest first. */
@@ -332,13 +333,14 @@ export type ClientMessage =
       launch: Launch;
       session: Pick<ExternalSession, "sessionId" | "title" | "inWorktree">;
       mode: AdoptMode;
+      requestId?: string;
     }
   /**
    * A new conversation with a copy of this one's agent session, which goes on as it was: whole, or through the turn
    * begun with the message at `throughTurnSeq`; named `title` where the user named it, and with `summary`, starting
    * from the agent's summary of it.
    */
-  | ({ type: "conversation.fork"; conversationId: string; throughTurnSeq?: number } & ForkChoices)
+  | ({ type: "conversation.fork"; conversationId: string; throughTurnSeq?: number; requestId?: string } & ForkChoices)
   /** Whether the conversation can be forked yet, for a page that does not hold its history. */
   | { type: "conversation.check-fork"; requestId: string; conversationId: string }
   /** A side chat about the conversation, read-only where its agent allows, asking `text` at once; the host answers `conversation.side-chat.started`. */
@@ -1126,6 +1128,8 @@ export type ServerMessage =
   | { type: "sessions.failed"; requestId: string; message: string; problem?: HostProblem }
   | { type: "slash-commands.listed"; requestId: string; commands: SlashCommand[] }
   | { type: "conversation.fork-checked"; requestId: string; forkable: boolean }
+  /** The new conversation the page asked for, to tell it from one started elsewhere at the same moment. */
+  | { type: "conversation.created"; requestId: string; conversationId: string }
   | { type: "conversation.side-chat.started"; requestId: string; sideChatId: string }
   | { type: "conversation.side-chat.failed"; requestId: string; message: string; problem?: HostProblem }
   | { type: "prompt-history.listed"; requestId: string; prompts: string[]; ownEarlier?: PromptHistoryEntry[] }

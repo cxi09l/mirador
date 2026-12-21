@@ -2566,6 +2566,9 @@ export function startServer(services: HostServices) {
 
   async function dispatch(socket: BrowserSocket, message: ClientMessage) {
     const reply = (response: ServerMessage) => hub.send(socket, response);
+    const replyCreated = (requestId: string | undefined, { id }: Conversation) => {
+      if (requestId) reply({ type: "conversation.created", requestId, conversationId: id });
+    };
     switch (message.type) {
       case "workspace.create": {
         const options = { existingOnly: message.existingOnly === true };
@@ -2743,8 +2746,7 @@ export function startServer(services: HostServices) {
       case "person.set-own-profile":
         return reply({ type: "settings.saved", requestId: message.requestId, ...problemChanging(() => setOwnProfile(socket.data.personId, message.name, message.color)) });
       case "conversation.create":
-        await conversations.start(message.workspaceId, message.launch, message.prompt, message.startsIn, socket.data.personId);
-        return;
+        return replyCreated(message.requestId, await conversations.start(message.workspaceId, message.launch, message.prompt, message.startsIn, socket.data.personId));
       case "sessions.list": {
         const signal = newestSessionList(socket);
         conversations
@@ -2796,11 +2798,9 @@ export function startServer(services: HostServices) {
       case "conversation.set-profile":
         return conversations.setProfile(message.conversationId, message.profileId);
       case "conversation.adopt":
-        await conversations.adopt(message.workspaceId, message.launch, message.session, message.mode);
-        return;
+        return replyCreated(message.requestId, await conversations.adopt(message.workspaceId, message.launch, message.session, message.mode));
       case "conversation.fork":
-        conversations.fork(message.conversationId, message.throughTurnSeq, { title: message.title, summary: message.summary });
-        return;
+        return replyCreated(message.requestId, conversations.fork(message.conversationId, message.throughTurnSeq, { title: message.title, summary: message.summary }));
       case "conversation.check-fork":
         return reply({ type: "conversation.fork-checked", requestId: message.requestId, forkable: conversations.canFork(message.conversationId) });
       case "conversation.side-chat.start":
@@ -4129,13 +4129,15 @@ export function startServer(services: HostServices) {
 
   async function socketSaid(socket: BrowserSocket, raw: string | Buffer) {
     if (socket.data.role === "notifier") return;
+    let sent: unknown;
     try {
-      const sent: unknown = JSON.parse(String(raw));
+      sent = JSON.parse(String(raw));
       if (browserReaderSockets.has(socket.data) && !SENT_BY_BROWSER_READERS.has((sent as { type?: unknown })?.type as string)) return;
       const admitted = socket.data.isOwner ? (sent as ClientMessage) : admittedFromPerson(sent, personInRooms(socket.data.personId));
       if (admitted) await dispatch(socket, admitted);
     } catch (error) {
-      hub.send(socket, { type: "error", ...failure(error) });
+      const requestId = (sent as { requestId?: unknown } | null | undefined)?.requestId;
+      hub.send(socket, { type: "error", ...failure(error), ...(typeof requestId === "string" && { requestId }) });
     }
   }
 

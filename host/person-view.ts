@@ -918,6 +918,7 @@ export function personView(
     "sessions.failed": HIDDEN,
     "slash-commands.listed": HIDDEN,
     "conversation.fork-checked": HIDDEN,
+    "conversation.created": HIDDEN,
     "conversation.side-chat.started": HIDDEN,
     "conversation.side-chat.failed": HIDDEN,
     "prompt-history.listed": HIDDEN,

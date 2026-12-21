@@ -144,6 +144,13 @@ const deletedTogether = (deleting: DeletingTogether | null, conversationId: stri
 const answersDeletingTogether = (deleting: DeletingTogether | null, conversationIds: string[]): deleting is DeletingTogether =>
   Boolean(deleting?.sent && conversationIds.every((id) => deleting.conversationIds.includes(id)));
 
+/** A new conversation the page asked the host for, and the one it opened as that. */
+interface AwaitedConversation {
+  workspaceId: string;
+  requestId: string;
+  openedId: string | null;
+}
+
 export interface AppState {
   workspaces: Workspace[];
   workspaceGroups: WorkspaceGroup[];
@@ -283,7 +290,7 @@ export interface AppState {
   kept: OpenConversation[];
   /** The side chats shown beside a conversation, subscribed as the kept conversations are. */
   sideChats: OpenConversation[];
-  awaitingConversationIn: string | null;
+  awaitedConversation: AwaitedConversation | null;
   overlay: Overlay | null;
   notices: { id: number; text: string }[];
   noticesEverShown: number;
@@ -343,7 +350,7 @@ export type AppAction =
   | { type: "keep-thread-conversations"; conversationIds: string[] }
   | { type: "keep-brought-work"; conversationIds: string[] }
   | { type: "show-brought-work"; conversationId: string | null }
-  | { type: "awaiting-conversation"; workspaceId: string }
+  | { type: "awaiting-conversation"; workspaceId: string; requestId: string }
   | { type: "open-overlay"; overlay: Overlay }
   | { type: "close-overlay" }
   | { type: "dismiss-notice"; id: number }
@@ -447,7 +454,7 @@ export const initialState: AppState = {
   conversationsPicked: 0,
   kept: [],
   sideChats: [],
-  awaitingConversationIn: null,
+  awaitedConversation: null,
   overlay: null,
   hostRunId: null,
   hostCodeChanged: false,
@@ -516,6 +523,24 @@ function conversationToReturnTo(state: AppState, leaving: string) {
     return conversation !== undefined && !lastsUntilOpened(conversation.waitingFor);
   };
   return state.kept.find(({ conversationId }) => conversationId !== leaving && hasNoMarkToClear(conversationId))?.conversationId ?? null;
+}
+
+/** The host names the conversation it made only after telling of it, and an older host never does, so the first that may be it opens at once. */
+const mayBeAwaited = ({ workspaceId, startedBy, sideChatOf, ownedByPlugin }: Conversation, awaited: AwaitedConversation) =>
+  awaited.openedId === null && workspaceId === awaited.workspaceId && !startedBy && !sideChatOf && !ownedByPlugin;
+
+/** An older host doesn't name the request that failed, only that the folder is no repository for a worktree. */
+const awaitsWhatFailed = ({ awaitedConversation }: AppState, { requestId, problem }: Extract<ServerMessage, { type: "error" }>) =>
+  requestId === undefined ? problem?.code === "worktree-needs-repository" : requestId === awaitedConversation?.requestId;
+
+/** Moves on to the conversation the page asked for where another started at the same moment opened in its place, unless the user went elsewhere since. */
+function openingCreated(state: AppState, { requestId, conversationId }: { requestId: string; conversationId: string }): AppState {
+  const { awaitedConversation } = state;
+  if (awaitedConversation?.requestId !== requestId) return state;
+  const settled = { ...state, awaitedConversation: null };
+  const { openedId } = awaitedConversation;
+  const openedAnother = openedId !== conversationId && (openedId === null || state.selectedConversationId === openedId);
+  return openedAnother && state.conversations.some(({ id }) => id === conversationId) ? select(settled, conversationId) : settled;
 }
 
 function select(state: AppState, conversationId: string | null): AppState {
@@ -809,11 +834,13 @@ function applyServerMessage(state: AppState, message: ServerMessage): AppState {
       if (shownInRoom(message.conversation)) return { ...state, broughtConversations: upsert(state.broughtConversations, message.conversation) };
       const isNew = !state.conversations.some(({ id }) => id === message.conversation.id);
       const next = { ...state, conversations: upsert(state.conversations, message.conversation) };
-      if (isNew && state.awaitingConversationIn === message.conversation.workspaceId) {
-        return select({ ...next, awaitingConversationIn: null }, message.conversation.id);
+      if (state.awaitedConversation && isNew && mayBeAwaited(message.conversation, state.awaitedConversation)) {
+        return select({ ...next, awaitedConversation: { ...state.awaitedConversation, openedId: message.conversation.id } }, message.conversation.id);
       }
       return next;
     }
+    case "conversation.created":
+      return openingCreated(state, message);
     case "conversation.deleted": {
       const next = {
         ...state,
@@ -934,7 +961,7 @@ function applyServerMessage(state: AppState, message: ServerMessage): AppState {
     case "prompt-template.deleted":
       return { ...state, promptTemplates: state.promptTemplates.filter(({ id }) => id !== message.templateId) };
     case "error":
-      return withNotice(message.problem?.code === "worktree-needs-repository" ? { ...state, awaitingConversationIn: null } : state, hostErrorText(message));
+      return withNotice(awaitsWhatFailed(state, message) ? { ...state, awaitedConversation: null } : state, hostErrorText(message));
     case "files.ask-to-open":
       return { ...state, fileToOpen: { conversationId: message.conversationId, file: message.file } };
     case "files.shown": {
@@ -1281,7 +1308,7 @@ export function reducer(state: AppState, action: AppAction): AppState {
     case "show-brought-work":
       return { ...state, broughtWorkShown: action.conversationId };
     case "awaiting-conversation":
-      return { ...state, awaitingConversationIn: action.workspaceId };
+      return { ...state, awaitedConversation: { workspaceId: action.workspaceId, requestId: action.requestId, openedId: null } };
     case "open-overlay":
       return { ...state, overlay: action.overlay };
     case "close-overlay":
