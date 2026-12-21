@@ -28,6 +28,8 @@ export const chat = {
     inTerminal: (activity: string) => `in a terminal · ${activity}`,
     find: "Find",
     fork: "Fork",
+    more: "More",
+    moreMenu: "More of the conversation bar",
     forkedFrom: "Forked from",
     showCanvas: "Show canvas",
     hideCanvas: "Hide canvas",

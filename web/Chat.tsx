@@ -52,7 +52,7 @@ import { ConfirmButton } from "./ConfirmButton.tsx";
 import { useComposerHeightIn } from "./composer-height.ts";
 import { ConversationTitle } from "./ConversationTitle.tsx";
 import { linesCutShort, useCutShort } from "./cut-short.tsx";
-import { FavouriteStar } from "./FavouriteStar.tsx";
+import { favouriteLabel, FavouriteStar, setFavourite } from "./FavouriteStar.tsx";
 import { lineDiff } from "./diff.ts";
 import { CodeText } from "./CodeText.tsx";
 import { rowWordChanges } from "./word-diff.ts";
@@ -89,7 +89,7 @@ import { delegatedGroups, drawnAsGroup, isFinishedDelegation, needsClearFinished
 import { hints, statusHints } from "./hints.ts";
 import { formatNumber, locale, t } from "./i18n/index.ts";
 import { useMentionMenu } from "./MentionMenu.tsx";
-import { useClosing } from "./BarMenu.tsx";
+import { BarMenu, useClosing, type BarMenuEntry } from "./BarMenu.tsx";
 import { EmojiPicker } from "./EmojiPicker.tsx";
 import { useEmojiShortcodeMenu } from "./EmojiShortcodeMenu.tsx";
 import { LineIcon } from "./LineIcon.tsx";
@@ -179,7 +179,7 @@ import { statusDetailOf } from "./status-detail.ts";
 import { formatClockTime, formatDuration, formatFullTime } from "./timestamps.ts";
 import { useSpellCheck } from "./spell-check.ts";
 import { useTypingAidAttributes } from "./typing-aids.ts";
-import { FullscreenToggle, PaneGrip } from "./Workspace.tsx";
+import { FullscreenToggle, PaneGrip, usePaneFullscreen } from "./Workspace.tsx";
 import { LayoutToggles } from "./LayoutToggles.tsx";
 import { ConversationSettingsPopover, ConversationSettingsToggle, useConversationSettings } from "./ConversationSettings.tsx";
 import { HeldChangeCard } from "./Sandbox.tsx";
@@ -209,19 +209,10 @@ const mediaKindOfCommand = (name: string): MediaKind =>
 
 const STUDIO_MODE_OF_KIND: Record<MediaKind, MediaGenerationMode> = { image: "generate", video: "t2v", audio: "music", shape: "shape" };
 
-function HeaderIcon({ shape }: { shape: "find" | "fork" | "clock" | "chat" }) {
+function HeaderIcon({ shape }: { shape: "find" | "clock" }) {
   const paths = {
     find: <path d="M7 2.5a4.5 4.5 0 1 1 0 9a4.5 4.5 0 0 1 0-9ZM10.3 10.3L13.5 13.5" />,
-    fork: (
-      <>
-        <circle cx="5" cy="3.5" r="1.5" />
-        <circle cx="11" cy="3.5" r="1.5" />
-        <circle cx="5" cy="12.5" r="1.5" />
-        <path d="M5 5v6M11 5v1.5a2.5 2.5 0 0 1-2.5 2.5H7a2 2 0 0 0-2 2" />
-      </>
-    ),
     clock: <path d="M8 2.25a5.75 5.75 0 1 1 0 11.5a5.75 5.75 0 0 1 0-11.5ZM8 5v3.25l2.25 1.5" />,
-    chat: <path d="M3.25 3h9.5c.7 0 1.25.55 1.25 1.25v5.5c0 .7-.55 1.25-1.25 1.25H7.5L4.5 13.5V11H3.25C2.55 11 2 10.45 2 9.75v-5.5C2 3.55 2.55 3 3.25 3Z" />,
   };
   return (
     <svg viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
@@ -271,6 +262,17 @@ function ChatHeader({
 }) {
   const statusDetail = statusDetailOf(conversation, sandbox.setup);
   const settings = useConversationSettings();
+  const fullscreen = usePaneFullscreen("conversation");
+  const paneWords = t.shell.panes;
+  const moreEntries: BarMenuEntry[] = [
+    ...(onSideChat ? [{ label: t.sideChat.headerButton, hint: hints.sideChatToggle, shortcut: shortcutKeys().sideChat, checked: sideChatShown, onChoose: onSideChat }] : []),
+    { label: words.header.fork, hint: hints.fork, disabled: !forkable, onChoose: () => onFork() },
+    { label: t.reminders.headerButton, hint: t.reminders.headerHint, shortcut: shortcutKeys().remind, onChoose: onRemind },
+    ...(conversation.favourite ? [] : [{ label: favouriteLabel(conversation), hint: hints.addFavourite, onChoose: () => setFavourite(conversation.id, true) }]),
+    ...(fullscreen && !fullscreen.isFullscreen
+      ? [{ label: paneWords.fullscreen(paneWords.names.conversation), hint: hints.paneFullscreen, separatorBefore: true, onChoose: () => fullscreen.setFullscreen(true) }]
+      : []),
+  ];
   return (
     <header className="chat-header" data-pane-bar>
       <div className="title-row">
@@ -280,7 +282,7 @@ function ChatHeader({
           <h2>
             <ConversationTitle conversation={conversation} startEditingOn="click" className="conversation-name" />
           </h2>
-          <FavouriteStar conversation={conversation} />
+          {conversation.favourite && <FavouriteStar conversation={conversation} />}
           <span className={`badge status-${conversation.status}`} data-hint={statusHints[conversation.status]}>
             {words.status[conversation.status]}
           </span>
@@ -311,33 +313,27 @@ function ChatHeader({
             <button type="button" className="icon header-icon find-trigger" aria-label={words.header.find} data-hint={hints.find} data-shortcut={shortcutKeys().find} onClick={onFind}>
               <HeaderIcon shape="find" />
             </button>
-            {onSideChat && (
+            {isPending(conversation.reminder) && (
               <button
                 type="button"
-                className={`icon header-icon side-chat-toggle ${sideChatShown ? "set" : ""}`}
-                aria-label={t.sideChat.headerButton}
-                aria-pressed={sideChatShown}
-                data-hint={hints.sideChatToggle}
-                data-shortcut={shortcutKeys().sideChat}
-                onClick={onSideChat}
+                className="icon header-icon remind-conversation set"
+                aria-label={t.reminders.headerButton}
+                data-hint={t.reminders.headerHint}
+                data-shortcut={shortcutKeys().remind}
+                onClick={onRemind}
               >
-                <HeaderIcon shape="chat" />
+                <HeaderIcon shape="clock" />
               </button>
             )}
-            <button type="button" className="icon header-icon fork-conversation" aria-label={words.header.fork} data-hint={hints.fork} disabled={!forkable} onClick={() => onFork()}>
-              <HeaderIcon shape="fork" />
-            </button>
-            <button
-              type="button"
-              className={`icon header-icon remind-conversation ${isPending(conversation.reminder) ? "set" : ""}`}
-              aria-label={t.reminders.headerButton}
-              data-hint={t.reminders.headerHint}
-              data-shortcut={shortcutKeys().remind}
-              onClick={onRemind}
-            >
-              <HeaderIcon shape="clock" />
-            </button>
-            <FullscreenToggle pane="conversation" />
+            {fullscreen?.isFullscreen && <FullscreenToggle pane="conversation" />}
+            <BarMenu
+              className="conversation-more"
+              label="⋯"
+              buttonName={words.header.more}
+              menuName={words.header.moreMenu}
+              hint={hints.conversationMore}
+              entries={moreEntries}
+            />
           </span>
         </div>
       </div>

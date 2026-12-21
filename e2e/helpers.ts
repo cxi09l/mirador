@@ -492,6 +492,22 @@ export async function answerCanvasQuestion(page: Page, label: string) {
   await ask.getByRole("button", { name: "Submit" }).click();
 }
 
+const chatHeaderMore = (page: Page) => page.locator(".chat-header:visible").getByRole("button", { name: "More", exact: true });
+export const conversationMoreMenu = (page: Page) => page.getByRole("menu", { name: "More of the conversation bar" });
+
+/** Opens the conversation bar's More menu, unless it is open already. */
+export async function openConversationMore(page: Page) {
+  const menu = conversationMoreMenu(page);
+  if (!(await menu.isVisible())) await chatHeaderMore(page).click();
+  await expect(menu).toBeVisible();
+  return menu;
+}
+
+export async function chooseFromConversationMore(page: Page, entry: string) {
+  const menu = await openConversationMore(page);
+  await menu.getByRole("menuitem", { name: entry, exact: true }).or(menu.getByRole("menuitemcheckbox", { name: entry, exact: true })).click();
+}
+
 export const canvasMoreMenu = (page: Page) => page.getByRole("menu", { name: "More of the canvas bar" });
 
 /** The ⋯ menu's find entry as it reads, with its keys at the end. */

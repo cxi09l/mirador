@@ -1,7 +1,7 @@
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, test, type FrameLocator, type Locator, type Page } from "@playwright/test";
-import { addWorkspace, callCanvasTool, createProfile, sendMessage, signIn, untilFramePainted } from "./helpers.ts";
+import { addWorkspace, callCanvasTool, canvasMoreMenu, createProfile, openCanvasMore, sendMessage, signIn, untilFramePainted } from "./helpers.ts";
 import { TestHost, writeBunProgram } from "./test-host.ts";
 
 const host = new TestHost({ fakePrograms: true });
@@ -269,6 +269,10 @@ test("the user selects text or points at an element on a page the agent showed, 
   await test.step("Esc leaves point mode and Cancel sends nothing; the page's own clicks work again", async () => {
     await pointToggle(page).click();
     await expect(pointToggle(page)).toHaveAttribute("aria-pressed", "true");
+    await openCanvasMore(page);
+    await page.keyboard.press("Escape");
+    await expect(canvasMoreMenu(page)).toHaveCount(0);
+    await expect(pointToggle(page), "Esc closed only the menu").toHaveAttribute("aria-pressed", "true");
     await page.keyboard.press("Escape");
     await expect(pointToggle(page)).toHaveAttribute("aria-pressed", "false");
     await shown.locator("#save").click();

@@ -24,6 +24,8 @@ export const chat: Messages["chat"] = {
     inTerminal: (activity) => `en una terminal · ${activity}`,
     find: "Buscar",
     fork: "Fork",
+    more: "Más",
+    moreMenu: "Más opciones de la barra de la conversación",
     forkedFrom: "Fork de",
     showCanvas: "Mostrar lienzo",
     hideCanvas: "Ocultar lienzo",

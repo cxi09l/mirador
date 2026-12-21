@@ -21,6 +21,8 @@ export const chat: Messages["chat"] = {
     inTerminal: (activity) => `terminálban · ${activity}`,
     find: "Keresés",
     fork: "Elágaztatás",
+    more: "Továbbiak",
+    moreMenu: "A beszélgetéssáv további gombjai",
     forkedFrom: "Elágaztatva ebből:",
     showCanvas: "Vászon mutatása",
     hideCanvas: "Vászon elrejtése",

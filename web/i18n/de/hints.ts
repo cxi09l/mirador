@@ -194,6 +194,7 @@ export const hints: Messages["hints"] = {
     "Subagenten, die der Agent gestartet hat und die noch arbeiten, auch über dem Nachrichtenfeld aufgelistet; klicke, um den ersten zu öffnen. Einer, der im Hintergrund gestartet wurde, zählt, bis die Runde endet, die ihn gestartet hat, weil vorher nichts meldet, wann er fertig war.",
   find: "Sucht Text überall in dieser Unterhaltung: in früheren Einträgen, die noch nicht geladen sind, und in eingeklappten Karten, die sich dort aufklappen, wo er gefunden wird.",
   findInRoom: "Sucht Text überall in diesem Raum, auch in seinen Threads, die sich dort öffnen, wo er gefunden wird.",
+  conversationMore: "Frag in einem Nebenchat zu dieser Unterhaltung, forke sie, lass dich später an sie erinnern oder lass sie den ganzen Platz einnehmen.",
   fork: "Kopiert diese Unterhaltung in eine neue mit demselben Profil und lässt diese, wie sie ist. Eine Runde, die hier läuft, geht weiter; die Kopie enthält, was der Agent bisher davon gespeichert hat. Möglich, sobald der Agent hier an einer Nachricht gearbeitet hat.",
   forkThroughTurn: "Kopiert diese Unterhaltung bis zu dieser Runde samt Antwort in eine neue mit demselben Profil, mit dem, was der Canvas bis dahin zeigte, und lässt diese, wie sie ist. Die Kopie arbeitet mit denselben Dateien, so wie sie jetzt sind.",
   forkFromSummary:

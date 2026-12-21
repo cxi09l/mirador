@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type RefObject } from "react";
+import { Fragment, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent, type RefObject } from "react";
 
 const POPOVER_GAP = 6;
 const WINDOW_EDGE = 8;
@@ -121,9 +121,18 @@ export interface BarMenuEntry {
   separatorBefore?: boolean;
   /** The keys that do the same, shown at the entry's end. */
   shortcut?: string;
+  hint?: string;
 }
 
-/** A button in a pane's bar that opens a menu under it. */
+/** Which entry each key goes to from the one focused; past either end it goes round. */
+const entryReachedBy: Record<string, (focused: number, count: number) => number> = {
+  ArrowDown: (focused, count) => (focused + 1) % count,
+  ArrowUp: (focused, count) => (focused <= 0 ? count : focused) - 1,
+  Home: () => 0,
+  End: (_, count) => count - 1,
+};
+
+/** A button in a pane's bar that opens a menu under it. The first entry takes the focus, the arrow keys move it, and Escape gives it back to the button. */
 export function BarMenu({
   className,
   label,
@@ -161,12 +170,29 @@ export function BarMenu({
   useEffect(() => {
     if (folded) setPlacement(null);
   }, [folded]);
-  const choose = (entry: BarMenuEntry) => {
+  const entryButtons = () => [...(menu.current?.querySelectorAll<HTMLButtonElement>("button:not(:disabled)") ?? [])];
+  useEffect(() => {
+    if (open) entryButtons()[0]?.focus();
+  }, [open]);
+  const close = () => {
     setPlacement(null);
+    button.current?.focus();
+  };
+  const choose = (entry: BarMenuEntry) => {
+    close();
     entry.onChoose(button.current!);
   };
+  const onKeyDown = (event: ReactKeyboardEvent) => {
+    if (!open) return;
+    const reached = entryReachedBy[event.key];
+    if (!reached && event.key !== "Escape") return;
+    event.preventDefault();
+    if (!reached) return close();
+    const buttons = entryButtons();
+    buttons[reached(buttons.indexOf(document.activeElement as HTMLButtonElement), buttons.length)]?.focus();
+  };
   return (
-    <div className={`bar-menu ${className}`} data-folded={folded ? "" : undefined} ref={root}>
+    <div className={`bar-menu ${className}`} data-folded={folded ? "" : undefined} ref={root} onKeyDown={onKeyDown}>
       <button
         ref={button}
         type="button"
@@ -190,6 +216,7 @@ export function BarMenu({
                   type="button"
                   role={entry.checked === undefined ? "menuitem" : "menuitemcheckbox"}
                   aria-checked={entry.checked}
+                  data-hint={entry.hint}
                   disabled={entry.disabled}
                   onClick={() => choose(entry)}
                 >

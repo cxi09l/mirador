@@ -2,7 +2,7 @@ import { execFileSync } from "node:child_process";
 import { existsSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { expect, test, type Page } from "@playwright/test";
-import { addWorkspace, createProfile, pasteImage, reloadFromRestartedHost, signIn, startConversation, waitForTurnToEnd } from "./helpers.ts";
+import { addWorkspace, chooseFromConversationMore, createProfile, pasteImage, reloadFromRestartedHost, signIn, startConversation, waitForTurnToEnd } from "./helpers.ts";
 import { ScriptedModel, scriptedOpencodeEnvironment } from "./scripted-model.ts";
 import { TestHost } from "./test-host.ts";
 
@@ -134,7 +134,7 @@ test("a side chat keeps an image whose upload finishes while closed, and shows i
   await page.locator(".workspace li").first().click();
   const mainId = await startScriptedConversation(page);
 
-  await page.locator(".chat-column:visible").getByRole("button", { name: "Side chat", exact: true }).click();
+  await chooseFromConversationMore(page, "Side chat");
   const sideChat = page.locator("aside.side-chat");
   await sideChat.locator("textarea").fill("quick side check");
   await sideChat.locator("textarea").press("Enter");

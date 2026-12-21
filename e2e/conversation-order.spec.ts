@@ -1,6 +1,6 @@
 import { mkdirSync } from "node:fs";
 import { expect, test, type Locator, type Page } from "@playwright/test";
-import { addWorkspace, dragOnto, reloadFromRestartedHost, sendMessage, signIn, startConversation, waitForTurnToEnd, workspaceCard } from "./helpers.ts";
+import { addWorkspace, chooseFromConversationMore, dragOnto, reloadFromRestartedHost, sendMessage, signIn, startConversation, waitForTurnToEnd, workspaceCard } from "./helpers.ts";
 import { TestHost } from "./test-host.ts";
 
 const host = new TestHost();
@@ -137,7 +137,7 @@ test("conversations order themselves by what the menu says, with favourites on t
     await star(rowOf(page, first), "Remove from favourites");
     await expect.poll(() => listedIds(page)).toEqual([second, third, first]);
     await rowOf(page, third).click();
-    await page.locator(".chat-header:visible").getByRole("button", { name: "Add to favourites" }).click();
+    await chooseFromConversationMore(page, "Add to favourites");
     await expect.poll(async () => (await listedIds(page))[0]).toEqual(third);
     await rowOf(page, second).click({ button: "right" });
     await page.getByRole("menuitem", { name: "Add to favourites" }).click();

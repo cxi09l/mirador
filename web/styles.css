@@ -2947,9 +2947,19 @@ label.plugin-switch:has(input:disabled),
   margin-left: -6px;
 }
 
+.conversation-more .bar-menu-toggle {
+  padding: 0 6px;
+  border-color: transparent;
+  background: none;
+}
+
+.conversation-more .bar-menu-toggle.on {
+  background: var(--panel-2);
+}
+
 /* The title is what tells conversations apart, so the settings give up their room first. */
 .header-actions > button.conversation-settings-toggle {
-  flex-shrink: 4;
+  flex-shrink: 1000;
 }
 
 @container (max-width: 300px) {
@@ -3024,7 +3034,6 @@ button.conversation-settings-toggle.on {
   }
 
   /* A bar this narrow keeps its room for the title; a favourite still shows its star in the sidebar. */
-  button.icon.favourite-star,
   button.icon.favourite-star.on {
     display: none;
   }
@@ -13856,10 +13865,6 @@ button.link.more-rows {
   justify-content: flex-end;
 }
 
-.chat-header .side-chat-toggle.set {
-  color: var(--accent);
-}
-
 /* Rooms */
 
 .sidebar-scroll > .rooms,
@@ -17870,13 +17875,6 @@ input[type="checkbox"][role="switch"]:not(:has(+ .plugin-switch-track)):disabled
   font-family: var(--mono);
   font-size: calc(11.5px * var(--font-scale));
   word-break: break-all;
-}
-
-/* A bar this narrow keeps its room for the title; ⌥B, /btw and selected text still open a side chat. */
-@container (max-width: 480px) {
-  .chat-header button.icon.side-chat-toggle {
-    display: none;
-  }
 }
 
 .selection-actions {

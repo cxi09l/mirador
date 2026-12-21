@@ -1404,7 +1404,7 @@ export function CanvasPanel({
     })),
   ];
   const closeOnEscape = (event: KeyboardEvent<HTMLElement>) => {
-    if (event.key !== "Escape") return;
+    if (event.key !== "Escape" || event.defaultPrevented) return;
     if (historyOpen) setHistoryOpen(false);
     else if (pageMarks.listOpen) pageMarks.toggleList();
     else if (pageMarks.pointing) pageMarks.point(false);
