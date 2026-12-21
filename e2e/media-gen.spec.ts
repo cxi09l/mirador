@@ -1061,6 +1061,7 @@ test.describe.serial("Media generation workflows", () => {
     await popout.goto(`${host.origin}/#/media`);
     const popoutStudio = popout.locator(".media-window .media-studio");
     await expect(popoutStudio).toBeVisible();
+    await expect(popout.locator(".media-window-title img.plugin-icon")).toBeVisible();
     await expect(popoutStudio.locator(".media-studio-gallery .media-studio-tile")).toHaveCount(remainingCount);
     await popout.close();
 
@@ -1375,8 +1376,10 @@ test.describe.serial("Media generation workflows", () => {
     await page.reload();
     const mainTool = page.locator('[data-tool-builtin="media-studio"]');
     await expect(mainTool).toBeVisible();
+    await expect(mainTool.locator("img.plugin-icon")).toHaveCSS("width", "20px");
     await mainTool.click();
     await expect(page.locator(".media-studio-main-pane .media-studio")).toBeVisible();
+    await expect(page.locator(".media-studio-main-pane .tool-pane-heading img.plugin-icon")).toBeVisible();
 
     const conversationRow = page.locator(`li[data-reorder-id="${freshConversationId}"]:visible`).first();
     await expect(conversationRow).toBeVisible();

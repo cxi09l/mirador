@@ -4,6 +4,7 @@ import { useDragToReorder } from "./drag-to-reorder.ts";
 import { t } from "./i18n/index.ts";
 import { openMediaWindow, openPluginWindow, useCanOpenItemWindows } from "./item-window.ts";
 import { looksOfPlugins } from "./plugin-settings.ts";
+import { MediaStudioIcon } from "./MediaStudioIcon.tsx";
 import { PluginIcon } from "./PluginIcon.tsx";
 import type { AppAction } from "./state.ts";
 import { moveTool, orderedTools, setToolHidden, setToolsFolded, showAllTools, useToolsPrefs } from "./tools-sidebar.ts";
@@ -116,7 +117,7 @@ export function ToolsSection({
               onClick={onOpenMediaStudio}
               onKeyDown={openRowOnKey(onOpenMediaStudio)}
             >
-              <span className="tool-row-icon media-studio-tool-icon" aria-hidden="true">✦</span>
+              <MediaStudioIcon />
               <span className="tool-row-title">{mediaTitle}</span>
               <span className="tool-row-actions">
                 {canPopOut && (

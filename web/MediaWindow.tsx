@@ -6,6 +6,7 @@ import { HintLayer } from "./Hint.tsx";
 import { t } from "./i18n/index.ts";
 import { followTitleInDesktopApp, showMediaWindowTitle } from "./item-window.ts";
 import { MediaStudio } from "./MediaStudio.tsx";
+import { MediaStudioIcon } from "./MediaStudioIcon.tsx";
 import { useConversationLayouts } from "./paneLayouts.ts";
 import { startingAfreshOnDefaultBaseImage } from "./sandbox-starts-afresh.ts";
 import { SettingsDialog } from "./Settings.tsx";
@@ -33,7 +34,7 @@ export function MediaWindow() {
       <HostBanner status={status} state={state} />
       <header className="media-window-header">
         <span className="media-window-title">
-          <span aria-hidden="true">✦</span> {t.media.studio.title}
+          <MediaStudioIcon /> {t.media.studio.title}
         </span>
       </header>
       <div className="media-window-body">
