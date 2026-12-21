@@ -8,6 +8,11 @@ export const shell: Messages["shell"] = {
   close: "Cerrar",
   confirmLabel: (label) => `Confirmar: ${label}`,
   pageBroke: { title: "Algo salió mal en esta página", detail: "El error está en el registro del host.", reload: "Recargar" },
+  home: {
+    atWork: "En curso",
+    recent: "Recientes",
+    nothingWaits: "Nada te está esperando.",
+  },
   sidebar: {
     hideSidebar: "Ocultar la barra lateral",
     showSidebar: "Mostrar la barra lateral",

@@ -15,6 +15,11 @@ export const shell = {
   close: "Close",
   confirmLabel: (label: string) => `Confirm: ${label}`,
   pageBroke: { title: "Something went wrong on this page", detail: "Its error is in the host log.", reload: "Reload" },
+  home: {
+    atWork: "At work",
+    recent: "Recent",
+    nothingWaits: "Nothing waits for you.",
+  },
   sidebar: {
     hideSidebar: "Hide the sidebar",
     showSidebar: "Show the sidebar",

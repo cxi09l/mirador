@@ -6,6 +6,11 @@ export const shell: Messages["shell"] = {
   close: "Bezárás",
   confirmLabel: (label) => `Megerősítés: ${label}`,
   pageBroke: { title: "Hiba történt ezen az oldalon", detail: "A hiba a host naplójában van.", reload: "Újratöltés" },
+  home: {
+    atWork: "Folyamatban",
+    recent: "Legutóbbiak",
+    nothingWaits: "Semmi sem vár rád.",
+  },
   sidebar: {
     hideSidebar: "Oldalsáv elrejtése",
     showSidebar: "Oldalsáv megjelenítése",

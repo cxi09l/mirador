@@ -14,7 +14,7 @@ import { BarMenu, placeBoxNearAnchor, useClosing, type BarMenuEntry, type BoxRec
 import { ColorSwatches } from "./ColorSwatches.tsx";
 import { ConfirmButton } from "./ConfirmButton.tsx";
 import { ContextMenu, useClosingWhenFocusLeavesPage, type AnyMenuEntry, type ContextMenuEntry } from "./ContextMenu.tsx";
-import { broughtWaitingOnYou, roomsYourAgentsWaitIn } from "./brought-waiting.ts";
+import { roomsYourAgentsWaitIn } from "./brought-waiting.ts";
 import { invitedOf, RoomsSection } from "./RoomsSidebar.tsx";
 import { ToolsSection } from "./ToolsSidebar.tsx";
 import { LineIcon, type LineIconShape } from "./LineIcon.tsx";
@@ -38,8 +38,8 @@ import { launchLabel } from "./launch-label.ts";
 import {
   callerIdOf,
   conversationsIn,
+  conversationsWaitingForYou,
   delegatedInRoom,
-  delegatedInRooms,
   deletableAround,
   type Deletable,
   isUnderCaller,
@@ -277,7 +277,7 @@ function FooterButton({
   );
 }
 
-function WaitingPill({ waitingFor }: { waitingFor: WaitingFor }) {
+export function WaitingPill({ waitingFor }: { waitingFor: WaitingFor }) {
   const tone = waitingTones[waitingFor];
   return (
     <span className={`waiting-pill tone-${tone}`} data-hint={waitingHints[waitingFor]}>
@@ -301,13 +301,9 @@ const profileOf = (profiles: Profile[], { profileId }: Conversation) => profiles
 /** The workspaces the sidebar lists: never those made for agents you brought into rooms. */
 const workspacesListed = ({ workspaces }: AppState) => workspaces.filter(({ forBroughtAgents }) => !forBroughtAgents);
 
-/** Every conversation waiting for you, across the rooms, the workspaces and, where joined rooms show, the rooms you brought agents into; the stylesheet shows it only when chosen in Settings. */
+/** The stylesheet shows it only when chosen in Settings. */
 function WaitingList({ state, dispatch }: { state: AppState; dispatch: Dispatch<AppAction> }) {
-  const waiting = waitingByUrgency([
-    ...delegatedInRooms(state),
-    ...state.workspaces.flatMap((workspace) => conversationsIn(state, workspace.id)),
-    ...(state.broughtShownInRooms ? broughtWaitingOnYou(state) : []),
-  ]);
+  const waiting = conversationsWaitingForYou(state);
   if (waiting.length === 0) return null;
   const placeName = (conversation: Conversation) => {
     const roomName = roomNameOfDelegated(state, conversation);

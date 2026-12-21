@@ -834,6 +834,164 @@ body.resizing iframe {
   text-align: center;
 }
 
+.home {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow-y: auto;
+  container-type: inline-size;
+}
+
+.home-column {
+  width: 100%;
+  max-width: 640px;
+  margin: auto;
+  padding: 24px 16px 48px;
+}
+
+.home h2 {
+  margin: 0 0 4px;
+  font-size: calc(18px * var(--font-scale));
+  font-weight: 600;
+}
+
+.home-nothing-waits {
+  margin: 0;
+  color: var(--muted);
+}
+
+.home-section {
+  margin-top: 20px;
+}
+
+.home-section h3 {
+  margin: 0 0 6px;
+  padding: 0 8px;
+  color: var(--muted);
+  font-size: calc(12px * var(--font-scale));
+  font-weight: 500;
+}
+
+.home-section ul {
+  list-style: none;
+  margin: 0;
+  padding: 4px 6px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--panel);
+}
+
+.home-waiting ul {
+  border-color: color-mix(in srgb, var(--warn) 35%, var(--border));
+}
+
+.home-section li {
+  padding: 6px 8px;
+  border-radius: 6px;
+  cursor: pointer;
+}
+
+.home-section li:hover {
+  background: var(--row-hover);
+}
+
+.home-row-head {
+  display: flex;
+  align-items: flex-start;
+  gap: 9px;
+}
+
+.home-row-head > .dot {
+  margin-top: 5px;
+}
+
+.home-row-line,
+.home-row-facts {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px 9px;
+  min-width: 0;
+}
+
+.home-row-line {
+  flex: 1;
+  min-height: 18px;
+}
+
+button.home-row-title,
+button.home-row-title:hover:not(:disabled) {
+  flex: 1 1 10em;
+  padding: 0;
+  border: none;
+  background: none;
+  text-align: left;
+}
+
+button.home-row-title,
+.home-row-facts > * {
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.home-row-facts {
+  max-width: 100%;
+}
+
+.home-row-workspace,
+.home-row-when,
+.home .running-turn-progress {
+  color: var(--muted);
+  font-size: calc(12px * var(--font-scale));
+}
+
+.home-row-facts > .home-row-workspace {
+  max-width: min(12em, 100%);
+}
+
+.home-row-facts > .running-turn-progress {
+  max-width: min(22em, 100%);
+}
+
+.home-row-words,
+.home-row-answers {
+  margin: 4px 0 0;
+  padding-left: 17px;
+}
+
+.home-row-words {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  color: var(--muted);
+  line-height: 1.45;
+}
+
+.home-row-answers {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 6px;
+  cursor: default;
+}
+
+.home-row-answers button {
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+
+@container (max-width: 360px) {
+  .home-column {
+    padding-inline: 8px;
+  }
+}
+
 .page-broke {
   max-width: 520px;
   margin: 15vh auto 0;

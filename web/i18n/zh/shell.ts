@@ -6,6 +6,11 @@ export const shell: Messages["shell"] = {
   close: "关闭",
   confirmLabel: (label) => `确认：${label}`,
   pageBroke: { title: "此页面出错了", detail: "错误已记录在 host 日志中。", reload: "重新加载" },
+  home: {
+    atWork: "进行中",
+    recent: "最近",
+    nothingWaits: "没有需要你处理的内容。",
+  },
   sidebar: {
     hideSidebar: "隐藏侧边栏",
     showSidebar: "显示侧边栏",

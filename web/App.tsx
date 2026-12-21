@@ -53,6 +53,7 @@ import { readHiddenTools, setToolHidden, showAllTools } from "./tools-sidebar.ts
 import { NewerVersionBanner } from "./NewerVersion.tsx";
 import { PluginsUpdatedBanner } from "./PluginsUpdated.tsx";
 import { HintLayer } from "./Hint.tsx";
+import { Home } from "./Home.tsx";
 import { noticesThrough } from "./notices.ts";
 import { SearchDialog } from "./Search.tsx";
 import { hints } from "./hints.ts";
@@ -1448,10 +1449,7 @@ export function App() {
               <div className="empty-state-bar" data-pane-bar>
                 <LayoutToggles />
               </div>
-              <div className="empty-state">
-                <h2>{t.shell.app.noConversation}</h2>
-                <p>{t.shell.app.noConversationHint}</p>
-              </div>
+              <Home state={state} dispatch={dispatch} />
             </>
           ))}
       </LayoutToggleState.Provider>
