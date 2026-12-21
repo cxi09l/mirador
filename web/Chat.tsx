@@ -72,6 +72,7 @@ import { isLoginCommand, requestLogin, requestSandboxSignIn } from "./login-requ
 import { requestProgram } from "./program-request.ts";
 import { usePluginCommands } from "./plugin-commands.tsx";
 import { AskToRevert, UndoButton } from "./Revert.tsx";
+import { RunningTurnProgress } from "./RunningTurn.tsx";
 import { HighlightedText, MarkdownText, SlackMessageText } from "./Markdown.tsx";
 import { enterSends, FormattedBox } from "./FormattedBox.tsx";
 import { useMessageBox } from "./message-box.ts";
@@ -3290,7 +3291,12 @@ export function ChatPanel({
                                 endsTurnBegunAt={endsOfTurns.get(block.key)}
                               />
                             ))}
-                            {conversation.status === "running" && <div className="working">{words.timeline.working}</div>}
+                            {conversation.status === "running" && (
+                              <div className="working">
+                                {words.timeline.working}
+                                <RunningTurnProgress begunAt={conversation.turnBegunAt ?? turnStarts(timeline).at(-1)} activity={conversation.activity} />
+                              </div>
+                            )}
                             {side && <SendToMainChat parent={side.parent} timeline={timeline} busy={busy} />}
                           </div>
                           </TurnsReachedOfTimeline.Provider>

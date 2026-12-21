@@ -876,6 +876,8 @@ export interface Conversation {
   lastWords: string | null;
   /** What the agent does now, while a turn runs; kept in memory only. */
   activity: Activity | null;
+  /** When the turn running now began, messages that joined it since not counted; kept in memory only. */
+  turnBegunAt?: number;
   configOptions: SessionConfigOption[];
   /** Its place among its workspace's conversations in the sidebar. */
   position: number;

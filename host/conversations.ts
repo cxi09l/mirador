@@ -6882,7 +6882,13 @@ export class ConversationService {
       pendingRequest: this.pendingRequest(conversation.id),
       lastWords: this.lastWords.get(conversation.id) ?? null,
       activity: this.activity(conversation.id),
+      ...this.runningTurnTimes(conversation.id),
     };
+  }
+
+  private runningTurnTimes(conversationId: string): Pick<Conversation, "turnBegunAt"> {
+    const runtime = this.runtimes.get(conversationId);
+    return runtime?.running && runtime.turn && !runtime.turn.ended ? { turnBegunAt: runtime.turn.beganAt } : {};
   }
 
   private save(conversation: Conversation) {
