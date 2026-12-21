@@ -1339,7 +1339,7 @@ export function CanvasPanel({
         ...(inRoom ? [] : [{ label: words.bar.changes, checked: changesShown, disabled: changesShown && !somethingElseShown, onChoose: () => toggleTab("changes") }]),
         ...(checklistCountText ? [{ label: checklistCountText, checked: checklistOpen, onChoose: () => toggleTab("checklist") }] : []),
         ...(shownFile ? [{ label: shownFile.name, checked: fileOpen, onChoose: () => toggleTab("file") }] : []),
-        ...(tabsThere.media ? [{ label: t.media.studio.canvasTab, checked: mediaOpen, onChoose: () => toggleTab("media") }] : []),
+        ...(tabsThere.media ? [{ label: t.media.studio.title, checked: mediaOpen, onChoose: () => toggleTab("media") }] : []),
         ...apps.open.map(({ app, title }) => ({ label: title, checked: tab === appTab(app), onChoose: () => toggleTab(appTab(app)) })),
         ...workspaceTabs.map(({ plugin, title }) => ({ label: title, checked: tab === pluginTab(plugin), onChoose: () => toggleTab(pluginTab(plugin)) })),
         ...(checklistOpen && tabItem && canActOnPlugins ? [{ label: words.bar.dismiss, onChoose: dismissChecklist }] : []),
@@ -1502,7 +1502,7 @@ export function CanvasPanel({
         )}
         {tabsThere.media && (
           <button type="button" className={`app-toggle media-toggle ${mediaOpen ? "on" : ""}`} aria-pressed={mediaOpen} data-hint={hints.canvasMedia} onClick={() => toggleTab("media")}>
-            <span className={mediaOpen ? "canvas-title" : undefined}>{t.media.studio.canvasTab}</span>
+            <span className={mediaOpen ? "canvas-title" : undefined}>{t.media.studio.title}</span>
           </button>
         )}
         {apps.open.map(({ app, title, file }) => {

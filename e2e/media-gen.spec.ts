@@ -637,10 +637,10 @@ test.describe.serial("Media generation workflows", () => {
     await startConversation(page);
     conversationUrl = page.url();
 
-    // Canvas must NOT show the Media tab while unconfigured.
+    // Canvas must NOT show the Media Studio tab while unconfigured.
     const canvas = page.locator(".canvas-panel:visible");
     await expect(canvas).toBeVisible();
-    await expect(canvas.getByRole("button", { name: "Media", exact: true })).toHaveCount(0);
+    await expect(canvas.getByRole("button", { name: "Media Studio", exact: true })).toHaveCount(0);
 
     // Settings > Media shows provider Off and zero-context note.
     const settings = await openSettings(page, "Media");
@@ -708,7 +708,7 @@ test.describe.serial("Media generation workflows", () => {
 
     // Open Media Studio via the Canvas Media tab.
     const canvas = page.locator(".canvas-panel:visible");
-    const mediaTab = canvas.getByRole("button", { name: "Media", exact: true });
+    const mediaTab = canvas.getByRole("button", { name: "Media Studio", exact: true });
     await expect(mediaTab).toBeVisible();
     await mediaTab.click();
 
@@ -1127,7 +1127,7 @@ test.describe.serial("Media generation workflows", () => {
 
     // Open Media Studio tab and generate a Gemini image.
     const canvas = page.locator(".canvas-panel:visible");
-    await canvas.getByRole("button", { name: "Media", exact: true }).click();
+    await canvas.getByRole("button", { name: "Media Studio", exact: true }).click();
     const studio = canvas.locator(".media-studio");
     await expect(studio).toBeVisible();
 
@@ -1215,7 +1215,7 @@ test.describe.serial("Media generation workflows", () => {
     await settings.getByRole("button", { name: "Close" }).click();
 
     const canvas = page.locator(".canvas-panel:visible");
-    const mediaTab = canvas.getByRole("button", { name: "Media", exact: true });
+    const mediaTab = canvas.getByRole("button", { name: "Media Studio", exact: true });
     await expect(mediaTab).toBeVisible();
     const studio = canvas.locator(".media-studio");
     if (!(await studio.isVisible().catch(() => false))) await mediaTab.click();
@@ -1254,7 +1254,7 @@ test.describe.serial("Media generation workflows", () => {
     await page.goto(conversationUrl);
 
     const videoOnlyCanvas = page.locator(".canvas-panel:visible");
-    const videoOnlyMediaTab = videoOnlyCanvas.getByRole("button", { name: "Media", exact: true });
+    const videoOnlyMediaTab = videoOnlyCanvas.getByRole("button", { name: "Media Studio", exact: true });
     await expect(videoOnlyMediaTab).toBeVisible();
     const videoOnlyStudio = videoOnlyCanvas.locator(".media-studio");
     if (!(await videoOnlyStudio.isVisible().catch(() => false))) await videoOnlyMediaTab.click();
@@ -1325,7 +1325,7 @@ test.describe.serial("Media generation workflows", () => {
     await expect(canvasMedia.getByRole("button", { name: "Animate to video", exact: true })).toHaveCount(1);
 
     const canvas = page.locator(".canvas-panel:visible");
-    const mediaTab = canvas.getByRole("button", { name: "Media", exact: true });
+    const mediaTab = canvas.getByRole("button", { name: "Media Studio", exact: true });
     await expect(mediaTab).toBeVisible();
     const studio = canvas.locator(".media-studio");
     if (!(await studio.isVisible().catch(() => false))) await mediaTab.click();
@@ -1412,7 +1412,7 @@ test.describe.serial("Media generation workflows", () => {
     await settings.getByRole("button", { name: "Close" }).click();
 
     const canvas = page.locator(".canvas-panel:visible");
-    const mediaTab = canvas.getByRole("button", { name: "Media", exact: true });
+    const mediaTab = canvas.getByRole("button", { name: "Media Studio", exact: true });
     await expect(mediaTab).toBeVisible();
     const studio = canvas.locator(".media-studio");
     if (!(await studio.isVisible().catch(() => false))) await mediaTab.click();
@@ -1470,7 +1470,7 @@ test.describe.serial("Media generation workflows", () => {
     await signIn(page, host);
     await page.goto(conversationUrl);
     const canvas = page.locator(".canvas-panel:visible");
-    const mediaTab = canvas.getByRole("button", { name: "Media", exact: true });
+    const mediaTab = canvas.getByRole("button", { name: "Media Studio", exact: true });
     await expect(mediaTab).toBeVisible();
 
     const composer = page.locator(".composer:visible textarea");
@@ -1538,7 +1538,7 @@ test.describe.serial("Media generation workflows", () => {
     await settings.getByRole("button", { name: "Close" }).click();
 
     const canvas = page.locator(".canvas-panel:visible");
-    const mediaTab = canvas.getByRole("button", { name: "Media", exact: true });
+    const mediaTab = canvas.getByRole("button", { name: "Media Studio", exact: true });
     const studio = canvas.locator(".media-studio");
     if (!(await studio.isVisible().catch(() => false))) await mediaTab.click();
     await expect(studio).toBeVisible();
@@ -1628,7 +1628,7 @@ test.describe.serial("Media generation workflows", () => {
     await settings.getByRole("button", { name: "Close" }).click();
 
     const canvas = page.locator(".canvas-panel:visible");
-    const mediaTab = canvas.getByRole("button", { name: "Media", exact: true });
+    const mediaTab = canvas.getByRole("button", { name: "Media Studio", exact: true });
     const studio = canvas.locator(".media-studio");
     if (!(await studio.isVisible().catch(() => false))) await mediaTab.click();
     await expect(studio).toBeVisible();
@@ -1714,7 +1714,7 @@ test.describe.serial("Media generation workflows", () => {
     await settings.getByRole("button", { name: "Close" }).click();
 
     const canvas = page.locator(".canvas-panel:visible");
-    const mediaTab = canvas.getByRole("button", { name: "Media", exact: true });
+    const mediaTab = canvas.getByRole("button", { name: "Media Studio", exact: true });
     const studio = canvas.locator(".media-studio");
     if (!(await studio.isVisible().catch(() => false))) await mediaTab.click();
     await expect(studio).toBeVisible();
@@ -1924,7 +1924,7 @@ test.describe.serial("Media generation workflows", () => {
     await settings.getByRole("button", { name: "Close" }).click();
 
     const canvas = page.locator(".canvas-panel:visible");
-    const mediaTab = canvas.getByRole("button", { name: "Media", exact: true });
+    const mediaTab = canvas.getByRole("button", { name: "Media Studio", exact: true });
     const studio = canvas.locator(".media-studio");
     if (!(await studio.isVisible().catch(() => false))) await mediaTab.click();
     await expect(studio).toBeVisible();
@@ -2233,7 +2233,7 @@ test.describe.serial("Media generation workflows", () => {
     await settings.getByRole("button", { name: "Close" }).click();
 
     const canvas = page.locator(".canvas-panel:visible");
-    const mediaTab = canvas.getByRole("button", { name: "Media", exact: true });
+    const mediaTab = canvas.getByRole("button", { name: "Media Studio", exact: true });
     const studio = canvas.locator(".media-studio");
     if (!(await studio.isVisible().catch(() => false))) await mediaTab.click();
     await expect(studio).toBeVisible();
@@ -2396,7 +2396,7 @@ test.describe.serial("Media generation workflows", () => {
       await settings.getByRole("button", { name: "Close" }).click();
 
       const canvas = page.locator(".canvas-panel:visible");
-      const mediaTab = canvas.getByRole("button", { name: "Media", exact: true });
+      const mediaTab = canvas.getByRole("button", { name: "Media Studio", exact: true });
       const studio = canvas.locator(".media-studio");
       if (!(await studio.isVisible().catch(() => false))) await mediaTab.click();
       await expect(studio).toBeVisible();
