@@ -63,6 +63,18 @@ const VIDEO_EXT_PATTERN = /\.(mp4|webm|mov)$/i;
 const UPSCALE_VIDEO_EXT_PATTERN = /\.(mp4|mov)$/i;
 const AUDIO_EXT_PATTERN = /\.(wav|mp3|ogg|flac)$/i;
 
+const fitsShapeResolution = (typed: string, bounds: [number, number] | undefined) => {
+  if (typed.trim() === "") return true;
+  const n = Number(typed);
+  return Number.isInteger(n) && n >= 2 && (bounds === undefined || (n >= bounds[0] && n <= bounds[1]));
+};
+const fitsShapeSteps = (typed: string, maxSteps: number | undefined) => {
+  if (typed.trim() === "") return true;
+  const n = Number(typed);
+  return Number.isInteger(n) && n >= 2 && (maxSteps === undefined || n <= maxSteps);
+};
+const exceedsSeconds = (typed: string, maxSeconds: number) => typed.trim() !== "" && Number.isFinite(Number(typed)) && Number(typed) > maxSeconds;
+
 const IMAGE_SIZE_PRESETS = ["1024x1024", "1344x768", "768x1344", "1536x1024", "1024x1536"] as const;
 const ASPECT_RATIO_PRESETS = ["1:1", "16:9", "9:16", "4:3", "3:4"] as const;
 const VIDEO_SIZE_PRESETS = ["16:9", "9:16", "1:1", "1280x704", "1344x768"] as const;
@@ -1793,11 +1805,11 @@ export function MediaStudio({
 
   useEffect(() => {
     if (kind !== "audio" || audioMaxSeconds === undefined) return;
-    if (duration.trim() !== "" && Number.isFinite(Number(duration)) && Number(duration) > audioMaxSeconds) {
+    if (exceedsSeconds(duration, audioMaxSeconds)) {
       setDuration("");
       setCustomDurationMode(false);
     }
-  }, [kind, audioMaxSeconds, duration]);
+  }, [kind, audioMaxSeconds]);
 
   useEffect(() => {
     if (!isSpeechMode) return;
@@ -1873,23 +1885,10 @@ export function MediaStudio({
 
   useEffect(() => {
     if (!isShapeMode) return;
-    if (shapeFormats && shapeFormats.length > 0 && !shapeFormats.includes(shapeFormat)) {
-      setShapeFormat(shapeFormats[0]!);
-    }
-    if (octreeResolution.trim() !== "") {
-      const n = Number(octreeResolution);
-      const invalid =
-        !Number.isInteger(n) ||
-        n < 2 ||
-        (shapeResolutionBounds !== undefined && (n < shapeResolutionBounds[0] || n > shapeResolutionBounds[1]));
-      if (invalid) setOctreeResolution("");
-    }
-    if (steps.trim() !== "") {
-      const n = Number(steps);
-      const invalid = !Number.isInteger(n) || n < 2 || (shapeMaxSteps !== undefined && n > shapeMaxSteps);
-      if (invalid) setSteps("");
-    }
-  }, [isShapeMode, shapeFormats, shapeFormat, shapeResolutionBounds, octreeResolution, shapeMaxSteps, steps]);
+    setShapeFormat((chosen) => (shapeFormats && shapeFormats.length > 0 && !shapeFormats.includes(chosen) ? shapeFormats[0]! : chosen));
+    setOctreeResolution((typed) => (fitsShapeResolution(typed, shapeResolutionBounds) ? typed : ""));
+    setSteps((typed) => (fitsShapeSteps(typed, shapeMaxSteps) ? typed : ""));
+  }, [isShapeMode, shapeFormats, shapeResolutionBounds, shapeMaxSteps]);
 
   useEffect(() => {
     if (isUpscaleMode && creativity !== "" && !isValidCreativitySelection(creativity, activeModelObj?.capabilities.upscaleLevels)) {
@@ -2684,8 +2683,10 @@ export function MediaStudio({
       const nextRebalance = rebalanceSelectValue(gen.rebalance);
       setRebalance(isValidRebalanceSelection(nextRebalance, targetModelObj?.capabilities.imageRebalance) ? nextRebalance : "");
     } else if (sameKind && gen.kind === "audio") {
-      setDuration(typeof gen.seconds === "number" ? String(gen.seconds) : "");
-      setCustomDurationMode(typeof gen.seconds === "number" && !(SOUND_DURATION_PRESETS as readonly number[]).includes(gen.seconds));
+      const maxSeconds = targetModelObj?.capabilities.audioMaxSeconds ?? audioMaxSeconds;
+      const reusedSeconds = typeof gen.seconds === "number" && (maxSeconds === undefined || gen.seconds <= maxSeconds) ? gen.seconds : null;
+      setDuration(reusedSeconds !== null ? String(reusedSeconds) : "");
+      setCustomDurationMode(reusedSeconds !== null && !(SOUND_DURATION_PRESETS as readonly number[]).includes(reusedSeconds));
     } else if (sameKind) {
       const targetSize = gen.size ?? gen.aspectRatio ?? "";
       setSize(targetSize);

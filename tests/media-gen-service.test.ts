@@ -1130,6 +1130,98 @@ describe("MediaGenService generation & lifecycle", () => {
     expect(done.generation.state).toBe("ready");
   });
 
+  test("pollVideoJob fails a completed video whose download keeps failing instead of polling forever", async () => {
+    let downloadAttempts = 0;
+    const server = serve((req) => {
+      const url = new URL(req.url);
+      if (url.pathname === "/v1/videos" && req.method === "POST") {
+        return Response.json({ id: "vid_lost", status: "queued", progress: 0 });
+      }
+      if (url.pathname === "/v1/videos/vid_lost" && req.method === "GET") {
+        return Response.json({ id: "vid_lost", status: "completed", progress: 100 });
+      }
+      if (url.pathname === "/v1/videos/vid_lost/content") {
+        downloadAttempts += 1;
+        return Response.json({ error: "storage unavailable" }, { status: 503 });
+      }
+      return new Response("not found", { status: 404 });
+    });
+
+    const { service } = setupEnv({ pollIntervalMs: 10 });
+    service.saveSettings({
+      server: { provider: "openai", url: `http://127.0.0.1:${server.port}`, apiKey: "" },
+      videoServer: null,
+      defaultImageModel: "",
+      defaultVideoModel: "ltx-2.5",
+      defaultVideoUpscaleModel: "",
+      defaultImageUpscaleModel: "",
+      defaultMaskModel: "",
+      defaultAudioModel: "",
+      defaultSpeechModel: "",
+      defaultShapeModel: "",
+    });
+
+    const started = await service.startGeneration({ kind: "video", prompt: "never downloads" });
+    const done = await service.awaitGeneration(started.id, 5000);
+    expect(done.generation.state).toBe("failed");
+    expect(downloadAttempts).toBe(5);
+  });
+
+  test("/video with an image attached in chat animates it as the start frame", async () => {
+    const seenVideoFields: string[][] = [];
+    const server = serve(async (req) => {
+      const url = new URL(req.url);
+      if (url.pathname === "/v1/videos" && req.method === "POST") {
+        seenVideoFields.push([...(await req.formData()).keys()]);
+        return Response.json({ id: "vid_chat_img", status: "queued", progress: 0 });
+      }
+      if (url.pathname === "/v1/videos/vid_chat_img" && req.method === "GET") {
+        return Response.json({ id: "vid_chat_img", status: "completed", progress: 100 });
+      }
+      if (url.pathname === "/v1/videos/vid_chat_img/content") {
+        return new Response(MP4_BYTES, { headers: { "Content-Type": "video/mp4" } });
+      }
+      return new Response("not found", { status: 404 });
+    });
+
+    const { service, images, conversation } = setupEnv({ pollIntervalMs: 10 });
+    service.saveSettings({
+      server: { provider: "openai", url: `http://127.0.0.1:${server.port}`, apiKey: "" },
+      videoServer: null,
+      defaultImageModel: "",
+      defaultVideoModel: "ltx-2.5",
+      defaultVideoUpscaleModel: "",
+      defaultImageUpscaleModel: "",
+      defaultMaskModel: "",
+      defaultAudioModel: "",
+      defaultSpeechModel: "",
+      defaultShapeModel: "",
+    });
+    const chatImageId = await images.save(conversation.id, "image/png", PNG_BYTES.slice().buffer);
+
+    const started = await service.startGeneration({
+      kind: "video",
+      mode: "i2v",
+      prompt: "animate this",
+      referenceImageIds: [chatImageId],
+      conversationId: conversation.id,
+    });
+    expect((await service.awaitGeneration(started.id, 5000)).generation.state).toBe("ready");
+    expect(seenVideoFields[0]).toContain("input_reference");
+
+    const secondChatImageId = await images.save(conversation.id, "image/png", PNG_BYTES.slice().buffer);
+    await expect(
+      service.startGeneration({
+        kind: "video",
+        mode: "i2v",
+        prompt: "animate both",
+        referenceImageIds: [chatImageId, secondChatImageId],
+        conversationId: conversation.id,
+      }),
+    ).rejects.toThrow("Image-to-video takes one starting image.");
+    expect(seenVideoFields).toHaveLength(1);
+  });
+
   test("cancel race right after video create cancels remote job instead of polling", async () => {
     let pollHits = 0;
     let deleteHits = 0;

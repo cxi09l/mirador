@@ -886,7 +886,7 @@ export class MediaGenService {
         (orderedImageRefs?.length ?? 0) > 0 ||
           (input.referenceMediaIds?.length ?? 0) > 0 ||
           (input.referenceUploadIds?.length ?? 0) > 0 ||
-          (input.referenceImageIds?.length ?? 0) > 0 ||
+          (!hasVideoKeyframe && (input.referenceImageIds?.length ?? 0) > 0) ||
           (!hasVideoKeyframe && (context.workspaceImagePaths?.length ?? 0) > 0),
       );
     const hasVideoRefVideos =
@@ -1103,6 +1103,10 @@ export class MediaGenService {
           ? "Image upscaling requires exactly one image."
           : "Subject masking requires exactly one image.",
       );
+    }
+
+    if (input.kind === "video" && !hasVideoRef2va && referenceImages.length > 1) {
+      throw new Error("Image-to-video takes one starting image.");
     }
 
     const maxImageRefImages = discoveredModel?.capabilities.imageMaxRefImages;
@@ -1675,7 +1679,6 @@ export class MediaGenService {
 
         try {
           const status = await getOpenAIShapeStatus(endpoint, current.remoteJobId, reqOpts);
-          consecutiveTransientErrors = 0;
           const latest = this.store.findMediaGeneration(id);
           if (!latest || latest.state === "cancelled" || this.stopped) return latest ?? current;
 
@@ -1685,6 +1688,7 @@ export class MediaGenService {
           if (status.status === "completed") {
             return await this.finishShape(latest, status.shape);
           }
+          consecutiveTransientErrors = 0;
           const progress =
             status.steps !== undefined && status.steps > 0 && status.stepsDone !== undefined
               ? Math.max(0, Math.min(100, Math.round((status.stepsDone / status.steps) * 100)))
@@ -2124,7 +2128,6 @@ export class MediaGenService {
         try {
           if (current.provider === "gemini") {
             const status = await getGeminiVideoJob(endpoint, current.remoteJobId, reqOpts);
-            consecutiveTransientErrors = 0;
             const latest = this.store.findMediaGeneration(id);
             if (!latest || latest.state === "cancelled" || this.stopped) return latest ?? current;
 
@@ -2135,12 +2138,12 @@ export class MediaGenService {
               const video = await downloadGeminiVideo(endpoint, status.downloadUri, status.inlineVideoBase64, reqOpts);
               return await this.finishVideo(latest, video, null);
             }
+            consecutiveTransientErrors = 0;
             if (status.progress !== null && status.progress !== latest.progress) {
               this.persistAndBroadcast({ ...latest, state: "generating", progress: status.progress });
             }
           } else {
             const job = await getOpenAIVideoJob(endpoint, current.remoteJobId, reqOpts);
-            consecutiveTransientErrors = 0;
             const latest = this.store.findMediaGeneration(id);
             if (!latest || latest.state === "cancelled" || this.stopped) return latest ?? current;
 
@@ -2163,6 +2166,7 @@ export class MediaGenService {
               const downloaded = await downloadOpenAIVideo(endpoint, current.remoteJobId, reqOpts);
               return await this.finishVideo(this.store.findMediaGeneration(id) ?? latest, downloaded.video, downloaded.thumbnail);
             }
+            consecutiveTransientErrors = 0;
             const progressChanged = job.progress !== null && job.progress !== latest.progress;
             const sizeChanged = reportedSize !== undefined && reportedSize !== latest.resultSize;
             if (progressChanged || sizeChanged) {

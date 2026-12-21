@@ -221,13 +221,15 @@ export function MediaGenSettings({
   const [lastVideoProvider, setLastVideoProvider] = useState<MediaProviderKind>(settings.videoServer?.provider ?? "gemini");
 
   const dirty = JSON.stringify(draft) !== savedJson;
+  const draftStartedFrom = useRef(savedJson);
 
   useEffect(() => {
-    if (!dirty) {
-      setDraft(JSON.parse(savedJson) as Settings);
-      setSeparateVideoEnabled(settings.videoServer !== null);
-      if (settings.videoServer) setLastVideoProvider(settings.videoServer.provider);
-    }
+    const untouched = JSON.stringify(draft) === draftStartedFrom.current;
+    draftStartedFrom.current = savedJson;
+    if (!untouched) return;
+    setDraft(JSON.parse(savedJson) as Settings);
+    setSeparateVideoEnabled(settings.videoServer !== null);
+    if (settings.videoServer) setLastVideoProvider(settings.videoServer.provider);
   }, [savedJson]);
 
   useEffect(() => {

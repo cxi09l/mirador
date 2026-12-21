@@ -217,6 +217,7 @@ const radianceServer = createServer(async (request, response) => {
             audio_kind: "music",
             audio_instructions: true,
             audio_instructions_required: true,
+            audio_max_seconds: 40,
           },
         },
         {
@@ -674,6 +675,11 @@ test.describe.serial("Media generation workflows", () => {
     await page.goto(conversationUrl);
     await expect(page.locator(".composer:visible textarea")).toBeVisible();
 
+    const otherWindow = await page.context().newPage();
+    await otherWindow.goto(conversationUrl);
+    const settingsElsewhere = await openSettings(otherWindow, "Media");
+    await expect(settingsElsewhere.locator("#media-primary-url")).toHaveCount(0);
+
     const settings = await openSettings(page, "Media");
     await settings.getByRole("radio", { name: /OpenAI-compatible/ }).click();
     await settings.locator("#media-primary-url").fill(serverOrigin(radianceServer));
@@ -705,6 +711,11 @@ test.describe.serial("Media generation workflows", () => {
     await expect(settings.getByRole("status")).toHaveText("Saved.");
     await settings.getByRole("button", { name: "Close" }).click();
     await expect(settings).toBeHidden();
+
+    // Settings left open untouched in another window take in what this one saved, so their Save can't write it back.
+    await expect(settingsElsewhere.locator("#media-primary-url")).toHaveValue(serverOrigin(radianceServer));
+    await expect(settingsElsewhere.getByRole("button", { name: "Save" })).toBeDisabled();
+    await otherWindow.close();
 
     // Open Media Studio via the Canvas Media tab.
     const canvas = page.locator(".canvas-panel:visible");
@@ -971,6 +982,20 @@ test.describe.serial("Media generation workflows", () => {
     await expect.poll(async () => (await stage.boundingBox())!.height).toBeGreaterThan(resizedStage.height + 60);
     expect(await page.evaluate(() => localStorage.getItem("mirador-media-stage-share"))).toBeNull();
 
+    // /video with an image attached in chat animates that image.
+    const videoFormsBefore = radianceVideoForms.length;
+    await canvasMedia.getByRole("button", { name: "Attach to chat", exact: true }).click();
+    await expect(composer).toHaveValue(/\[Image #\d+\]/);
+    const attachedImage = (await composer.inputValue()).trim();
+    await composer.fill(`/video slow pan over the ridge ${attachedImage}`);
+    await composer.press("Enter");
+    const animated = page.locator(".canvas-panel:visible .media-canvas-view", { hasText: "slow pan over the ridge" });
+    await expect(animated).toHaveAttribute("data-media-state", "ready", { timeout: 20_000 });
+    await expect(animated.locator("video")).toBeVisible();
+    expect(radianceVideoForms).toHaveLength(videoFormsBefore + 1);
+    expect(Object.values(radianceVideoForms.at(-1)!).some((value) => value.startsWith("[file:"))).toBe(true);
+    await expect(composer).toHaveValue("");
+
     // Submit bare /video -> opens Canvas Media Studio tab in Video mode.
     await composer.fill("/video");
     await composer.press("Enter");
@@ -978,6 +1003,14 @@ test.describe.serial("Media generation workflows", () => {
     await expect(studio).toBeVisible();
     await expect(studio.getByRole("tab", { name: "Text to video" })).toHaveAttribute("aria-selected", "true");
     await expect(page.locator(".timeline:visible .message.user")).toHaveCount(0);
+
+    // The tests after this one count the gallery's items.
+    const animatedTile = studio.locator(".media-studio-gallery .media-studio-tile[title^='slow pan over the ridge']");
+    await animatedTile.click();
+    const stageCard = studio.locator(".media-studio-stage-card");
+    await stageCard.getByRole("button", { name: "Delete", exact: true }).click();
+    await stageCard.getByRole("button", { name: "Delete?", exact: true }).click();
+    await expect(animatedTile).toHaveCount(0);
 
     errors.assertNone();
   });
@@ -2180,6 +2213,12 @@ test.describe.serial("Media generation workflows", () => {
     await musicDesc.fill("ambient electronic pad");
     await musicLyrics.fill("[verse]\nFloating lights");
     const musicDuration = studio.locator(".media-studio-params").getByLabel("Duration");
+    await musicDuration.selectOption({ label: "Custom…" });
+    const customDuration = studio.locator(".media-studio-param", { hasText: "Duration" }).locator("input[type=number]");
+    await customDuration.pressSequentially("120");
+    await expect(customDuration).toHaveValue("120");
+    await customDuration.press("Backspace");
+    await expect(customDuration).toHaveValue("12");
     await musicDuration.selectOption("30");
 
     await submodes.getByRole("tab", { name: "Speech", exact: true }).click();
@@ -2263,7 +2302,10 @@ test.describe.serial("Media generation workflows", () => {
     const stepsInput = studio.getByLabel("Steps");
     await modelSelect.selectOption("hunyuan3d-2");
     await formatSelect.selectOption("obj");
-    await resolutionInput.fill("256");
+    await resolutionInput.pressSequentially("256");
+    await expect(resolutionInput).toHaveValue("256");
+    await stepsInput.pressSequentially("15");
+    await expect(stepsInput).toHaveValue("15");
     await stepsInput.fill("30");
     await modelSelect.selectOption("hunyuan3d-2-lite");
     await expect(formatSelect).toHaveValue("stl");

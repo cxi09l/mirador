@@ -44,7 +44,11 @@ function disposeMaterialWithTextures(mat: import("three").Material, disposedText
 }
 
 /** Interactive Three.js 3D mesh viewer with dynamic addon loading, on-demand rendering, theme awareness, and graceful fallback. */
-export function Media3DViewer({ url, format, label, byteSize }: Media3DViewerProps) {
+export function Media3DViewer(props: Media3DViewerProps) {
+  return <MeshViewer key={`${props.format}:${props.url}`} {...props} />;
+}
+
+function MeshViewer({ url, format, label, byteSize }: Media3DViewerProps) {
   const words = t.media.viewer;
   const hostRef = useRef<HTMLDivElement>(null);
   const resetViewRef = useRef<(() => void) | null>(null);
