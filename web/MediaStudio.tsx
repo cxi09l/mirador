@@ -1151,6 +1151,7 @@ function StageViewer({
 
         {generation.state === "ready" && generation.kind === "video" && (
           <video
+            key={generation.id}
             ref={videoRef}
             className="media-canvas-video"
             controls
@@ -1161,7 +1162,7 @@ function StageViewer({
         )}
 
         {generation.state === "ready" && generation.kind === "audio" && (
-          <audio className="media-canvas-audio" controls preload="metadata" src={mediaUrl} />
+          <audio key={generation.id} className="media-canvas-audio" controls preload="metadata" src={mediaUrl} />
         )}
 
         {generation.state === "ready" && generation.kind === "shape" && (

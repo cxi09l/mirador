@@ -1,4 +1,4 @@
-import { expect, test, type Locator, type Page } from "@playwright/test";
+import { expect, test, type ElementHandle, type Locator, type Page } from "@playwright/test";
 import { existsSync, readFileSync } from "node:fs";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
@@ -634,6 +634,27 @@ test.afterAll(async () => {
   geminiServer.close();
 });
 
+const loopPlayback = (player: Locator) =>
+  player.evaluate((element) => {
+    const audio = element as HTMLAudioElement;
+    audio.loop = true;
+    return audio.play();
+  });
+
+const isPlaying = (player: ElementHandle<HTMLElement | SVGElement>) => player.evaluate((element) => !(element as HTMLAudioElement).paused);
+
+// Loading another src into a playing element pauses it without a pause event, and WebKit's own controls, out of a test's reach,
+// then keep their pause button. Only an element of its own starts each sound on the play button.
+async function expectSwitchToStartAFreshPlayer(player: Locator, switchSound: () => Promise<void>) {
+  await loopPlayback(player);
+  const played = (await player.elementHandle())!;
+  expect(await isPlaying(played)).toBe(true);
+  await switchSound();
+  await expect.poll(() => player.evaluate((element, before) => element !== before, played)).toBe(true);
+  await expect.poll(() => isPlaying(played)).toBe(false);
+  expect(await isPlaying((await player.elementHandle())!)).toBe(false);
+}
+
 test.describe.serial("Media generation workflows", () => {
   let conversationUrl = "";
 
@@ -1086,6 +1107,16 @@ test.describe.serial("Media generation workflows", () => {
     expect(songStageBox.height / songBox.height).toBeLessThan(0.25);
     expect(await song.locator(".media-canvas-lyrics").evaluate((el) => getComputedStyle(el).maxHeight)).toBe("none");
 
+    await composer.fill("/sound slow harp seconds=5\n[verse]\nMoon over the barn");
+    await composer.press("Enter");
+    const harp = page.locator(".canvas-panel:visible .media-canvas-view", { hasText: "slow harp" });
+    await expect(harp).toHaveAttribute("data-media-state", "ready", { timeout: 20_000 });
+    await expectSwitchToStartAFreshPlayer(page.locator(".canvas-panel:visible .media-canvas-view audio.media-canvas-audio"), async () => {
+      await page.locator(".canvas-panel:visible .history-toggle").click();
+      await page.locator(".canvas-panel:visible .canvas-history").getByRole("button", { name: "dreamy synth pop" }).click();
+      await expect(song).toBeVisible();
+    });
+
     await composer.fill("/sound");
     await composer.press("Enter");
     await expect(page.locator(".composer-problem:visible")).toHaveCount(0);
@@ -1113,10 +1144,16 @@ test.describe.serial("Media generation workflows", () => {
     expect(saved.readUInt32LE(40)).toBe(saved.length - 44);
 
     await studio.getByRole("button", { name: "Sounds", exact: true }).click();
-    await expect(studio.locator(".media-studio-gallery .media-studio-tile")).toHaveCount(2);
+    await expect(studio.locator(".media-studio-gallery .media-studio-tile")).toHaveCount(3);
 
-    for (const title of ["A calm lullaby", "dreamy synth pop"]) {
-      const tile = studio.locator(`.media-studio-gallery .media-studio-tile[title='${title}']`);
+    const tileOf = (title: string) => studio.locator(`.media-studio-gallery .media-studio-tile[title='${title}']`);
+    await expectSwitchToStartAFreshPlayer(stage.locator("audio.media-canvas-audio"), async () => {
+      await tileOf("slow harp").click();
+      await expect(stage.locator(".media-canvas-lyrics")).toHaveText("[verse]\nMoon over the barn");
+    });
+
+    for (const title of ["A calm lullaby", "slow harp", "dreamy synth pop"]) {
+      const tile = tileOf(title);
       await tile.click();
       await stage.getByRole("button", { name: "Delete", exact: true }).click();
       await stage.getByRole("button", { name: "Delete?", exact: true }).click();
