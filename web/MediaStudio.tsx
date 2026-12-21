@@ -3200,7 +3200,7 @@ export function MediaStudio({
                 className="media-studio-prompt"
                 rows={3}
                 value={prompt}
-                placeholder={words.promptPlaceholder[mode]}
+                placeholder={mode in words.promptPlaceholder ? words.promptPlaceholder[mode as keyof typeof words.promptPlaceholder] : ""}
                 onChange={(event) => {
                   setPrompt(event.target.value);
                   if (composerError) setComposerError(null);
