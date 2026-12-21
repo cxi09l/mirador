@@ -8194,7 +8194,8 @@ button.jump-to-latest svg {
   overflow-y: auto;
 }
 
-.palette li {
+.palette [role="option"],
+.palette li.none {
   display: flex;
   align-items: baseline;
   gap: 10px;
@@ -8203,12 +8204,16 @@ button.jump-to-latest svg {
   cursor: pointer;
 }
 
-.palette li.highlighted {
+.palette .highlighted {
   background: var(--accent-soft);
 }
 
-.palette li.action .entry-label {
+.palette .action .entry-label {
   color: var(--accent);
+}
+
+.palette .dot {
+  align-self: center;
 }
 
 .palette .entry-label {
@@ -8264,7 +8269,8 @@ button.jump-to-latest svg {
   overflow-y: auto;
 }
 
-.search-workspace {
+.search-workspace,
+.palette-heading {
   margin: 10px 8px 2px;
   color: var(--muted);
   font-size: calc(11px * var(--font-scale));

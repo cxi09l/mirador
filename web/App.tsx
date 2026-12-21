@@ -56,7 +56,7 @@ import { HintLayer } from "./Hint.tsx";
 import { noticesThrough } from "./notices.ts";
 import { SearchDialog } from "./Search.tsx";
 import { hints } from "./hints.ts";
-import { t } from "./i18n/index.ts";
+import { locale, t } from "./i18n/index.ts";
 import { canOpenItemWindows, openMediaWindow, openPluginWindow, useCanOpenItemWindows } from "./item-window.ts";
 import { MediaStudio, type MediaStudioIntent } from "./MediaStudio.tsx";
 import { MediaStudioIcon } from "./MediaStudioIcon.tsx";
@@ -68,7 +68,8 @@ import { forkOriginOf } from "./fork-origin.ts";
 import { requestOfTerminalPane, type TerminalPaneRequest } from "./terminal-pane-request.ts";
 import { stepThroughOwnMessages } from "./own-messages.ts";
 import { adjacentConversation, adjacentWorkspaceConversation, currentWorkspace, nextWaitingConversation, numberedConversation } from "./navigation.ts";
-import { Palette, ShortcutHelp, type PaletteEntry } from "./Palette.tsx";
+import { Palette, ShortcutHelp } from "./Palette.tsx";
+import type { PaletteEntry } from "./palette-sections.ts";
 import { DEFAULT_SIDEBAR_WIDTH, inView, sidebarWidthWithinLimits, swapPanes, toggledInView, type PaneId, type PaneLayout } from "./layout.ts";
 import { useConversationLayouts, useSidebarHidden, useSidebarWidth } from "./paneLayouts.ts";
 import { FirstProfile, ProfilesDialog } from "./Profiles.tsx";
@@ -78,7 +79,7 @@ import { SessionsDialog } from "./Sessions.tsx";
 import { SettingsDialog } from "./Settings.tsx";
 import { findsInCanvasPage, shortcutKeys, type ShortcutCommand } from "./shortcuts.ts";
 import { resetTextSize, stepTextSize } from "./text-size.ts";
-import { Sidebar } from "./Sidebar.tsx";
+import { Sidebar, statusDot } from "./Sidebar.tsx";
 import { LayoutToggles, LayoutToggleState } from "./LayoutToggles.tsx";
 import { Splitter } from "./Splitter.tsx";
 import { initialStateFor, reducer, selectedOpen, type AppAction, type AppState, type OpenConversation } from "./state.ts";
@@ -109,6 +110,7 @@ import { startingAfreshOnDefaultBaseImage } from "./sandbox-starts-afresh.ts";
 import { openWorkspaceInApp, tabsOfRoom, useConversationsStartedFromTabs, useRoomTabsSubscribed, useWorkspacesOpenedFromPlugins, useWorkspaceTabsSubscribed } from "./workspace-tabs.ts";
 import { landingBefore, landingBelowGroup, type SidebarLanding } from "../shared/workspace-drop.ts";
 import { holdsTooMany, ofSandbox, roomSandbox, setupOf, workspaceSandbox } from "../shared/sandbox.ts";
+import { relativeTimeOf } from "../shared/relative-time.ts";
 import { openWorkspacePlugins, WorkspacePluginsDialog } from "./WorkspacePlugins.tsx";
 import { conversationSandboxOf, openWorkspaceSandbox, SandboxStartBlockedDialog, WorkspaceSandboxDialog } from "./WorkspaceSandbox.tsx";
 import { foldersOfSandbox } from "./SandboxFolders.tsx";
@@ -189,12 +191,6 @@ function DesktopAppBanner({ state }: { state: AppState }) {
   );
 }
 
-/** Most recently active first; the open conversation last, so Enter on an empty query switches away from it. */
-function recentConversations(state: AppState): Conversation[] {
-  const isSelected = (conversation: Conversation) => Number(conversation.id === state.selectedConversationId);
-  return [...state.conversations].sort((a, b) => isSelected(a) - isSelected(b) || b.updatedAt - a.updatedAt);
-}
-
 interface PaneToggle {
   visible: boolean;
   toggle: () => void;
@@ -230,12 +226,16 @@ function paletteEntries(
   const words = t.shell.palette;
   const paneWords = t.shell.panes;
   const workspaceName = (workspaceId: string) => state.workspaces.find(({ id }) => id === workspaceId)?.name ?? "";
-  const conversations = recentConversations(state).map(
+  const tasksByCaller = Map.groupBy(state.conversations, ({ startedBy }) => startedBy?.conversationId);
+  const conversations = state.conversations.map(
     (conversation): PaletteEntry => ({
       id: `conversation-${conversation.id}`,
       label: shownTitle(conversation),
       detail: workspaceName(conversation.workspaceId),
+      aside: relativeTimeOf(conversation.updatedAt, locale, "short"),
       kind: "conversation",
+      conversation,
+      dot: statusDot(conversation, tasksByCaller.get(conversation.id)),
       run: () => dispatch({ type: "select", conversationId: conversation.id }),
     }),
   );
@@ -319,7 +319,7 @@ function paletteEntries(
     [...turns].reverse().slice(0, TURNS_IN_PALETTE).map((turn) => ({
       id: `${rewind ? "rewind" : "undo"}-${turn.seq}`,
       label: rewind ? t.revert.rewindBefore(turnTitle(turn.text)) : t.revert.undoTheFilesOf(turnTitle(turn.text)),
-      detail: openConversation && shownTitle(openConversation),
+      aside: openConversation && shownTitle(openConversation),
       kind: "action",
       run: () => openHistory && dispatch({ type: "open-overlay", overlay: { kind: "revert", conversationId: openHistory.conversationId, turn, rewind } }),
     }));
@@ -353,18 +353,18 @@ function paletteEntries(
       ? [
           { id: "rename", label: words.renameConversation, kind: "action", run: startRenamingOpenConversation },
           ...(canFork(openConversation, openHistory)
-            ? [{ id: "fork", label: words.forkConversation, detail: shownTitle(openConversation), kind: "action" as const, run: () => askHowToFork(openConversation, dispatch) }]
+            ? [{ id: "fork", label: words.forkConversation, aside: shownTitle(openConversation), kind: "action" as const, run: () => askHowToFork(openConversation, dispatch) }]
             : []),
           ...(canMarkUnread(openConversation)
-            ? [{ id: "mark-unread", label: t.shell.sidebar.markUnread, detail: shownTitle(openConversation), kind: "action" as const, run: () => markUnread(openConversation.id, dispatch) }]
+            ? [{ id: "mark-unread", label: t.shell.sidebar.markUnread, aside: shownTitle(openConversation), kind: "action" as const, run: () => markUnread(openConversation.id, dispatch) }]
             : []),
           ...(worksForARoom(openConversation)
             ? []
-            : [{ id: "share", label: t.shares.shareConversation, detail: shownTitle(openConversation), kind: "action" as const, run: () => openShareDialog(openConversation.id, dispatch) }]),
+            : [{ id: "share", label: t.shares.shareConversation, aside: shownTitle(openConversation), kind: "action" as const, run: () => openShareDialog(openConversation.id, dispatch) }]),
           {
             id: "remind",
             label: isPending(openConversation.reminder) ? t.reminders.changeReminder : t.reminders.remindMe,
-            detail: shownTitle(openConversation),
+            aside: shownTitle(openConversation),
             kind: "action" as const,
             run: () => openReminderPicker(openConversation.id, dispatch),
           },
@@ -372,7 +372,7 @@ function paletteEntries(
           ...terminalActions,
           ...fullscreenActions,
           ...swapActions,
-          { id: "reset-layout", label: t.settings.layout.resetCommand, detail: shownTitle(openConversation), kind: "action", run: panes.resetLayout },
+          { id: "reset-layout", label: t.settings.layout.resetCommand, aside: shownTitle(openConversation), kind: "action", run: panes.resetLayout },
           ...rewindable,
           ...undoable,
         ]
@@ -416,12 +416,14 @@ function paletteEntries(
         label: t.reminders.paletteEntry(shownTitle(conversation)),
         detail: `${reminderTimeText(conversation.reminder!.at)} · ${workspaceName(conversation.workspaceId)}`,
         kind: "conversation",
+        conversation,
+        reminder: true,
         run: () => dispatch({ type: "select", conversationId: conversation.id }),
       }),
     );
   const nextWaiting = state.conversations.find(({ id }) => id === nextWaitingConversation(state));
   const waitingActions: PaletteEntry[] = nextWaiting
-    ? [{ id: "next-waiting", label: words.nextWaiting, detail: shownTitle(nextWaiting), kind: "action", run: () => dispatch({ type: "select", conversationId: nextWaiting.id }) }]
+    ? [{ id: "next-waiting", label: words.nextWaiting, aside: shownTitle(nextWaiting), kind: "action", run: () => dispatch({ type: "select", conversationId: nextWaiting.id }) }]
     : [];
   return [
     ...conversations,
@@ -1595,6 +1597,7 @@ export function App() {
             },
             showMachine,
           )}
+          openConversationId={state.selectedConversationId}
           onClose={closeOverlay}
         />
       )}

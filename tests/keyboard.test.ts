@@ -16,7 +16,7 @@ import {
   stillDeletable,
   type NavigationState,
 } from "../web/navigation.ts";
-import { matchesQuery } from "../web/Palette.tsx";
+import { matchesQuery } from "../web/palette-sections.ts";
 import { commandFor, dictates, findsInCanvasPage, findsTemplate, repeatsWhenHeld, shortcutKeys, textSizeTarget, type KeyPress } from "../web/shortcuts.ts";
 import { terminalKeyAction } from "../web/terminal-keys.ts";
 

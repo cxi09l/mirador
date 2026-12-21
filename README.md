@@ -498,7 +498,7 @@ Hovering almost any control explains what it does behind the scenes, together wi
 
 | Keys | What they do |
 | --- | --- |
-| `⌘K` | The palette: any conversation, new conversation, continue a session, rewind or undo a turn's files, workspace colour and group, rename, canvas and terminal, layout reset, machines, search, settings, restart the host |
+| `⌘K` | The palette: what waits for you, your recent conversations and the actions; typing finds any conversation, also one an agent started, and forgives left-out letters (`lgn` finds *login*). Its actions: new conversation, continue a session, rewind or undo a turn's files, workspace colour and group, rename, canvas and terminal, layout reset, machines, search, settings, restart the host |
 | `⌥↑` `⌥↓` / `⌥⇧↑` `⌥⇧↓` | Previous or next conversation / workspace |
 | `⌥1`…`⌥9` | The n-th conversation of the current workspace |
 | `⌥T` / `⌥⇧T` | New conversation / add a workspace |

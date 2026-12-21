@@ -207,7 +207,7 @@ function AddWorkspace({ profiles, onDone }: { profiles: Profile[]; onDone: () =>
 /** A conversation whose turn ended after handing a task over works through its plugin while the conversations it started work. */
 const worksThroughDelegates = (conversation: Conversation, delegated: Conversation[]) => conversation.status === "idle" && delegated.some(isWorking);
 
-function statusDot(conversation: Conversation, delegated: Conversation[] = []) {
+export function statusDot(conversation: Conversation, delegated: Conversation[] = []) {
   const { waitingFor } = conversation;
   const delegating = worksThroughDelegates(conversation, delegated);
   if (waitingFor && waitingShowsOnDot(delegating ? { ...conversation, status: "running" } : conversation)) return <span className={`dot waiting tone-${waitingTones[waitingFor]}`} data-hint={waitingHints[waitingFor]} />;

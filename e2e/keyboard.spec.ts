@@ -77,7 +77,9 @@ test("conversations, workspaces, the canvas and the dialogs are all reachable fr
 
   await page.keyboard.press(`${primary}+KeyK`);
   await palette.fill("second-project");
-  await expect(page.getByRole("dialog", { name: "Palette" }).getByRole("option").first()).toHaveText(/New conversation\s*second-project/);
+  const conversationThere = page.getByRole("dialog", { name: "Palette" }).getByRole("option").filter({ hasText: /New conversation\s*second-project/ });
+  await conversationThere.hover();
+  await expect(conversationThere).toHaveAttribute("aria-selected", "true");
   await palette.press("Enter");
   await expectSelected(page, inSecondProject);
 
