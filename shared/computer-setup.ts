@@ -29,6 +29,8 @@ export interface ComputerStatus {
   grants: ComputerGrants | null;
   /** From macOS 27 on the user adds the driver to the lists of apps by hand, as nothing puts it there. */
   grantsAddedByHand: boolean;
+  /** Where the macOS app to add to System Settings sits on disk; null elsewhere or until installed. */
+  driverAppPath: string | null;
   /** Why the driver couldn't reach the desktop when it was last tried. */
   problem: HostProblem | null;
 }

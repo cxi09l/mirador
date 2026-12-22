@@ -439,7 +439,7 @@ export const initialState: AppState = {
   you: null,
   voiceSettings: defaultVoiceSettings,
   voiceEngine: { setup: { state: "unsupported", reason: "" }, servers: { speech: "stopped", voiceModel: "stopped", speaking: "stopped" }, onDisk: [], memoryBytes: 0 },
-  computerStatus: { driver: { state: "unsupported" }, downloadBytes: 0, system: "linux", on: false, grants: null, grantsAddedByHand: false, problem: null },
+  computerStatus: { driver: { state: "unsupported" }, downloadBytes: 0, system: "linux", on: false, grants: null, grantsAddedByHand: false, driverAppPath: null, problem: null },
   mediaGenSettings: defaultMediaGenSettings,
   mediaModels: null,
   mediaGenerations: [],

@@ -65,6 +65,7 @@ export class ComputerSetup {
       on: this.options.switchedOn.get(),
       grants: this.grants,
       grantsAddedByHand: this.platform === "darwin" && parseInt(this.options.systemVersion ?? systemRelease()) >= FIRST_DARWIN_WITH_LISTS_FILLED_BY_HAND,
+      driverAppPath: this.platform === "darwin" ? this.appOfDriver() : null,
       problem: this.problem,
     };
   }
@@ -143,7 +144,7 @@ export class ComputerSetup {
 
   /** The .app folder that macOS lists, which holds the program. */
   private appOfDriver() {
-    return this.installer.executable()?.match(/^.*?\.app(?=\/)/)?.[0] ?? this.installer.executable();
+    return this.installer.executable()?.match(/^.*\.app(?=\/)/)?.[0] ?? this.installer.executable();
   }
 
   /** A running program goes on hearing that it may not record the screen after the user allowed it, so it starts anew while a grant is missing. */

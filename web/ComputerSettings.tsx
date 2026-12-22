@@ -2,6 +2,7 @@ import { useEffect } from "react";
 import { isEveryGrantGiven, type ComputerGrants, type ComputerSetupRequest, type ComputerStatus } from "../shared/computer-setup.ts";
 import { ConfirmButton } from "./ConfirmButton.tsx";
 import { connection } from "./connection.ts";
+import { CopyButton } from "./CopyButton.tsx";
 import { formatNumber, t } from "./i18n/index.ts";
 import { problemText } from "./problem-text.ts";
 import { SettingsSection, useSettingRow } from "./SettingsSection.tsx";
@@ -45,46 +46,64 @@ function Downloading({ done, total }: { done: number; total: number }) {
   );
 }
 
-function Grant({ grant, given }: { grant: keyof ComputerGrants; given: boolean }) {
-  const name = words.grants[grant];
+function Grant({ grant, given, addedByHand }: { grant: keyof ComputerGrants; given: boolean; addedByHand: boolean }) {
+  const name = (addedByHand ? words.grantsNewMac : words.grants)[grant];
   return (
     <li data-grant={grant}>
-      <span className="computer-grant-name">
-        {name} <span className="hint">{words.grantsFor[grant]}</span>
-      </span>
-      <span className="computer-state" data-state={given ? "ready" : "waiting"}>
-        {given ? words.given : words.missing}
-      </span>
-      {!given && (
-        <button type="button" aria-label={words.openSystemSettingsFor(name)} onClick={() => ask({ type: "computer.show-grant", grant })}>
-          {words.openSystemSettings}
-        </button>
+      <div className="computer-grant-header">
+        <span className="computer-grant-name">
+          {name} <span className="hint">{words.grantsFor[grant]}</span>
+        </span>
+        <span className="computer-state" data-state={given ? "ready" : "waiting"}>
+          {given ? words.given : words.missing}
+        </span>
+        {!given && (
+          <button type="button" aria-label={words.openSystemSettingsFor(name)} onClick={() => ask({ type: "computer.show-grant", grant })}>
+            {words.openSystemSettings}
+          </button>
+        )}
+      </div>
+      {!given && addedByHand && (
+        <ol className="computer-steps">
+          {words.grantSteps[grant].map((step) => (
+            <li key={step}>{step}</li>
+          ))}
+        </ol>
       )}
     </li>
   );
 }
 
-function MissingGrants({ grants, addedByHand }: { grants: ComputerGrants; addedByHand: boolean }) {
-  const showDriver = (
-    <button type="button" className="link" onClick={() => ask({ type: "computer.show-driver" })}>
-      {words.showDriver}
-    </button>
-  );
+function MissingGrants({ grants, addedByHand, driverAppPath }: { grants: ComputerGrants; addedByHand: boolean; driverAppPath: string | null }) {
   return (
     <>
       <h4>{words.grantsTitle}</h4>
+      {addedByHand && (
+        <div className="computer-app-helper">
+          <p className="hint">{words.addByHand}</p>
+          <div className="computer-app-actions">
+            {driverAppPath && (
+              <>
+                <code className="computer-app-path">{driverAppPath}</code>
+                <CopyButton text={driverAppPath} label={words.copyPath} />
+              </>
+            )}
+            <button type="button" onClick={() => ask({ type: "computer.show-driver" })}>
+              {words.showDriver}
+            </button>
+          </div>
+          <p className="hint">{words.pickDriverHint}</p>
+        </div>
+      )}
       <ul className="computer-grants">
-        <Grant grant="accessibility" given={grants.accessibility} />
-        <Grant grant="screenRecording" given={grants.screenRecording} />
+        <Grant grant="accessibility" given={grants.accessibility} addedByHand={addedByHand} />
+        <Grant grant="screenRecording" given={grants.screenRecording} addedByHand={addedByHand} />
       </ul>
-      <ol className="computer-steps">
-        <li>{addedByHand ? words.addByHand : words.turnOnDriver}</li>
-        {addedByHand && (
-          <li>
-            {words.chooseDriver} {showDriver}
-          </li>
-        )}
-      </ol>
+      {!addedByHand && (
+        <ol className="computer-steps">
+          <li>{words.turnOnDriver}</li>
+        </ol>
+      )}
       <p className="hint">{words.movesOn}</p>
     </>
   );
@@ -115,6 +134,7 @@ function Installed({ status }: { status: ComputerStatus }) {
           {problemText(status.problem, t.problems)}
         </p>
       )}
+      {state === "ready" && status.system === "macos" && status.grantsAddedByHand && <p className="hint">{words.firstLookPrompt}</p>}
       <p className="hint">{words.caution}</p>
     </>
   );
@@ -147,7 +167,7 @@ function useChecked(status: ComputerStatus) {
 }
 
 function Setup({ status }: { status: ComputerStatus }) {
-  const { driver, on, grants, grantsAddedByHand, system } = status;
+  const { driver, on, grants, grantsAddedByHand, driverAppPath, system } = status;
   switch (driver.state) {
     case "unsupported":
       return <p className="hint">{words.unsupported}</p>;
@@ -159,17 +179,35 @@ function Setup({ status }: { status: ComputerStatus }) {
     case "installed":
       return (
         <>
-          {on && grants && waitsForGrants(status) ? <MissingGrants grants={grants} addedByHand={grantsAddedByHand} /> : <Installed status={status} />}
+          {on && grants && waitsForGrants(status) ? <MissingGrants grants={grants} addedByHand={grantsAddedByHand} driverAppPath={driverAppPath} /> : <Installed status={status} />}
           <Remove system={system} />
         </>
       );
   }
 }
 
+function searchableWords(status: ComputerStatus): string[] {
+  if (status.driver.state !== "installed") return [];
+  const { on, grants, grantsAddedByHand, system } = status;
+  if (on && grants && waitsForGrants(status)) {
+    const names = grantsAddedByHand ? words.grantsNewMac : words.grants;
+    return [
+      words.grantsTitle,
+      names.accessibility,
+      names.screenRecording,
+      words.grantsFor.accessibility,
+      words.grantsFor.screenRecording,
+      words.showDriver,
+      ...(grantsAddedByHand ? [words.copyPath, words.pickDriverHint, ...words.grantSteps.accessibility, ...words.grantSteps.screenRecording] : [words.turnOnDriver]),
+    ];
+  }
+  return stateOf(status) === "ready" && system === "macos" && grantsAddedByHand ? [words.firstLookPrompt] : [];
+}
+
 export function ComputerSettings({ status }: { status: ComputerStatus }) {
   useChecked(status);
   return (
-    <SettingsSection title={words.title} scope="host" hint={words.intro} className="computer-settings">
+    <SettingsSection title={words.title} scope="host" hint={words.intro} foundAlsoBy={searchableWords(status)} className="computer-settings">
       <Setup status={status} />
     </SettingsSection>
   );

@@ -13629,6 +13629,39 @@ button.device-revoke:hover:not(:disabled) {
   color: var(--danger);
 }
 
+.computer-app-helper {
+  margin: 8px 0 12px;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--code-bg);
+}
+
+.computer-app-helper .hint {
+  margin: 0;
+}
+
+.computer-app-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin: 8px 0;
+}
+
+.computer-app-path {
+  flex: 1 1 100%;
+  min-width: 0;
+  padding: 5px 8px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--bg);
+  font-family: var(--mono);
+  font-size: calc(12px * var(--font-scale));
+  overflow-wrap: anywhere;
+  user-select: all;
+}
+
 .computer-grants {
   margin: 8px 0 0;
   padding: 0;
@@ -13637,16 +13670,19 @@ button.device-revoke:hover:not(:disabled) {
   list-style: none;
 }
 
-.computer-grants li {
+.computer-grants > li {
+  padding: 10px 12px;
+}
+
+.computer-grants > li + li {
+  border-top: 1px solid var(--border);
+}
+
+.computer-grant-header {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: 4px 12px;
-  padding: 8px 12px;
-}
-
-.computer-grants li + li {
-  border-top: 1px solid var(--border);
 }
 
 .computer-grant-name {
@@ -13655,6 +13691,11 @@ button.device-revoke:hover:not(:disabled) {
 
 .computer-steps {
   margin: 10px 0;
+  padding-left: 1.4em;
+}
+
+.computer-grants .computer-steps {
+  margin: 8px 0 2px;
   padding-left: 1.4em;
 }
 

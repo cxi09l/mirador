@@ -1,4 +1,5 @@
 import { mkdirSync, writeFileSync } from "node:fs";
+import { release } from "node:os";
 import { join } from "node:path";
 import { expect, test, type Page } from "@playwright/test";
 import { serveFakeDriverRelease } from "../tests/fake-driver-release.ts";
@@ -10,6 +11,7 @@ test.skip(process.platform === "win32");
 test.describe.configure({ mode: "serial" });
 
 const isMac = process.platform === "darwin";
+const onNewMac = isMac && parseInt(release()) >= 26;
 const scratch = scratchPath("computer-control");
 const grantsFile = join(scratch, "grants.json");
 const allowInMacos = (allowed: boolean) => writeFileSync(grantsFile, JSON.stringify({ accessibility: allowed, screen_recording: allowed }));
@@ -82,7 +84,50 @@ test("an agent can't control the computer until it is set up in Settings, which 
 
   const settings = await openSettings(page, "Computer");
   await settings.getByRole("button", { name: /^Set up \(downloads .* MB\)$/ }).click();
-  if (isMac) {
+  if (onNewMac) {
+    const helper = settings.locator(".computer-app-helper");
+    const appPath = helper.locator(".computer-app-path");
+    await expect(appPath).toContainText("cua-driver");
+    const expectedPath = (await appPath.textContent())!;
+    await expect(helper.getByRole("button", { name: "Show in Finder", exact: true })).toBeVisible();
+    await page.evaluate(() => {
+      (window as unknown as { __copied?: string }).__copied = "";
+      navigator.clipboard.writeText = async (text) => {
+        (window as unknown as { __copied?: string }).__copied = text;
+      };
+    });
+    await helper.getByRole("button", { name: "Copy path", exact: true }).click();
+    await expect(helper.getByRole("button", { name: "Copied", exact: true })).toBeVisible();
+    expect(await page.evaluate(() => (window as unknown as { __copied?: string }).__copied)).toBe(expectedPath);
+
+    const search = settings.getByRole("searchbox", { name: "Search settings" });
+    await search.fill("System & App Protection Override");
+    await expect(settings.getByRole("region", { name: "Settings found" }).getByRole("heading", { name: "Computer control" })).toBeVisible();
+    await search.fill("");
+
+    const accessibility = settings.locator("[data-grant=accessibility]");
+    await expect(accessibility).toContainText("System & App Protection Override");
+    await expect(accessibility).toContainText("Missing");
+    await expect(accessibility.getByRole("button", { name: "Open System & App Protection Override in System Settings" })).toBeVisible();
+    await expect(accessibility.locator(".computer-steps")).toContainText("Choose Apps");
+    await expect(accessibility.locator(".computer-steps")).toContainText("Override System Protections");
+    await expect(accessibility.locator(".computer-steps")).toContainText("Mirador Computer Control");
+
+    const screenRecording = settings.locator("[data-grant=screenRecording]");
+    await expect(screenRecording).toContainText("Screen & System Audio Recording");
+    await expect(screenRecording).toContainText("Missing");
+    await expect(screenRecording.getByRole("button", { name: "Open Screen & System Audio Recording in System Settings" })).toBeVisible();
+    await expect(screenRecording.locator(".computer-steps")).toContainText("upper list");
+    await expect(screenRecording.locator(".computer-steps")).toContainText("System Audio Recording Only");
+    await expect(settings.getByRole("checkbox", { name: "Agents may control this computer" })).toHaveCount(0);
+
+    writeFileSync(grantsFile, JSON.stringify({ accessibility: true, screen_recording: false }));
+    await expect(accessibility).toContainText("Allowed");
+    await expect(accessibility.locator(".computer-steps")).toHaveCount(0);
+    await expect(screenRecording).toContainText("Missing");
+    await expect(screenRecording.locator(".computer-steps")).toBeVisible();
+    allowInMacos(true);
+  } else if (isMac) {
     const accessibility = settings.locator("[data-grant=accessibility]");
     await expect(accessibility).toContainText("Missing");
     await expect(accessibility.getByRole("button", { name: "Open Accessibility in System Settings" })).toBeVisible();
@@ -92,6 +137,7 @@ test("an agent can't control the computer until it is set up in Settings, which 
   }
   await expect(settings.getByRole("checkbox", { name: "Agents may control this computer" })).toBeChecked();
   await expect(settings.locator(".computer-state")).toHaveText("Ready");
+  if (onNewMac) await expect(settings).toContainText("bypass the private window picker");
   await settings.getByRole("button", { name: "Close" }).click();
 });
 
@@ -156,6 +202,7 @@ test("switched off in Settings while a request waits, the request goes away", as
   const switchedOn = settings.getByRole("checkbox", { name: "Agents may control this computer" });
   await switchedOn.click();
   await expect(settings.locator(".computer-state")).toHaveText("Off");
+  if (onNewMac) await expect(settings).not.toContainText("bypass the private window picker");
   await expect(waitingCard()).toHaveCount(0);
   await switchedOn.click();
   await expect(switchedOn).toBeChecked();

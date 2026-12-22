@@ -107,6 +107,34 @@ test("only a newer macOS leaves adding the driver to its lists to the user", () 
   expect(setupOn("linux").setup.status().grantsAddedByHand).toBe(false);
 });
 
+describe.skipIf(onWindows)("driverAppPath", () => {
+  test("is null before install, points at the driver or .app on macOS after install, and stays null on Linux", async () => {
+    const onMac = setupOn("darwin");
+    expect(onMac.setup.status().driverAppPath).toBeNull();
+    await onMac.setup.setUp();
+    expect(onMac.setup.status().driverAppPath).toBe(join(onMac.dataDir, "computer", "driver", "cua-driver"));
+    await onMac.setup.remove();
+    expect(onMac.setup.status().driverAppPath).toBeNull();
+
+    const appRelease = { ...download.release, executable: "Mirador Computer Control.app/Contents/MacOS/cua-driver" };
+    const nestedDataDir = join(mkdtempSync(join(root, "parent.app-")), "Holder.app", "data");
+    mkdirSync(nestedDataDir, { recursive: true });
+    const withApp = setupOn("darwin", { dataDir: nestedDataDir, release: appRelease });
+    expect(withApp.setup.status().driverAppPath).toBeNull();
+    const appDir = join(withApp.dataDir, "computer", "driver", "Mirador Computer Control.app");
+    mkdirSync(join(appDir, "Contents", "MacOS"), { recursive: true });
+    writeFileSync(join(appDir, "Contents", "MacOS", "cua-driver"), "");
+    writeFileSync(join(withApp.dataDir, "computer", "driver", ".mirador-release.json"), JSON.stringify({ version: appRelease.version, sha256: appRelease.sha256 }));
+    await withApp.setup.load();
+    expect(withApp.setup.status().driverAppPath).toBe(appDir);
+
+    const onLinux = setupOn("linux");
+    expect(onLinux.setup.status().driverAppPath).toBeNull();
+    await onLinux.setup.setUp();
+    expect(onLinux.setup.status().driverAppPath).toBeNull();
+  });
+});
+
 test("agents can use it once it is set up, until it is switched off or removed", async () => {
   const { setup } = setupOn("linux");
   await setup.setUp();
