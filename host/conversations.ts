@@ -8,7 +8,7 @@ import { codexRoomsWorkspaceEnvironment } from "./acp/rooms-workspace-codex.ts";
 import { copilotRoomsWorkspaceCommand, copilotRoomsWorkspaceEnvironment } from "./acp/rooms-workspace-copilot.ts";
 import { dshHomeOf } from "./acp/deepseek-program.ts";
 import { deepseekRoomsWorkspaceCommand, prepareDeepseekRoomsWorkspaceDir, verifyDeepseekRoomsWorkspaceConfinement } from "./acp/rooms-workspace-deepseek.ts";
-import { assertOpencodeModelAvailable, OPENCODE_EXPECTED_MODEL_ENV, opencodeRoomsWorkspaceEnvironment } from "./acp/rooms-workspace-opencode.ts";
+import { OPENCODE_EXPECTED_MODEL_ENV, opencodeRoomsWorkspaceEnvironment, opencodeSessionOnModel, type OpenedOpencodeSession } from "./acp/rooms-workspace-opencode.ts";
 import { piRoomsWorkspaceEnvironment } from "./acp/rooms-workspace-pi.ts";
 import type { PluginActivity } from "../shared/canvas-plugins.ts";
 import { activityOf, turnEndedAs } from "../shared/plugin-activity.ts";
@@ -2161,7 +2161,11 @@ export class ConversationService {
     const model = this.roomAgentsModelOf(conversation);
     const { effort } = this.roomAgentModel(conversation);
     const modelOption = conversation.configOptions.find(({ category }) => category === "model");
-    const modelChoice = model && modelOption ? modelChoiceFor(conversation.configOptions, model) : null;
+    if (model && modelOption) {
+      await this.waitForModelOfOwnProvider(conversationId, sessionId, model);
+      if (!this.isOnSession(conversationId, sessionId)) return;
+    }
+    const modelChoice = model && modelOption ? modelChoiceFor(this.get(conversationId).configOptions, model) : null;
     if (modelOption && modelChoice) await this.trySetConfigOption(conversationId, sessionId, modelOption.id, modelChoice);
     const effortOption = this.get(conversationId).configOptions.find(({ category }) => category === "thought_level");
     if (effort && effortOption && offersValue(effortOption, effort)) await this.trySetConfigOption(conversationId, sessionId, effortOption.id, effort);
@@ -4980,10 +4984,12 @@ export class ConversationService {
         const resumed = canResume
           ? await harness.resumeSession({ ...sessionRequest, sessionId: conversation.acpSessionId })
           : await this.loadWithoutReplay(harness, conversation.acpSessionId, sessionRequest, replay);
-        this.assertRoomsWorkspaceModel(conversation, harness, conversation.acpSessionId, resumed);
-        this.bindSession(conversationId, conversation.acpSessionId, resumed.configOptions);
+        const resumedOptions = await this.optionsWithRoomsWorkspaceModel(conversation, harness, conversation.acpSessionId, resumed);
+        this.bindSession(conversationId, conversation.acpSessionId, resumedOptions);
         runtime.owesCanvasGuidance = conversation.harness === "vibe" && !holdsCanvasGuidance(replay);
-        replay.filter(({ update }) => SESSION_STATE_UPDATES.has(update.sessionUpdate)).forEach((notification) => this.handleSessionUpdate(notification));
+        replay
+          .filter(({ update }) => SESSION_STATE_UPDATES.has(update.sessionUpdate) && (resumedOptions === resumed.configOptions || update.sessionUpdate !== "config_option_update"))
+          .forEach((notification) => this.handleSessionUpdate(notification));
         if (applyProfile) await this.applyProfileModel(conversationId, conversation.acpSessionId, Date.now() + this.startChoicesTimeoutMs);
         await this.restoreConfigChoices(
           conversationId,
@@ -5009,9 +5015,9 @@ export class ConversationService {
     this.forgetContextUsage(conversationId);
     const created = await harness.newSession(sessionRequest);
     this.closeSessionIfConversationDeleted(conversationId, harness, created.sessionId);
-    this.assertRoomsWorkspaceModel(conversation, harness, created.sessionId, created);
+    const createdOptions = await this.optionsWithRoomsWorkspaceModel(conversation, harness, created.sessionId, created);
     this.muteNotifier(conversation, created.sessionId);
-    this.bindSession(conversationId, created.sessionId, created.configOptions);
+    this.bindSession(conversationId, created.sessionId, createdOptions);
     runtime.owesCanvasGuidance = conversation.harness === "vibe";
     runtime.roomContextLost = Boolean(conversation.roomId) && (!isFirstSession || this.contextClearedBefore(conversationId) || this.startedANewSessionBefore(conversationId));
     if (conversation.sideChatOf && this.owesSideChatBrief(conversationId)) runtime.sideChatHandover = this.sideChatHandoverFor(conversation);
@@ -5166,20 +5172,21 @@ export class ConversationService {
     throw new HostProblemError({ code: "conversation-deleted-while-opening" });
   }
 
-  /** Refuses an isolated opencode session that fell back to another provider's model. */
-  private assertRoomsWorkspaceModel(
+  /** The options of a session just opened; refuses an isolated opencode session that fell back to another provider's model. */
+  private async optionsWithRoomsWorkspaceModel(
     conversation: Conversation,
     harness: HarnessProcess,
     sessionId: string,
-    session: { configOptions?: acp.SessionConfigOption[] | null; models?: { currentModelId?: string; availableModels?: { modelId: string }[] } | null },
-  ) {
-    if (!conversation.worksInRoomsWorkspace || conversation.harness !== "opencode") return;
-    try {
-      assertOpencodeModelAvailable(harness.spec.environment[OPENCODE_EXPECTED_MODEL_ENV], session);
-    } catch (error) {
+    session: OpenedOpencodeSession,
+  ): Promise<acp.SessionConfigOption[] | null | undefined> {
+    if (!conversation.worksInRoomsWorkspace || conversation.harness !== "opencode") return session.configOptions;
+    const onItsModel = opencodeSessionOnModel(harness, sessionId, session, harness.spec.environment[OPENCODE_EXPECTED_MODEL_ENV]);
+    const { configOptions } = await onItsModel.catch((error: unknown) => {
       harness.closeSession(sessionId).catch(() => {});
       throw error;
-    }
+    });
+    this.closeSessionIfConversationDeleted(conversation.id, harness, sessionId);
+    return configOptions;
   }
 
   /**
@@ -5234,10 +5241,12 @@ export class ConversationService {
       this.replaysBeingRead.delete(loadedId);
     }
     this.closeSessionIfConversationDeleted(conversationId, harness, loadedId);
-    this.assertRoomsWorkspaceModel(conversation, harness, loadedId, loaded);
-    this.bindSession(conversationId, loadedId, loaded.configOptions);
+    const loadedOptions = await this.optionsWithRoomsWorkspaceModel(conversation, harness, loadedId, loaded);
+    this.bindSession(conversationId, loadedId, loadedOptions);
     this.runtime(conversationId).owesCanvasGuidance = conversation.harness === "vibe" && !holdsCanvasGuidance(replay);
-    replay.forEach((notification) => this.handleSessionUpdate(notification));
+    replay
+      .filter(({ update }) => loadedOptions === loaded.configOptions || update.sessionUpdate !== "config_option_update")
+      .forEach((notification) => this.handleSessionUpdate(notification));
     this.store.setPendingAdoption(conversationId, null);
     if (applyProfile) await this.applyProfileModel(conversationId, loadedId, Date.now() + this.startChoicesTimeoutMs);
     else if (conversation.harness === "claude") await this.restoreTranscriptModel(conversationId, loadedId, sourceSessionId);
@@ -5261,8 +5270,8 @@ export class ConversationService {
     this.replaysBeingRead.set(sessionId, replay);
     try {
       const loaded = await harness.loadSession({ ...(await this.sessionRequest(conversationId)), sessionId });
-      this.assertRoomsWorkspaceModel(conversation, harness, sessionId, loaded);
-      this.bindSession(conversationId, sessionId, loaded.configOptions);
+      const loadedOptions = await this.optionsWithRoomsWorkspaceModel(conversation, harness, sessionId, loaded);
+      this.bindSession(conversationId, sessionId, loadedOptions);
     } finally {
       this.replaysBeingRead.delete(sessionId);
     }
@@ -5588,8 +5597,24 @@ export class ConversationService {
     if (chosen.effort) await this.applyChosenEffort(id, sessionId, chosen.effort, holdUntil);
   }
 
+  /** opencode may still be loading the user's own providers as it opens a session: a model of theirs is offered a moment later. */
+  private async waitForModelOfOwnProvider(conversationId: string, sessionId: string, model: string) {
+    const { configOptions } = this.get(conversationId);
+    const { harness } = this.runtime(conversationId);
+    const offersIt = (options: acp.SessionConfigOption[]) => modelChoiceFor(options, model) !== null;
+    if (offersIt(configOptions)) return;
+    const offered = await harness?.optionsOnceOffering(sessionId, configOptions, offersIt);
+    // Those that came while the session's history was read again were put aside with it.
+    if (offered && offersIt(offered) && this.isOnSession(conversationId, sessionId) && !offersIt(this.get(conversationId).configOptions)) {
+      this.saveConfigOptions(conversationId, offered);
+    }
+  }
+
   /** An agent that offers no models has none to set. */
   private async applyChosenModel(conversationId: string, sessionId: string, model: string, holdUntil: number) {
+    if (!this.get(conversationId).configOptions.some(({ category }) => category === "model")) return;
+    await this.waitForModelOfOwnProvider(conversationId, sessionId, model);
+    if (!this.isOnSession(conversationId, sessionId)) return;
     const { configOptions } = this.get(conversationId);
     const modelOption = configOptions.find(({ category }) => category === "model");
     if (!modelOption) return;
@@ -5629,6 +5654,11 @@ export class ConversationService {
    * A session whose agent process has gone has nothing to change.
    */
   private async trySetConfigOption(conversationId: string, sessionId: string, configId: string, value: ConfigValue) {
+    const isModel = this.get(conversationId).configOptions.some(({ id, category }) => id === configId && category === "model");
+    if (isModel && typeof value === "string") {
+      await this.waitForModelOfOwnProvider(conversationId, sessionId, value);
+      if (!this.isOnSession(conversationId, sessionId)) return;
+    }
     const change = this.changeConfigOption(conversationId, sessionId, configId, value);
     if (!change || this.sessionsSlowToAnswer.has(sessionId)) return;
     await this.waitForAnswer(conversationId, sessionId, change, value, OPTION_ANSWER_TIMEOUT_MS);
@@ -7464,12 +7494,13 @@ function optionThatRejects(options: acp.PermissionOption[]): string | null {
  * to leaves what the session started with, so a probe never fails for want of the switch.
  */
 export async function offeredOnModel(
-  agent: Pick<HarnessProcess, "setConfigOption">,
+  agent: Pick<HarnessProcess, "setConfigOption" | "optionsOnceOffering">,
   created: acp.NewSessionResponse,
   model: string | null,
   waitMs = OPTION_ANSWER_TIMEOUT_MS,
 ): Promise<acp.SessionConfigOption[] | null> {
-  const startedWith = created.configOptions ?? null;
+  const answered = created.configOptions ?? null;
+  const startedWith = answered && model ? await agent.optionsOnceOffering(created.sessionId, answered, (options) => modelChoiceFor(options, model) !== null, waitMs) : answered;
   const modelOption = startedWith?.find(({ category }) => category === "model");
   const choice = model && startedWith ? modelChoiceFor(startedWith, model) : null;
   if (!modelOption || choice === null || modelOption.currentValue === choice) return startedWith;

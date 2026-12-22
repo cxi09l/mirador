@@ -235,6 +235,13 @@ const LAST_OPENCODE_WITH_LATE_TOOLS = "2.2.5";
 const LATE_TOOLS_ARRIVE_WITHIN_MS = 1_000;
 
 /**
+ * On a busy computer opencode 2.4 and later can answer that a session is open before it has loaded the user's own
+ * providers, so with its own models alone, and sends the session's options again once it has: 3 s later at the most with
+ * 28 of them starting at once.
+ */
+const OWN_MODELS_ARRIVE_WITHIN_MS = 10_000;
+
+/**
  * Up to 2.2.5, opencode answers that a session is open a moment before it offers the MCP servers' tools to the model, and
  * sends nothing once it does: a prompt sent at once goes to the model without the canvas.
  */
@@ -256,6 +263,11 @@ export class HarnessProcess {
   private environment: Record<string, string> = {};
   /** The sessions whose MCP tools the agent has yet to offer, each with the wait for them. */
   private readonly lateTools = new Map<string, Promise<void>>();
+  /** When each open session opened, so asking again for a model that never came doesn't wait the whole window anew. */
+  private readonly sessionOpenedAt = new Map<string, number>();
+  /** The options the agent sent for a session after it answered that the session is open. */
+  private readonly optionsSentSince = new Map<string, acp.SessionConfigOption[]>();
+  private readonly optionsWaits = new Set<() => void>();
 
   constructor(
     readonly spec: HarnessSpec,
@@ -278,28 +290,32 @@ export class HarnessProcess {
 
   async newSession(request: acp.NewSessionRequest) {
     const opening = this.failingWithExitReason((agent) => agent.request(acp.methods.agent.session.new, request));
-    return this.notingLateTools(opening, ({ sessionId }) => sessionId);
+    return this.notingOpenedSession(opening, ({ sessionId }) => sessionId);
   }
 
   async resumeSession(request: acp.ResumeSessionRequest) {
+    this.optionsSentSince.delete(request.sessionId);
     const opening = this.failingWithExitReason((agent) => agent.request(acp.methods.agent.session.resume, request));
-    return this.notingLateTools(opening, () => request.sessionId);
+    return this.notingOpenedSession(opening, () => request.sessionId);
   }
 
   async loadSession(request: acp.LoadSessionRequest) {
+    this.optionsSentSince.delete(request.sessionId);
     const opening = this.failingWithExitReason((agent) => agent.request(acp.methods.agent.session.load, request));
-    return this.notingLateTools(opening, () => request.sessionId);
+    return this.notingOpenedSession(opening, () => request.sessionId);
   }
 
   async forkSession(request: acp.ForkSessionRequest) {
     const opening = this.failingWithExitReason((agent) => agent.request(acp.methods.agent.session.fork, request));
-    return this.notingLateTools(opening, ({ sessionId }) => sessionId);
+    return this.notingOpenedSession(opening, ({ sessionId }) => sessionId);
   }
 
-  private async notingLateTools<Session>(opening: Promise<Session>, sessionIdOf: (session: Session) => string) {
+  private async notingOpenedSession<Session>(opening: Promise<Session>, sessionIdOf: (session: Session) => string) {
     const session = await opening;
+    const sessionId = sessionIdOf(session);
+    if (this.spec.id === "opencode") this.sessionOpenedAt.set(sessionId, Date.now());
     const version = (await this.initialized)?.agentInfo?.version;
-    if (offersToolsLate(this.spec.id, version)) this.awaitLateTools(sessionIdOf(session));
+    if (offersToolsLate(this.spec.id, version)) this.awaitLateTools(sessionId);
     return session;
   }
 
@@ -310,8 +326,42 @@ export class HarnessProcess {
     this.lateTools.set(sessionId, offered);
   }
 
+  /** A session's options once they offer what `offersIt` looks for; as they stand when the agent doesn't come to offer it in time, or is gone. */
+  async optionsOnceOffering(
+    sessionId: string,
+    answered: acp.SessionConfigOption[],
+    offersIt: (options: acp.SessionConfigOption[]) => boolean,
+    waitMs = OWN_MODELS_ARRIVE_WITHIN_MS,
+  ): Promise<acp.SessionConfigOption[]> {
+    const byNow = () => this.optionsSentSince.get(sessionId) ?? answered;
+    if (this.spec.id !== "opencode" || offersIt(byNow())) return byNow();
+    const openedAt = this.sessionOpenedAt.get(sessionId);
+    if (openedAt === undefined) return byNow();
+    const leftMs = Math.max(0, openedAt + waitMs - Date.now());
+    if (leftMs === 0) return byNow();
+    const { promise: offered, resolve } = Promise.withResolvers<void>();
+    const check = () => (!this.sessionOpenedAt.has(sessionId) || offersIt(byNow())) && resolve();
+    const givingUp = setTimeout(resolve, leftMs);
+    this.optionsWaits.add(check);
+    await Promise.race([offered, this.exited]);
+    clearTimeout(givingUp);
+    this.optionsWaits.delete(check);
+    return byNow();
+  }
+
+  private heardUpdate(notification: acp.SessionNotification) {
+    this.listener.onSessionUpdate(notification);
+    const { sessionId, update } = notification;
+    if (this.spec.id !== "opencode" || update.sessionUpdate !== "config_option_update") return;
+    this.optionsSentSince.set(sessionId, update.configOptions);
+    this.optionsWaits.forEach((check) => check());
+  }
+
   /** Lets go of a session so another agent process can take it over; a process that is not running holds none. */
   async closeSession(sessionId: string) {
+    this.sessionOpenedAt.delete(sessionId);
+    this.optionsSentSince.delete(sessionId);
+    this.optionsWaits.forEach((check) => check());
     const capabilities = await this.initialized;
     if (!capabilities?.agentCapabilities?.sessionCapabilities?.close) return;
     await this.failingWithExitReason((agent) => agent.request(acp.methods.agent.session.close, { sessionId }));
@@ -495,6 +545,8 @@ export class HarnessProcess {
         this.connection = undefined;
         this.child = undefined;
         this.endInside = undefined;
+        this.sessionOpenedAt.clear();
+        this.optionsSentSince.clear();
         startsAgain = startsAgainIfItExits && !answered && reason.kind === "exited";
         if (!startsAgain) {
           this.initialized = undefined;
@@ -521,7 +573,7 @@ export class HarnessProcess {
     );
     const connection = acp
       .client({ name: "mirador" })
-      .onNotification(acp.methods.client.session.update, (ctx) => this.listener.onSessionUpdate(ctx.params))
+      .onNotification(acp.methods.client.session.update, (ctx) => this.heardUpdate(ctx.params))
       .onNotification(ASYNC_TASK_UPDATE_METHOD, (params) => params as { sessionId: string; update: object }, (ctx) =>
         this.listener.onSessionUpdate({ sessionId: ctx.params.sessionId, update: ctx.params.update as acp.SessionUpdate }),
       )
