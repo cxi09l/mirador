@@ -458,12 +458,16 @@ export class HarnessProcess {
     await this.spec.checkProgram?.(this.environment);
     if (!this.spec.startsOneAtATime) return this.launch(ownStart);
     const previous = latestStartByHarness.get(this.spec.id) ?? Promise.resolve();
-    const launched = previous.catch(() => {}).then(() => this.launch(ownStart));
+    const launched = previous.catch(() => {}).then(() => this.launch(ownStart, { startsAgainIfItExits: true }));
     latestStartByHarness.set(this.spec.id, launched);
     return launched;
   }
 
-  private async launch(ownStart: number) {
+  /**
+   * An agent that shares a database with others of its kind can exit as it opens it, while one that is just ending
+   * closes it: opencode does on Windows, with "disk I/O error". It is started once more, and only that start counts.
+   */
+  private async launch(ownStart: number, { startsAgainIfItExits = false } = {}): Promise<acp.InitializeResponse> {
     this.endIfStoppedBeforeSpawning(ownStart);
     const launched: AgentLaunch = this.spec.launching
       ? await this.spec.launching(this.environment)
@@ -481,17 +485,22 @@ export class HarnessProcess {
     let exitedBecause = (_reason: AgentGone) => {};
     this.exited = new Promise((resolve) => (exitedBecause = resolve));
     let gone = false;
+    let answered = false;
+    let startsAgain = false;
     const goneBecause = (reason: AgentGone) => {
       if (gone) return;
       gone = true;
       launched.gone?.();
       if (this.startsSoFar === ownStart) {
         this.connection = undefined;
-        this.initialized = undefined;
         this.child = undefined;
         this.endInside = undefined;
-        this.stopReason = undefined;
-        this.listener.onExit(this, reason);
+        startsAgain = startsAgainIfItExits && !answered && reason.kind === "exited";
+        if (!startsAgain) {
+          this.initialized = undefined;
+          this.stopReason = undefined;
+          this.listener.onExit(this, reason);
+        }
       }
       exitedBecause(reason);
     };
@@ -530,7 +539,15 @@ export class HarnessProcess {
       goneBecause(this.stopReason ?? launched.goneAs?.() ?? { kind: "exited", how: String(code ?? signal) });
       setTimeout(() => connection.close(), LAST_OUTPUT_AFTER_EXIT_MS).unref();
     });
-    return this.initialize();
+    const answer = await this.initialize().catch((error) => {
+      if (!startsAgain) throw error;
+    });
+    if (answer && !startsAgain) {
+      answered = true;
+      return answer;
+    }
+    console.warn(`the ${this.spec.label} agent process (${this.spec.logName}) exited as it started, so it starts once more`);
+    return this.launch(ownStart);
   }
 
   private spawnedOrGone(launched: AgentLaunch, spawn: () => ChildProcess) {
@@ -586,7 +603,7 @@ export class HarnessProcess {
         }),
       );
     } catch (error) {
-      if (this.stopReason === undefined) void this.stop({ kind: "could-not-start", cause: error instanceof Error ? error.message : String(error) });
+      if (this.stopReason === undefined && this.child) void this.stop({ kind: "could-not-start", cause: error instanceof Error ? error.message : String(error) });
       throw error;
     } finally {
       clearTimeout(givingUp);
