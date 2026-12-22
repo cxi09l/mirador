@@ -367,7 +367,7 @@ export interface OpenApp {
 }
 
 /** What a view shows: sent to the pages that have the document open, on every change. */
-export interface AppDocumentState {
+export interface AppDocumentState<Document = unknown> {
   /** The open document's id, which its views name it by. */
   documentId: string;
   workspaceId: string;
@@ -381,7 +381,7 @@ export interface AppDocumentState {
   filesChange?: number;
   /** Counts, per workspace, the times HEAD or its tags may have moved, once a view asked for its refs. A view's onGitChange fires when it moves. Missing from hosts before plugin API 21. */
   gitChange?: number;
-  document: unknown;
+  document: Document;
   /**
    * The latest change that wasn't taken back. When an agent made it, a view highlights what its `touched` names, and Mirador says over the view
    * for a while what the agent did.

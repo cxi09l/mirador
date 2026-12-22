@@ -27,6 +27,7 @@ import {
   pluginItemPage,
   pluginWindowPage,
   workspaceTabPage,
+  type AppViewBridge,
 } from "../shared/canvas-document.ts";
 
 const assetsOrigin = "http://127.0.0.1:4601";
@@ -473,22 +474,7 @@ describe("serveCanvasAssets", () => {
 });
 
 interface FrameWindow {
-  mirador: {
-    readFile(path: string): Promise<Blob>;
-    mediaUrl(path: string): Promise<string>;
-    listFiles(): Promise<unknown>;
-    onFiles(listener: () => void): () => void;
-    gitRefs(): Promise<unknown>;
-    readFileAt(ref: string, path: string): Promise<Blob | null>;
-    changedSince(ref: string): Promise<unknown>;
-    onGitChange(listener: () => void): () => void;
-    open(file: string): Promise<void>;
-    prompt(text: string, options?: { images?: Blob[] }): Promise<void>;
-    select(selection: string | null): void;
-    run(task: string): void;
-    stopTask(): void;
-    storage: Storage;
-  };
+  mirador: AppViewBridge;
   localStorage: Storage;
 }
 

@@ -778,7 +778,7 @@ export interface ContextHint {
   action?: "compact";
 }
 
-/** One billed request a plugin knows of for a conversation: when it ran (epoch ms) and what it cost. Plugin API 28 brought it. */
+/** One billed request a plugin knows of for a conversation: when it ran (epoch ms) and what it cost. Plugin API 27 brought it. */
 export interface SpendEntry {
   at: number;
   amount: number;
@@ -787,7 +787,7 @@ export interface SpendEntry {
 
 /**
  * What a plugin knows a conversation actually cost, in place of its agent's estimate: timestamped entries (for period
- * filtering and per-turn attribution) or a total when only the whole conversation's spend is known. Plugin API 28 brought it.
+ * filtering and per-turn attribution) or a total when only the whole conversation's spend is known. Plugin API 27 brought it.
  */
 export interface ConversationSpend {
   entries?: SpendEntry[];
@@ -977,7 +977,7 @@ export interface CanvasHost<Data = unknown> {
   /**
    * What the conversation actually cost (since `since`, or all of it when null), e.g. from a gateway's logs, in place of
    * the agent's own estimate. Return null when the plugin does not track this conversation's profile or has no figure yet.
-   * Plugin API 28 brought it.
+   * Plugin API 27 brought it.
    */
   conversationSpend?(context: StatuslineContext, since: number | null): ConversationSpend | null | Promise<ConversationSpend | null>;
   /**

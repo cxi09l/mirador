@@ -1,4 +1,4 @@
-import { APP_MEDIA_PATH, APP_STORAGE_CHARACTERS, type AppStorageItems } from "./apps.ts";
+import { APP_MEDIA_PATH, APP_STORAGE_CHARACTERS, type AppDocumentState, type AppGitRefs, type AppStorageItems, type AppWorkspaceFiles } from "./apps.ts";
 import type { PluginItem } from "./canvas-plugins.ts";
 import { MAX_AREA_SIDE, MAX_BATCH_COMMENTS, MAX_MARKED_HTML, MAX_MARKED_TEXT, type WaitingMark } from "./page-marks.ts";
 import { viewportUnitsFromFrame, viewportUnitsInDeclarations } from "./viewport-units.ts";
@@ -415,6 +415,45 @@ function appBridge(frameId: string, storage: AppStorageItems) {
 })();`;
 }
 
+/**
+ * `window.mirador` in an app's view, as its bridge makes it. What it asks Mirador for rejects with the reason it can't be
+ * had, or when no answer comes in time.
+ */
+export interface AppViewBridge<Document = unknown> {
+  /** Hands the listener the open document's state, at once when it is known and again on every change; returns what stops it. */
+  onState(listener: (state: AppDocumentState<Document>) => void): () => void;
+  /** Hears that the workspace's files may have changed. Plugin API 6 brought it. */
+  onFiles(listener: () => void): () => void;
+  /** Hears that HEAD or the tags may have moved, once the view asked for its `gitRefs`. Plugin API 21 brought it. */
+  onGitChange(listener: () => void): () => void;
+  /** An operation the user made, for the plugin's `apply`; what comes of it arrives in the state. */
+  apply(operation: unknown): void;
+  /** Sends the agent of the conversation whose canvas shows the view a message; from plugin API 2 on, with up to four images, each a Blob of an image type. */
+  prompt(text: string, options?: { images?: Blob[] }): Promise<void>;
+  /** What the app keeps in the workspace, as localStorage does; `localStorage` in the view is this too. */
+  storage: Storage;
+  /** A file of the workspace, named from the document's folder; plugin API 6 brought those outside that folder, as "../notes.md". */
+  readFile(path: string): Promise<Blob>;
+  /** An address to stream a file from, named as for `readFile`, such as a video's. Plugin API 2 brought it. */
+  mediaUrl(path: string): Promise<string>;
+  /** Plugin API 6 brought it. */
+  listFiles(): Promise<AppWorkspaceFiles>;
+  /** Null outside a repository. Plugin API 21 brought it. */
+  gitRefs(): Promise<AppGitRefs | null>;
+  /** A file as it is at a git ref, named from the workspace; null when it isn't there. Plugin API 21 brought it. */
+  readFileAt(ref: string, path: string): Promise<Blob | null>;
+  /** The workspace's files that differ from a git ref. Plugin API 21 brought it. */
+  changedSince(ref: string): Promise<string[]>;
+  /** Opens the app on another file of the workspace, named from it. Plugin API 6 brought it. */
+  open(file: string): Promise<void>;
+  /** What the user has selected, in words for the agent, such as "shape s12"; null for nothing. Plugin API 33 brought it. */
+  select(selection: string | null): void;
+  /** Runs one of the plugin's tasks; its progress and end arrive in the state. Plugin API 2 brought it. */
+  run(task: string): void;
+  /** Stops the task that runs. Plugin API 2 brought it. */
+  stopTask(): void;
+}
+
 /** What a plugin item's view draws besides the item: how it is to look in Mirador, and what the user saw of it. */
 export interface PluginItemContext {
   /** When the agent last changed the item while the user had it in view; what the agent changed since is new to them. */
@@ -452,23 +491,23 @@ export interface PluginViewBridge<Data = unknown, State = unknown> {
   place: PluginViewPlace;
   /** In a room tab: true when the viewer can only read (collaborators and members) and cannot send actions; false for the owner and approvers. */
   readOnly?: boolean;
-  /** On the canvas: the item the view draws. Never called in the plugin's window. */
+  /** On the canvas: the item the view draws. Never called anywhere else. */
   onItem(listener: (item: PluginItem<Data>, context: PluginItemContext) => void): () => void;
   /** In the plugin's window or tab: what its `window.state`, `workspaceTab.state`, or `roomTab.state` returns. Never called on the canvas. */
   onState(listener: (state: State) => void): () => void;
   /** On the canvas, reaches the plugin's `action` with the item; in its window, `window.action`; in its tab, `workspaceTab.action`; in a room tab, `roomTab.action`. */
   send(action: unknown): Promise<unknown>;
-  /** To the agent of the conversation whose canvas shows the view; rejects in the plugin's window, which belongs to no conversation. */
+  /** To the agent of the conversation the view is beside; rejects in the plugin's window and in a room tab, which belong to no single conversation. */
   prompt(text: string): Promise<void>;
-  /** In the plugin's tab: starts a conversation in the workspace, on its default profile, working on `text` at once, and shows it. */
+  /** In the plugin's workspace tab: starts a conversation in the workspace, on its default profile, working on `text` at once, and shows it; rejects anywhere else. */
   startConversation(text: string): Promise<void>;
-  /** In the plugin's tab: adds `text` to what the user is writing in the conversation's composer, for them to finish and send. */
+  /** In the plugin's workspace tab: adds `text` to what the user is writing in the conversation's composer, for them to finish and send; rejects anywhere else. */
   addToComposer(text: string): Promise<void>;
   /** Opens an http(s) link in a new tab, or the system's browser in the desktop app. */
   openLink(url: string): void;
-  /** Does nothing in the plugin's window. */
+  /** Does nothing but on the canvas. */
   setFullscreen(on: boolean): void;
-  /** Only where files open: Mirador's canvas has it, the phone doesn't. */
+  /** Opens a file, by a path relative to the conversation's workspace or an absolute one. Only Mirador's canvas has it, where the viewer may open files; no tab or window has it, nor the phone. */
   openFile?(path: string): void;
   /**
    * Where conversations open: on the canvas, shows a conversation the plugin's tool or action started from the item's
