@@ -56,9 +56,9 @@ import { quoted } from "./quoted.ts";
  * API 40 tells a plugin's `replied` why a conversation it started failed (`problem`); API 41 lets a workspace tab keep a
  * state of its own for each conversation it is open in (`perConversation`), and tells a plugin's `activity` which
  * workspace the conversation is in; API 42 lets a workspace tab and background work stop a conversation they started and
- * read its tokens and cost.
+ * read its tokens and cost; API 43 tells an app's `describe` which part of its document the agent asked app_state for.
  */
-export const APP_PLUGIN_API = 42;
+export const APP_PLUGIN_API = 43;
 
 /** The first plugin API whose workspace tab may keep a state of its own for each conversation it is open in. */
 export const TAB_PER_CONVERSATION_API = 41;
@@ -231,8 +231,12 @@ export interface AppHost<Document = unknown> {
    * operation that undoes it; touched names what it changed, for the view to show.
    */
   apply(document: Document, operation: unknown, author: AppAuthor): { document: Document; inverse: unknown; summary: string; touched?: string[] };
-  /** The document in words, for the agent. */
-  describe(document: Document): string;
+  /**
+   * The document in words, for the agent. `asked.part` is what the agent wrote in app_state's `part`, in the terms the
+   * plugin's own words taught it, such as a range of a big sheet; none asks for the document as a whole. Mirador passes
+   * `asked` from plugin API 43 on, so without it app_state takes no part.
+   */
+  describe(document: Document, asked?: { part?: string }): string;
   /**
    * The document for a file the app edits rather than one of its own, both relative to the workspace, as a video editor keeps
    * clip.media.json for clip.mp4; null for the app's own document. With it, app_open takes the edited file itself.

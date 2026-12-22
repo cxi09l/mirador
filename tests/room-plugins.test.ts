@@ -828,6 +828,7 @@ describe("brought agent plugin proxying (slice 4)", () => {
       const stateCall = await callTool("app_state", { app: "counter" });
       expect(stateCall.isError).toBe(false);
       expect(stateCall.text).toContain("Counter on brought.counter.json");
+      expect((await callTool("app_state", { app: "counter", part: "tens" })).text).toContain("Asked for tens, of a count of 0.");
       expect(rooms.approvals(room.id)).toHaveLength(0);
 
       // Taking out the brought agent forgets its open app pointer.
