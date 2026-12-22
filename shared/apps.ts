@@ -55,9 +55,10 @@ import { quoted } from "./quoted.ts";
  * canvas host module export and import per-workspace plugin data through Mirador's settings transfer (`workspaceTransfer`);
  * API 40 tells a plugin's `replied` why a conversation it started failed (`problem`); API 41 lets a workspace tab keep a
  * state of its own for each conversation it is open in (`perConversation`), and tells a plugin's `activity` which
- * workspace the conversation is in.
+ * workspace the conversation is in; API 42 lets a workspace tab and background work stop a conversation they started and
+ * read its tokens and cost.
  */
-export const APP_PLUGIN_API = 41;
+export const APP_PLUGIN_API = 42;
 
 /** The first plugin API whose workspace tab may keep a state of its own for each conversation it is open in. */
 export const TAB_PER_CONVERSATION_API = 41;

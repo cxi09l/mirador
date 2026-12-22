@@ -605,6 +605,17 @@ export interface WorkspaceTabContext extends ReadsTimes {
    * that this plugin didn't start. Plugin API 35 brought it.
    */
   bringUp(conversationId: string): void;
+  /**
+   * The tokens and cost, so far, of a conversation this plugin started in this workspace; null once it was deleted,
+   * which `activity` doesn't tell. Throws for one the plugin didn't start here. Plugin API 42 brought it.
+   */
+  usageOf(conversationId: string): ConversationUsage | null;
+  /**
+   * Stops the turn of a conversation this plugin started in this workspace, as the user's Stop does; `activity` then
+   * hears it end as "stopped". Does nothing for one that isn't at work yet or any more, or that the user has written in,
+   * which made it theirs. Throws for one the plugin didn't start here. Plugin API 42 brought it.
+   */
+  stopConversation(conversationId: string): Promise<void>;
 }
 
 /** What a plugin's notification says: a line for its title, and a sentence or two under it. */

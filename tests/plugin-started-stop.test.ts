@@ -228,3 +228,62 @@ test("a host restart's stop of that turn leaves its question open, for the answe
 
   expect(questionStatus()).toBe("waiting");
 });
+
+/** A conversation the routines plugin started in the workspace for its own work, as a routine that came due does. */
+async function routineRunOn(helper: unknown) {
+  const service = callerBesideHelper(helper);
+  const ended: string[] = [];
+  service.conversations.hearActivityWith((conversationId, activity) => {
+    if (activity.kind === "turn-ended") ended.push(`${conversationId} ${activity.ended}`);
+  });
+  const run = await service.conversations.startForPlugin("w1", "Routines", { profileId: "helper", prompt: "Check the price" }, { plugin: "routines" });
+  return { ...service, run, ended };
+}
+
+test("a plugin stops the run it started in a workspace, which its activity hears end as stopped", async () => {
+  const { agent, prompted, cancels } = hangingAgent();
+  const { conversations, run, ended } = await routineRunOn(agent);
+  await prompted;
+  await conversations.stopForPlugin("w1", "routines", run.id);
+  expect(cancels()).toBe(1);
+  while (ended.length === 0) await Bun.sleep(5);
+  expect(ended).toEqual([`${run.id} stopped`]);
+  await conversations.stopForPlugin("w1", "routines", run.id);
+  expect(cancels(), "its work has ended").toBe(1);
+});
+
+test("a run the user wrote in is theirs, so its plugin no longer stops it", async () => {
+  const { agent, prompted, cancels } = hangingAgent();
+  const { conversations, run } = await routineRunOn(agent);
+  await prompted;
+  void conversations.send(run.id, "Look at the weekend too").catch(() => {});
+  await conversations.stopForPlugin("w1", "routines", run.id);
+  expect(cancels()).toBe(0);
+  await conversations.cancel(run.id);
+});
+
+test("nor once what the user wrote joined the running turn", async () => {
+  const { agent, prompted, cancels } = hangingAgent();
+  const steered = Promise.withResolvers<void>();
+  const steering = { ...agent, canSteer: async () => true, stopsSubagentsWhenSteered: () => false, steer: async () => (steered.resolve(), "injected") };
+  const { conversations, store, run } = await routineRunOn(steering);
+  await prompted;
+  await conversations.send(run.id, "Look at the weekend too");
+  await steered.promise;
+  while (store.userWroteInChatAt(run.id) === null) await Bun.sleep(5);
+  await conversations.stopForPlugin("w1", "routines", run.id);
+  expect(cancels()).toBe(0);
+  await conversations.cancel(run.id);
+});
+
+test("a plugin reads the tokens and cost of the run it started, null once deleted, and reaches no other plugin's or workspace's", async () => {
+  const { agent } = quickAgent();
+  const { conversations, store, run, ended } = await routineRunOn({ ...agent, prompt: async () => ({ stopReason: "end_turn", usage: { inputTokens: 12, outputTokens: 5, totalTokens: 17 } }) });
+  while (ended.length === 0) await Bun.sleep(5);
+  expect(conversations.usageForPlugin("w1", "routines", run.id)).toMatchObject({ inputTokens: 12, outputTokens: 5, turns: 1, cost: null });
+  expect(() => conversations.usageForPlugin("w1", "delegate", run.id)).toThrow(`Conversation ${run.id} wasn't started by the delegate plugin in this workspace.`);
+  await expect(conversations.stopForPlugin("w2", "routines", run.id)).rejects.toThrow("wasn't started by the routines plugin in this workspace");
+  store.deleteConversation(run.id);
+  expect(conversations.usageForPlugin("w1", "routines", run.id)).toBeNull();
+  await conversations.stopForPlugin("w1", "routines", run.id);
+});

@@ -163,6 +163,10 @@ export type StartInWorkspace = (workspaceId: string, pluginTitle: string, start:
 /** Moves a conversation the plugin named keeps in a sidebar fold of the workspace into the list. */
 export type BringUp = (workspaceId: string, plugin: string, conversationId: string) => void;
 
+export type StopInWorkspace = (workspaceId: string, plugin: string, conversationId: string) => Promise<void>;
+
+export type ReadWorkspaceUsage = (workspaceId: string, plugin: string, conversationId: string) => ConversationUsage | null;
+
 /** `pluginTitle` names whose the posted room message shows as. */
 export type PostInRoom = (roomId: string, pluginTitle: string, post: RoomPluginPost) => PostedRoomMessage;
 
@@ -269,6 +273,14 @@ export class CanvasPlugins {
     throw new Error("Mirador can't bring conversations up yet.");
   };
 
+  private stopInWorkspace: StopInWorkspace = async () => {
+    throw new Error("Mirador can't stop conversations yet.");
+  };
+
+  private readWorkspaceUsage: ReadWorkspaceUsage = () => {
+    throw new Error("Mirador can't read usage yet.");
+  };
+
   private postInRoom: PostInRoom = () => {
     throw new Error("Mirador can't post in rooms yet.");
   };
@@ -350,6 +362,14 @@ export class CanvasPlugins {
 
   bringsUpConversationsWith(bringUp: BringUp) {
     this.bringUp = bringUp;
+  }
+
+  stopsWorkspaceConversationsWith(stop: StopInWorkspace) {
+    this.stopInWorkspace = stop;
+  }
+
+  readsWorkspaceUsageWith(read: ReadWorkspaceUsage) {
+    this.readWorkspaceUsage = read;
   }
 
   postsInRoomsWith(post: PostInRoom) {
@@ -1185,6 +1205,8 @@ export class CanvasPlugins {
       },
       notify: (said) => this.tellUser(workspace.name, pluginNotificationText(said)),
       bringUp: (conversationId) => this.bringUp(workspaceId, plugin.manifest.name, conversationId),
+      usageOf: (conversationId) => this.readWorkspaceUsage(workspaceId, plugin.manifest.name, conversationId),
+      stopConversation: (conversationId) => this.stopInWorkspace(workspaceId, plugin.manifest.name, conversationId),
     };
   }
 

@@ -1245,6 +1245,31 @@ export class ConversationService {
     this.republish(conversationId);
   }
 
+  /** For a plugin's own work: stops the turn of a conversation it started in the workspace, unless the user wrote there since, which makes it theirs. */
+  async stopForPlugin(workspaceId: string, plugin: string, conversationId: string): Promise<void> {
+    const conversation = this.startedForPlugin(workspaceId, plugin, conversationId);
+    if (conversation && this.runtime(conversationId).running && !this.userWroteIn(conversationId)) await this.stopForGood(conversationId);
+  }
+
+  private userWroteIn(conversationId: string): boolean {
+    const queuedByUser = this.runtime(conversationId).queuedMessages.some(({ fromScript, fromMirador, fromPlugin }) => !fromScript && !fromMirador && !fromPlugin);
+    return queuedByUser || !this.lastWrittenInByAPlugin(conversationId);
+  }
+
+  /** For a plugin's own work: the tokens and cost so far of a conversation it started in the workspace; null once it was deleted. */
+  usageForPlugin(workspaceId: string, plugin: string, conversationId: string): ConversationUsage | null {
+    return this.startedForPlugin(workspaceId, plugin, conversationId) ? this.usageSoFar(conversationId) : null;
+  }
+
+  /** A conversation the plugin started for its own work in the workspace, undefined once deleted; any other throws. */
+  private startedForPlugin(workspaceId: string, plugin: string, conversationId: string): Conversation | undefined {
+    const conversation = this.store.findConversation(conversationId);
+    if (conversation && (conversation.workspaceId !== workspaceId || conversation.ownedByPlugin !== plugin)) {
+      throw new Error(`Conversation ${conversationId} wasn't started by the ${plugin} plugin in this workspace.`);
+    }
+    return conversation;
+  }
+
   /** The user wrote in a conversation a plugin kept in a fold, which makes it theirs: it stands in the list, and its turn ends tell them. */
   private takeOutOfFold(conversationId: string) {
     this.store.setPluginFold(conversationId, null);
@@ -1293,15 +1318,18 @@ export class ConversationService {
     }
     if (startedBy.reply && !this.lastWrittenInByAPlugin(conversationId)) return;
     const runtime = this.runtime(conversationId);
-    if (runtime.running) {
-      this.stopJobsWakingIt(conversationId);
-      this.withdrawQuestions(conversationId);
-      return this.cancel(conversationId);
-    }
+    if (runtime.running) return this.stopForGood(conversationId);
     if (this.resumedByAJob(conversationId)) {
       this.deliverOwedReply(conversationId, "stopped");
       this.stopJobsWakingIt(conversationId);
     } else if (!startedBy.reply) runtime.stoppedBeforeItsFirstTurn = true;
+  }
+
+  /** Stops the turn at work, with the jobs that would wake its agent again and the questions it asked. */
+  private stopForGood(conversationId: string) {
+    this.stopJobsWakingIt(conversationId);
+    this.withdrawQuestions(conversationId);
+    return this.cancel(conversationId);
   }
 
   /**
@@ -1343,6 +1371,10 @@ export class ConversationService {
     if (!this.startedFromCallerBy(conversation.startedBy, callerId, plugin)) {
       throw new Error(`Conversation ${conversationId} wasn't started by the ${plugin} plugin from this conversation, so its usage can't be read from here.`);
     }
+    return this.usageSoFar(conversationId);
+  }
+
+  private usageSoFar(conversationId: string): ConversationUsage {
     const tokens = this.store.listEventsOfTypes(conversationId, ["turn-end", "error"]).flatMap(({ event }) => (endsTurnWithSpend(event) && event.usage ? [event.usage] : []));
     const sum = (key: keyof TurnUsage) => tokens.reduce((total, usage) => total + usage[key], 0);
     return {

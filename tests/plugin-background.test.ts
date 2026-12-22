@@ -251,6 +251,25 @@ describe("a plugin's fold for the conversations it starts", () => {
   });
 });
 
+describe("a conversation a plugin started in a workspace", () => {
+  test("is stopped and its usage read in the tab's workspace, as the plugin's", async () => {
+    const asked: string[][] = [];
+    const usage = { inputTokens: 1, outputTokens: 2, cachedReadTokens: 0, cachedWriteTokens: 0, cost: null, turns: 1 };
+    let handed: PluginBackgroundContext | undefined;
+    const { plugins } = await starterHost({ starter: { ...starter, background: (context) => void (handed = context) } });
+    plugins.stopsWorkspaceConversationsWith(async (...names) => void asked.push(["stop", ...names]));
+    plugins.readsWorkspaceUsageWith((...names) => {
+      asked.push(["usage", ...names]);
+      return usage;
+    });
+    plugins.startBackgroundWork();
+    const workspace = handed!.inWorkspace("w1");
+    await workspace.stopConversation("run-1");
+    expect(workspace.usageOf("run-1")).toEqual(usage);
+    expect(asked).toEqual([["stop", "w1", "starter", "run-1"], ["usage", "w1", "starter", "run-1"]]);
+  });
+});
+
 describe("a plugin for an API before 23, which names profiles", () => {
   async function olderStarter() {
     const { plugins } = await canvasPluginHost(FIXTURES_NAMING_PROFILES, storeWithProfiles());
