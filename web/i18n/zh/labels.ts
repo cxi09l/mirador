@@ -55,6 +55,7 @@ export const labels: Messages["labels"] = {
     templates: "模板",
     files: "文件和链接",
     host: "Host",
+    computer: "电脑",
     voice: "语音",
     media: "媒体",
     terminal: "终端",

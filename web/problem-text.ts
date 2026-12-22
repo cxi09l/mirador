@@ -472,6 +472,8 @@ export function problemText(problem: HostProblem, words: ProblemWords): string {
       return words.voiceEngineModelBeingRemoved(problem.model);
     case "voice-engine-model-downloading":
       return words.voiceEngineModelDownloading(problem.model);
+    case "no-desktop-session":
+      return words.noDesktopSession;
     case "voice-engine-model-not-on-mac":
       return words.voiceEngineModelNotOnMac(problem.model);
     case "voice-profile-has-no-key":

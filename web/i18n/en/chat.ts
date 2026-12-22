@@ -64,6 +64,8 @@ export const chat = {
     stopped: "stopped",
     stop: "Stop",
     terminal: (id: string) => `(terminal ${id})`,
+    screenshot: "Screenshot",
+    screenshotDeleted: "The screenshot was deleted when the turn ended.",
   },
   commandDelivery: {
     sent: "Sent to the agent with your message",

@@ -46,6 +46,7 @@ export const labels: Messages["labels"] = {
     templates: "Sablonok",
     files: "Fájlok és linkek",
     host: "Host",
+    computer: "Számítógép",
     voice: "Hang",
     media: "Média",
     terminal: "Terminál",

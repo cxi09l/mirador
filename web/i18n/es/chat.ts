@@ -60,6 +60,8 @@ export const chat: Messages["chat"] = {
     stopped: "detenido",
     stop: "Detener",
     terminal: (id) => `(terminal ${id})`,
+    screenshot: "Captura de pantalla",
+    screenshotDeleted: "La captura de pantalla se borró al terminar el turno.",
   },
   commandDelivery: {
     sent: "Enviado al agente con tu mensaje",

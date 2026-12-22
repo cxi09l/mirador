@@ -1,0 +1,166 @@
+import { afterAll, afterEach, expect, test } from "bun:test";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { ComputerSetup } from "../host/computer/computer-setup.ts";
+import type { ComputerStatus } from "../shared/computer-setup.ts";
+import { serveFakeDriverRelease } from "./fake-driver-release.ts";
+
+const root = mkdtempSync(join(tmpdir(), "computer-setup-"));
+const download = await serveFakeDriverRelease(join(root, "release"));
+afterAll(async () => {
+  download.stop();
+  rmSync(root, { recursive: true, force: true });
+});
+
+const changedVariables = ["FAKE_DRIVER_GRANTS", "FAKE_DRIVER_LOG", "DISPLAY", "WAYLAND_DISPLAY", "PATH"] as const;
+const variablesBefore = Object.fromEntries(changedVariables.map((name) => [name, process.env[name]]));
+const running: ComputerSetup[] = [];
+afterEach(async () => {
+  await Promise.all(running.splice(0).map((setup) => setup.stop()));
+  for (const name of changedVariables) {
+    if (variablesBefore[name] === undefined) delete process.env[name];
+    else process.env[name] = variablesBefore[name];
+  }
+});
+
+function setupOn(platform: NodeJS.Platform, { dataDir = mkdtempSync(join(root, "data-")), on = false, release = download.release as typeof download.release | null, systemVersion = "27.3.0" } = {}) {
+  const grantsFile = join(dataDir, "grants.json");
+  const logFile = join(dataDir, "log");
+  process.env.FAKE_DRIVER_GRANTS = grantsFile;
+  process.env.FAKE_DRIVER_LOG = logFile;
+  process.env.DISPLAY = ":0";
+  const allow = (accessibility: boolean, screen_recording: boolean) => writeFileSync(grantsFile, JSON.stringify({ accessibility, screen_recording }));
+  const seen: ComputerStatus[] = [];
+  const opened: string[][] = [];
+  const setup: ComputerSetup = new ComputerSetup({
+    open: (args) => opened.push(args),
+    systemVersion,
+    dataDir,
+    platform,
+    release,
+    permissions: { refusal: () => null, allowsWithoutAsking: () => true, ask: async () => "denied", allowed: () => [], allow() {} },
+    switchedOn: { get: () => on, set: (now) => (on = now) },
+    onChange: () => seen.push(setup.status()),
+  });
+  running.push(setup);
+  const starts = () => readFileSync(logFile, "utf8").split("\n").filter((line) => line.includes('"mode":"mcp"') && line.includes('"cwd"')).length;
+  return { setup, seen, allow, dataDir, starts, opened };
+}
+
+test("setting it up on macOS downloads the driver, then waits for what macOS has to allow", async () => {
+  const { setup, seen, allow, starts } = setupOn("darwin");
+  allow(false, false);
+  expect(setup.status()).toMatchObject({ driver: { state: "not-installed" }, on: false, system: "macos", downloadBytes: download.release.size, grants: null });
+  expect(setup.isOn()).toBe(false);
+  await setup.setUp();
+  expect(seen.map(({ driver }) => driver.state)).toContain("installing");
+  expect(setup.status()).toMatchObject({ driver: { state: "installed" }, on: true, grants: { accessibility: false, screenRecording: false }, problem: null });
+  allow(true, true);
+  await setup.check();
+  expect(setup.status().grants).toEqual({ accessibility: true, screenRecording: true });
+  expect(starts()).toBe(2);
+  await setup.check();
+  expect(starts()).toBe(2);
+});
+
+test("the page can open the macOS lists and show the driver to add to them", async () => {
+  const { setup, opened, dataDir } = setupOn("darwin");
+  await setup.handle({ type: "computer.show-driver" });
+  expect(opened).toEqual([]);
+  await setup.handle({ type: "computer.set-up" });
+  await setup.handle({ type: "computer.show-grant", grant: "accessibility" });
+  await setup.handle({ type: "computer.show-grant", grant: "screenRecording" });
+  await setup.handle({ type: "computer.show-driver" });
+  expect(opened.map((args) => args.join(" "))).toEqual([expect.stringContaining("?Privacy_Accessibility"), expect.stringContaining("?Privacy_ScreenCapture"), `-R ${join(dataDir, "computer", "driver", "cua-driver")}`]);
+  const onLinux = setupOn("linux");
+  await onLinux.setup.handle({ type: "computer.show-grant", grant: "accessibility" });
+  expect(onLinux.opened).toEqual([]);
+});
+
+test("only a newer macOS leaves adding the driver to its lists to the user", () => {
+  expect(setupOn("darwin").setup.status().grantsAddedByHand).toBe(true);
+  expect(setupOn("darwin", { systemVersion: "25.1.0" }).setup.status().grantsAddedByHand).toBe(false);
+  expect(setupOn("linux").setup.status().grantsAddedByHand).toBe(false);
+});
+
+test("asking again while nothing changes tells the page nothing", async () => {
+  const { setup, seen, allow } = setupOn("darwin");
+  allow(true, false);
+  await setup.setUp();
+  const told = seen.length;
+  await Promise.all([setup.check(), setup.check()]);
+  await setup.check();
+  expect(seen).toHaveLength(told);
+});
+
+test("agents can use it once it is set up, until it is switched off or removed", async () => {
+  const { setup } = setupOn("linux");
+  await setup.setUp();
+  expect(setup.isOn()).toBe(true);
+  expect((await setup.control!.apps("a")).text).toContain("Notes");
+  await setup.switchTo(false);
+  expect(setup.isOn()).toBe(false);
+  await expect(setup.control!.apps("a")).rejects.toThrow("Computer control is off");
+  await setup.switchTo(true);
+  expect((await setup.control!.apps("a")).text).toContain("Notes");
+  await setup.remove();
+  expect(setup.status()).toMatchObject({ driver: { state: "not-installed" }, on: false });
+  expect(setup.isOn()).toBe(false);
+});
+
+test("removed while it is set up or checked, nothing of it comes back", async () => {
+  const { setup, dataDir, allow } = setupOn("darwin");
+  allow(false, false);
+  await setup.setUp();
+  const checked = setup.check();
+  const removed = setup.remove();
+  const switchedBackOn = setup.switchTo(true);
+  expect(setup.isOn()).toBe(false);
+  await Promise.all([checked, removed, switchedBackOn]);
+  expect(setup.status()).toMatchObject({ driver: { state: "not-installed" }, grants: null, problem: null });
+  expect(existsSync(join(dataDir, "computer", "driver"))).toBe(false);
+
+  await Promise.all([setup.remove(), setup.setUp()]);
+  expect(setup.status()).toMatchObject({ driver: { state: "installed" }, on: true, problem: null });
+});
+
+test("switched off in the middle of a check, it has no problem to show", async () => {
+  const { setup, seen } = setupOn("linux");
+  await setup.setUp();
+  const checked = setup.check();
+  await setup.switchTo(false);
+  await checked;
+  await setup.switchTo(true);
+  expect(seen.map(({ problem }) => problem).filter(Boolean)).toEqual([]);
+});
+
+test("a host started again finds it set up", async () => {
+  const { setup, dataDir } = setupOn("linux");
+  await setup.setUp();
+  await setup.stop();
+  const again = setupOn("linux", { dataDir, on: true }).setup;
+  await again.load();
+  expect(again.isOn()).toBe(true);
+});
+
+test("a computer without a desktop session is said to have none, until it has one", async () => {
+  const { setup } = setupOn("linux");
+  await setup.setUp();
+  await setup.switchTo(false);
+  const folderWithoutSystemctl = root;
+  Object.assign(process.env, { DISPLAY: "", WAYLAND_DISPLAY: "", PATH: folderWithoutSystemctl });
+  await setup.switchTo(true);
+  expect(setup.status().problem).toEqual({ code: "no-desktop-session" });
+  Object.assign(process.env, { DISPLAY: ":0", PATH: variablesBefore.PATH });
+  await setup.check();
+  expect(setup.status().problem).toBeNull();
+});
+
+test("a system the driver has no version for offers nothing", async () => {
+  const { setup } = setupOn("linux", { release: null });
+  expect(setup.control).toBeNull();
+  await setup.setUp();
+  expect(setup.status()).toMatchObject({ driver: { state: "unsupported" }, downloadBytes: 0 });
+  expect(setup.isOn()).toBe(false);
+});

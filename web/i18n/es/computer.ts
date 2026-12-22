@@ -1,0 +1,52 @@
+import type { Messages } from "../en/index.ts";
+
+export const computer: Messages["computer"] = {
+  title: "Control del equipo",
+  intro:
+    "Los agentes ven las aplicaciones abiertas en este equipo, y hacen clic y escriben en ellas en segundo plano. Te piden permiso una vez por aplicación en cada conversación. Los agentes que trabajan en un sandbox o en una sala no lo tienen.",
+  unsupported: "No hay ninguna versión de cua-driver para este sistema, así que los agentes no pueden controlar este equipo.",
+  setUp: (megabytes) => `Configurar (descarga ${megabytes} MB)`,
+  tryAgain: "Reintentar",
+  about: "Descarga cua-driver, un programa de código abierto. No envía datos de uso ni se actualiza solo.",
+  settingUp: "Configurando el control del equipo",
+  downloading: (done, total) => `Descargando: ${done} de ${total} MB`,
+  cancel: "Cancelar",
+  grantsTitle: "Permisos en macOS",
+  grants: { accessibility: "Accesibilidad", screenRecording: "Grabación de pantalla" },
+  grantsFor: { accessibility: "para hacer clic y escribir", screenRecording: "para ver las ventanas" },
+  given: "Permitido",
+  missing: "Falta",
+  openSystemSettings: "Abrir en Ajustes del Sistema",
+  openSystemSettingsFor: (grant) => `Abrir ${grant} en Ajustes del Sistema`,
+  addByHand: "Abre la lista con el botón de arriba y haz clic en +. macOS no lo pregunta por sí solo, así que lo añades tú.",
+  chooseDriver: "Elige la aplicación CuaDriver.",
+  showDriver: "Mostrar en el Finder",
+  turnOnDriver: "Abre la lista con el botón de arriba y activa CuaDriver. Si no está en la lista, añádelo con +.",
+  movesOn: "Esta página avanza sola en cuanto ambos estén permitidos.",
+  allow: "Los agentes pueden controlar este equipo",
+  states: { ready: "Listo", checking: "Comprobando…", off: "Desactivado", problem: "No funciona" },
+  caution:
+    "Pedirte permiso protege de los errores, pero no es una barrera de seguridad: mientras esté configurado, un agente que se ejecuta fuera de un sandbox también puede usarlo desde su shell sin que Mirador te pregunte.",
+  remove: "Quitar",
+  confirmRemove: "¿Quitar?",
+  confirmRemoveHint: "Haz clic otra vez para quitarlo",
+  removeHint: "Elimina el programa descargado.",
+  removeHintMac: "Elimina el programa descargado. Los permisos que le diste en macOS se retiran en Ajustes del Sistema.",
+  card: {
+    control: (app) => `Controlar ${app}`,
+    controlHint: "El agente ve las ventanas de la aplicación, y hace clic y escribe en ellas en segundo plano. Mientras tanto puedes trabajar en otras aplicaciones.",
+    reach: {
+      terminal: "Es una terminal, así que el agente puede ejecutar cualquier comando en ella.",
+      browser: "Es un navegador, así que el agente puede usar los sitios donde tienes la sesión iniciada.",
+    },
+    foreground: (app) => `Traer ${app} al frente`,
+    foregroundHint: "Esto no funciona en segundo plano. El agente usa tu ratón y tu teclado, y la aplicación pasa al frente.",
+    options: {
+      conversation: "Permitir en esta conversación",
+      turn: "Permitir hasta que termine el turno",
+      once: "Permitir una vez",
+      deny: "Denegar",
+    },
+  },
+  yolo: "YOLO del equipo",
+};

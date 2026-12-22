@@ -150,6 +150,7 @@ import type { Store } from "./store.ts";
 import type { TerminalService } from "./terminals.ts";
 import { VoiceUnavailable, type Voice } from "./voice/voice.ts";
 import type { VoiceEngine } from "./voice/engine/engine.ts";
+import type { ComputerSetup } from "./computer/computer-setup.ts";
 import type { KeepAwakeHold } from "./keep-awake.ts";
 import { computerName } from "./machine-name.ts";
 import { TunnelRefused, type PeerToPeer, type TunnelEnd, type TunnelListener } from "./p2p/service.ts";
@@ -196,6 +197,7 @@ export interface HostServices {
   droppedFiles: DroppedFiles;
   voice: Voice;
   voiceEngine: VoiceEngine;
+  computerSetup: ComputerSetup;
   restart: HostRestart;
   desktopApp: DesktopAppCheck;
   newerVersion: NewerVersionWatcher;
@@ -257,6 +259,7 @@ const problemReply = (problem: HostProblem, requestId?: string): ServerMessage =
 type FileLink = Extract<ClientMessage, { type: "files.open" }>;
 
 const ONLY_OWN_PAGES_SET_UP_VOICE = problemReply({ code: "only-own-pages-set-up-voice" });
+const ONLY_OWN_PAGES_SET_UP_COMPUTER = problemReply({ code: "only-own-pages-set-up-computer" });
 const MODEL_IN_USE = problemReply({ code: "voice-model-in-use" });
 /** What a failed request gets back: the error in English, and the problem it was about when the host described it. */
 const failure = (error: unknown) => ({ message: errorMessage(error), ...problemOf(error) });
@@ -381,6 +384,7 @@ export function startServer(services: HostServices) {
     droppedFiles,
     voice,
     voiceEngine,
+    computerSetup,
     restart,
     desktopApp,
     newerVersion,
@@ -1835,6 +1839,17 @@ export function startServer(services: HostServices) {
     });
   }
 
+  /** A screenshot the computer tools took, held in memory until the turn ends, for the owner alone. */
+  function serveComputerShot(request: Bun.BunRequest<"/computer-shots/:conversationId/:id">) {
+    const { conversationId, id } = request.params;
+    const refused = refusedAttachmentRequest(request, conversationId);
+    if (refused) return refused;
+    const shot = conversations.computerShots.read(conversationId, id);
+    const headers = { "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff" };
+    if (!shot || !extensionFor(shot.mimeType)) return new Response("not found", { status: 404, headers });
+    return new Response(shot.bytes, { headers: { ...headers, "Content-Type": shot.mimeType } });
+  }
+
   /** An image file on this machine that an agent's reply names by its path, such as a screenshot it took. */
   async function serveLocalImage(request: Bun.BunRequest<"/conversations/:conversationId/local-image">) {
     const refused = refusedAttachmentRequest(request, request.params.conversationId);
@@ -2982,6 +2997,8 @@ export function startServer(services: HostServices) {
       }
       case "conversation.set-bypass-permissions":
         return conversations.setBypassPermissions(message.conversationId, message.bypassPermissions);
+      case "conversation.set-computer-yolo":
+        return conversations.setComputerYolo(message.conversationId, message.computerYolo);
       case "conversation.set-sandboxed":
         return workspaceSandboxes.setConversationSandboxed(message.conversationId, message.sandboxed === true, message.allowsSharedKernel === true ? true : undefined);
       case "conversation.set-config":
@@ -3416,6 +3433,15 @@ export function startServer(services: HostServices) {
         if (!socket.data.readsProfileLaunch) return reply(ONLY_OWN_PAGES_SET_UP_VOICE);
         if (thisMacModelsInUse(store.voiceSettings()).includes(message.model)) return reply(MODEL_IN_USE);
         return await voiceEngine.removeModel(message.model);
+      case "computer.set-up":
+      case "computer.cancel":
+      case "computer.switch":
+      case "computer.remove":
+      case "computer.check":
+      case "computer.show-grant":
+      case "computer.show-driver":
+        if (!socket.data.readsProfileLaunch) return reply(ONLY_OWN_PAGES_SET_UP_COMPUTER);
+        return await computerSetup.handle(message);
       case "media.settings.save":
         return reply({ type: "settings.saved", requestId: message.requestId, ...saveMediaGenSettingsFrom(socket, message.settings) });
       case "media.models.discover": {
@@ -3899,6 +3925,7 @@ export function startServer(services: HostServices) {
     "/conversations/:conversationId/events/:seq/images/:index": { GET: serveEventImage },
     "/conversations/:conversationId/local-image": { GET: serveLocalImage },
     "/conversations/:conversationId/files/:grant": { GET: serveShownFile },
+    "/computer-shots/:conversationId/:id": { GET: serveComputerShot },
     "/media-library/reference": { POST: uploadMediaReference },
     "/media-library/:mediaId": { GET: (request: Bun.BunRequest<"/media-library/:mediaId">) => serveMediaLibrary(request, request.params.mediaId, "main") },
     "/media-library/:mediaId/thumbnail": { GET: (request: Bun.BunRequest<"/media-library/:mediaId/thumbnail">) => serveMediaLibrary(request, request.params.mediaId, "thumbnail") },
@@ -4033,6 +4060,7 @@ export function startServer(services: HostServices) {
     if (!socket.data.isOwner) hub.send(socket, waitingToJoin(socket.data.personId));
     hub.send(socket, voiceSettingsFor(socket));
     hub.send(socket, { type: "voice.engine", engine: voiceEngine.status() });
+    hub.send(socket, { type: "computer.status", status: computerSetup.status() });
   }
 
   /** Who is in the room, in which role, changed: who is there, who confirms its questions and what waits for whom follow. */

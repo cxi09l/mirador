@@ -3085,8 +3085,17 @@ label.plugin-switch:has(input:disabled),
   font-size: calc(14.5px * var(--font-scale));
   font-weight: 600;
   margin: 0;
-  flex: 1 1 auto;
+  flex: 1 1000 auto;
   min-width: 4em;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* The status gives up its room last, once the title can't. */
+.title-line > .badge {
+  flex-shrink: 1;
+  min-width: 3em;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -3117,7 +3126,7 @@ label.plugin-switch:has(input:disabled),
 
 /* The title is what tells conversations apart, so the settings give up their room first. */
 .header-actions > button.conversation-settings-toggle {
-  flex-shrink: 1000;
+  flex-shrink: 1000000;
 }
 
 @container (max-width: 300px) {
@@ -3217,6 +3226,37 @@ button.conversation-settings-toggle.on {
   background: color-mix(in srgb, var(--warn) 18%, transparent);
   color: var(--warn);
   font-weight: 600;
+}
+
+.computer-yolo-on svg {
+  display: none;
+  width: 13px;
+  height: 13px;
+}
+
+@container (max-width: 560px) {
+  .computer-yolo-on {
+    position: relative;
+    padding: 2px 6px;
+  }
+
+  .computer-yolo-on svg {
+    display: block;
+  }
+
+  .computer-yolo-words {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+}
+
+@container (max-width: 440px) {
+  .title-line .yolo-on {
+    padding-inline: 5px;
+  }
 }
 
 button.icon.header-icon {
@@ -5463,6 +5503,19 @@ button.subagent-close {
   word-break: break-word;
 }
 
+.computer-shot {
+  display: block;
+  max-width: 100%;
+  max-height: 320px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+}
+
+.computer-shot-deleted {
+  color: var(--muted);
+  font-size: calc(12px * var(--font-scale));
+}
+
 .raw summary {
   color: var(--muted);
   font-size: calc(12px * var(--font-scale));
@@ -5846,6 +5899,21 @@ button.subagent-close {
 
 .permission-options .option-allow_once:hover {
   background: color-mix(in srgb, var(--accent) 88%, black);
+}
+
+.computer-request .option-allow_once:not(:first-child) {
+  background: var(--panel);
+  color: inherit;
+  border-color: var(--border);
+}
+
+.computer-request .option-allow_once:not(:first-child):hover {
+  background: var(--panel-2);
+}
+
+.computer-reach {
+  margin: 4px 0 0;
+  font-size: calc(12px * var(--font-scale));
 }
 
 .permission-outcome {
@@ -13538,6 +13606,88 @@ button.device-revoke:hover:not(:disabled) {
 .voice-service button[aria-disabled="true"] {
   opacity: 0.5;
   cursor: default;
+}
+
+.computer-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+}
+
+.computer-row label {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 6px;
+}
+
+.computer-row progress {
+  width: 14em;
+}
+
+.computer-problem {
+  color: var(--danger);
+}
+
+.computer-grants {
+  margin: 8px 0 0;
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  list-style: none;
+}
+
+.computer-grants li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 12px;
+  padding: 8px 12px;
+}
+
+.computer-grants li + li {
+  border-top: 1px solid var(--border);
+}
+
+.computer-grant-name {
+  flex: 1 1 200px;
+}
+
+.computer-steps {
+  margin: 10px 0;
+  padding-left: 1.4em;
+}
+
+.computer-steps li {
+  margin: 4px 0;
+}
+
+.computer-state {
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.computer-state::before {
+  content: "";
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  margin-right: 6px;
+  border-radius: 50%;
+  background: var(--faint);
+  vertical-align: middle;
+}
+
+.computer-state:is([data-state="waiting"], [data-state="checking"])::before {
+  background: var(--warn);
+}
+
+.computer-state[data-state="problem"]::before {
+  background: var(--danger);
+}
+
+.computer-state[data-state="ready"]::before {
+  background: var(--ok);
 }
 
 .voice-engine-models {

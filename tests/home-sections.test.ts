@@ -143,6 +143,7 @@ describe("what a waiting conversation says", () => {
     expect(waitingWordsOf({ pendingRequest: ask(), lastWords: "Done." })).toBe("Which layout?");
     expect(waitingWordsOf({ pendingRequest: permission("rm -rf build"), lastWords: null })).toBe("rm -rf build");
     expect(waitingWordsOf({ pendingRequest: permission(null), lastWords: null })).toBe("Edit config.ts");
+    expect(waitingWordsOf({ pendingRequest: { ...permission(null), computer: { app: "Notes", wants: "foreground" } }, lastWords: null })).toBe("Bring Notes to the front");
     expect(waitingWordsOf({ pendingRequest: null, lastWords: "All tests pass." })).toBe("All tests pass.");
     expect(waitingWordsOf({ pendingRequest: null, lastWords: null })).toBeNull();
   });

@@ -10,6 +10,7 @@ import type { Room } from "../shared/rooms.ts";
 import { LONGEST_PERSON_NAME, personName } from "../shared/person-names.ts";
 import type { VoiceSettings as VoiceSettingsValue } from "../shared/voice.ts";
 import type { VoiceEngineStatus } from "../shared/voice-engine.ts";
+import type { ComputerStatus } from "../shared/computer-setup.ts";
 import { defaultMediaGenSettings, type MediaGenSettings as MediaGenSettingsValue, type MediaModelsSnapshot } from "../shared/media-gen.ts";
 import type { NewerVersion } from "../shared/newer-version.ts";
 import type { ConfigFileStatus } from "../shared/settings-file.ts";
@@ -77,6 +78,7 @@ import {
 import { themeLabels, useTheme } from "./theme.ts";
 import { usePulsesOn } from "./pulses.ts";
 import { VoiceSettings } from "./VoiceSettings.tsx";
+import { ComputerSettings } from "./ComputerSettings.tsx";
 import { MediaGenSettings } from "./MediaGenSettings.tsx";
 import { useTimestampsShown } from "./timestamps.ts";
 import { setCodeWrap, useCodeWrap } from "./code-wrap.ts";
@@ -149,6 +151,7 @@ export function SettingsDialog({
   ownerId,
   voiceSettings,
   voiceEngine,
+  computerStatus,
   mediaGenSettings = defaultMediaGenSettings,
   mediaModels = null,
   profiles,
@@ -191,6 +194,7 @@ export function SettingsDialog({
   ownerId: string | null;
   voiceSettings: VoiceSettingsValue;
   voiceEngine: VoiceEngineStatus;
+  computerStatus: ComputerStatus;
   mediaGenSettings?: MediaGenSettingsValue;
   mediaModels?: MediaModelsSnapshot | null;
   profiles: Profile[];
@@ -254,6 +258,7 @@ export function SettingsDialog({
         <SandboxDiskSettings workspaces={workspaces} rooms={rooms} profiles={profiles} />
       </>
     ),
+    computer: () => <ComputerSettings status={computerStatus} />,
     voice: () => <VoiceSettings settings={voiceSettings} engine={voiceEngine} profiles={profiles} />,
     media: () => <MediaGenSettings settings={mediaGenSettings} models={mediaModels} />,
     terminal: () => (

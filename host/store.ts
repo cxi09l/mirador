@@ -308,6 +308,9 @@ const schema = `
     id TEXT PRIMARY KEY, created_at INTEGER NOT NULL, kind TEXT NOT NULL, state TEXT NOT NULL, data TEXT NOT NULL);
   CREATE INDEX IF NOT EXISTS media_generations_by_created_at ON media_generations (created_at DESC);
   CREATE INDEX IF NOT EXISTS media_generations_by_state ON media_generations (state);
+  CREATE TABLE IF NOT EXISTS computer_apps (
+    conversation_id TEXT NOT NULL REFERENCES conversations(id) ON DELETE CASCADE, app TEXT NOT NULL, allowed_at INTEGER NOT NULL,
+    PRIMARY KEY (conversation_id, app));
 `;
 
 /** A conversation's terminal tab as the host left it, with what each of its terminals showed by then. */
@@ -510,6 +513,7 @@ const addedColumns = [
   { table: "conversations", column: "held_turn_end", definition: "INTEGER NOT NULL DEFAULT 0" },
   { table: "rooms", column: "started_from_in_room", definition: "INTEGER NOT NULL DEFAULT 0" },
   { table: "machines", column: "position", definition: "INTEGER" },
+  { table: "conversations", column: "computer_yolo", definition: "INTEGER NOT NULL DEFAULT 0" },
 ];
 
 /** An external session being continued or forked until `loadSession` finishes replaying it into the conversation. */
@@ -605,6 +609,7 @@ type ConversationRow = {
   acp_session_id: string | null;
   ask_mode: AskMode;
   bypass_permissions: number;
+  computer_yolo: number;
   config_options: string;
   queued_messages: string;
   context_usage: string | null;
@@ -635,7 +640,7 @@ type ConversationRow = {
 
 /** Columns read by `toConversation`, leaving out `agent_commands` and other internal blobs that would bloat reads and sorts. */
 const CONVERSATION_COLUMNS =
-  "id, workspace_id, harness, profile_id, title, title_set_by_user, acp_session_id, ask_mode, bypass_permissions, config_options, queued_messages, context_usage, position, started_by, started_by_plugin, delegated_reply, delegation_dismissed, side_chat_of, side_chat_may_change_files, side_chat_access, fork_of, room_id, brought_into_room, works_in_rooms_workspace, in_sandbox, plugin_settings, reminder, favourite, last_message_at, last_reply_at, worktree, plugin_fold, owned_by_plugin, created_at, updated_at";
+  "id, workspace_id, harness, profile_id, title, title_set_by_user, acp_session_id, ask_mode, bypass_permissions, computer_yolo, config_options, queued_messages, context_usage, position, started_by, started_by_plugin, delegated_reply, delegation_dismissed, side_chat_of, side_chat_may_change_files, side_chat_access, fork_of, room_id, brought_into_room, works_in_rooms_workspace, in_sandbox, plugin_settings, reminder, favourite, last_message_at, last_reply_at, worktree, plugin_fold, owned_by_plugin, created_at, updated_at";
 
 const ownerOfRow = (kind: string, id: string): SandboxOwner[] => (kind === "room" ? [roomSandbox(id)] : kind === "workspace" ? [workspaceSandbox(id)] : []);
 
@@ -771,6 +776,7 @@ const toConversation = (row: ConversationRow): Conversation => ({
   acpSessionId: row.acp_session_id,
   askMode: row.ask_mode,
   bypassPermissions: row.bypass_permissions === 1,
+  ...(row.computer_yolo === 1 && { computerYolo: true as const }),
   status: "idle",
   statusDetail: null,
   openInTerminal: null,
@@ -2015,6 +2021,21 @@ export class Store {
   /** Its own column, for the same reason as the reminder's. */
   setFavourite(conversationId: string, favourite: boolean) {
     this.db.query("UPDATE conversations SET favourite = ? WHERE id = ?").run(favourite ? 1 : 0, conversationId);
+  }
+
+  /** Its own column, for the same reason as the reminder's, and so that no new conversation is ever inserted with another's. */
+  setComputerYolo(conversationId: string, computerYolo: boolean) {
+    this.db.query("UPDATE conversations SET computer_yolo = ? WHERE id = ?").run(computerYolo ? 1 : 0, conversationId);
+  }
+
+  /** `app` is whatever the computer tools call an app; the store does not read it. */
+  allowComputerApp(conversationId: string, app: string) {
+    this.db.query("INSERT OR IGNORE INTO computer_apps (conversation_id, app, allowed_at) VALUES (?, ?, ?)").run(conversationId, app, Date.now());
+  }
+
+  computerAppsAllowed(conversationId: string): string[] {
+    const rows = this.db.query("SELECT app FROM computer_apps WHERE conversation_id = ? ORDER BY allowed_at, app").all(conversationId) as { app: string }[];
+    return rows.map(({ app }) => app);
   }
 
   /** What a conversation's session was started under: its room's setup, as `roomSetupFingerprint` puts it, or its workspace's sandbox; null for neither. */
@@ -3390,6 +3411,15 @@ export class Store {
 
   setBrowserLinksConnect(connect: RoomInviteConnect) {
     this.setSetting("browser_links_connect", connect);
+  }
+
+  /** Whether agents may control this computer, once the driver for it is here. */
+  computerControlOn(): boolean {
+    return this.setting("computer_control") === "on";
+  }
+
+  setComputerControlOn(on: boolean) {
+    this.setSetting("computer_control", on ? "on" : null);
   }
 
   keepAwake(): KeepAwake {

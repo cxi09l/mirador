@@ -40,6 +40,7 @@ import { readsAShare } from "./share-reader.ts";
 import { ShareReaderGate, useOpensTheShareRead, useReaderPhase } from "./ShareReaderGate.tsx";
 import { KeptCanvases } from "./KeptCanvases.tsx";
 import { KnownConversations } from "./known-conversations.ts";
+import { ComputerIsOn, isComputerOn } from "./computer-control.ts";
 import { FileToOpenPrompt } from "./FileToOpenPrompt.tsx";
 import { DeleteTogetherPrompt, WorkspaceDeletePrompt, WorktreeDeletePrompt, WorktreesDialog } from "./Worktrees.tsx";
 import { onParentFind, shownInAnotherMirador, tellTheRailThePlace } from "./machine-place.ts";
@@ -1501,7 +1502,7 @@ export function App() {
           keptOutOfSight={canvasPoppedOut ? {} : { canvas: keptCanvases }}
           onPopOut={canPopOutCanvas ? { canvas: popOutCanvas } : undefined}
           content={{
-            conversation: conversationPane,
+            conversation: <ComputerIsOn.Provider value={isComputerOn(state.computerStatus)}>{conversationPane}</ComputerIsOn.Provider>,
             canvas: showCanvas || showRoomCanvas ? keptCanvases : null,
             terminals: showTerminals ? (
               <TerminalPane
@@ -1691,6 +1692,7 @@ export function App() {
           ownerId={state.ownerId}
           voiceSettings={state.voiceSettings}
           voiceEngine={state.voiceEngine}
+          computerStatus={state.computerStatus}
           mediaGenSettings={state.mediaGenSettings}
           mediaModels={state.mediaModels}
           profiles={state.profiles}

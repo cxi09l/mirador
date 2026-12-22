@@ -441,6 +441,7 @@ export function CanvasWindow() {
           ownerId={state.ownerId}
           voiceSettings={state.voiceSettings}
           voiceEngine={state.voiceEngine}
+          computerStatus={state.computerStatus}
           mediaGenSettings={state.mediaGenSettings}
           mediaModels={state.mediaModels}
           profiles={state.profiles}

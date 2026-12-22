@@ -13,11 +13,12 @@ import type {
   ToolKind,
 } from "@agentclientprotocol/sdk/unstable";
 import { withoutHandoverBrief } from "./agent-moves.ts";
+import { isComputerShot } from "./computer.ts";
 import { withoutRestartNote } from "./restart-note.ts";
 import { hookNoticeIn } from "./hook-message.ts";
 import type { HostProblem } from "./host-problems.ts";
 import { wantsSandboxSignIn } from "./sandbox.ts";
-import type { ConversationEvent, StoredEvent } from "./model.ts";
+import type { ComputerRequest, ConversationEvent, StoredEvent } from "./model.ts";
 import { englishNoticeText, MODE_NAME_META_KEY, turnRecapOf, type NoticeAbout } from "./notices.ts";
 import type { EditDiff } from "./review.ts";
 import { turnTitle } from "./reverts.ts";
@@ -48,6 +49,8 @@ export interface ToolBlock extends Origin {
   endedAt?: number;
   /** The turn it belongs to ended with the call still unfinished. */
   leftUnfinished?: true;
+  /** The turn whose end deletes the screenshots of the computer it took is over. */
+  screenshotsDeleted?: true;
   /** Set on the Agent (or Task) tool call that started a subagent. */
   subagent?: Subagent;
   /** Claude Code answered the call at once and left its subagent working on, as it does for subagents by default, or the call asked for that. */
@@ -178,6 +181,7 @@ export interface PermissionBlock extends Origin {
   toolCall: ToolCallUpdate;
   options: PermissionOption[];
   edits?: EditDiff[];
+  computer?: ComputerRequest;
   resolved: boolean;
   chosenOptionId: string | null;
 }
@@ -635,6 +639,7 @@ class TimelineBuilder {
           toolCall: event.toolCall,
           options: event.options,
           ...(event.edits && { edits: event.edits }),
+          ...(event.computer && { computer: event.computer }),
           resolved: false,
           chosenOptionId: null,
         };
@@ -802,7 +807,9 @@ class TimelineBuilder {
     this.lastBlockOfEndedTurn = this.blocks.at(-1);
     this.turnStartAwaited = true;
     this.subagentsOfThisTurn.splice(0).forEach((subagent) => (subagent.turnEnded = stopReason));
-    this.toolsOfThisTurn.splice(0).filter((block) => block.endedAt === undefined).forEach((block) => (block.leftUnfinished = true));
+    const tools = this.toolsOfThisTurn.splice(0);
+    tools.filter((block) => block.endedAt === undefined).forEach((block) => (block.leftUnfinished = true));
+    tools.filter(({ content }) => content.some(isComputerShot)).forEach((block) => (block.screenshotsDeleted = true));
   }
 
   private stopSubagentTasks() {

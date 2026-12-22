@@ -108,6 +108,7 @@ import type { ShownFile } from "./shown-file.ts";
 import type { SubagentUsage } from "./subagent-usage.ts";
 import type { VoiceSettings } from "./voice.ts";
 import type { VoiceEngineStatus } from "./voice-engine.ts";
+import type { ComputerSetupRequest, ComputerStatus } from "./computer-setup.ts";
 import type { MediaGenerateInput, MediaGeneration, MediaGenSettings, MediaKind, MediaModelsSnapshot } from "./media-gen.ts";
 import type { WorkspaceIcon } from "./workspace-icon.ts";
 
@@ -421,6 +422,8 @@ export type ClientMessage =
   /** Makes the conversation's own choices for the plugin its profile's, then has the conversation follow the profile for them. */
   | { type: "conversation.save-plugin-settings-to-profile"; conversationId: string; plugin: string }
   | { type: "conversation.set-bypass-permissions"; conversationId: string; bypassPermissions: boolean }
+  /** The computer's own YOLO, which YOLO does not switch: see `computerYoloCovers`. */
+  | { type: "conversation.set-computer-yolo"; conversationId: string; computerYolo: boolean }
   /** Whether a workspace's conversation runs its agent, and its side chats', in the workspace's sandbox or on this computer; it starts afresh. */
   | { type: "conversation.set-sandboxed"; conversationId: string; sandboxed: boolean; allowsSharedKernel?: boolean }
   | { type: "conversation.set-config"; conversationId: string; configId: string; value: string | boolean }
@@ -587,6 +590,8 @@ export type ClientMessage =
   | { type: "voice.engine.remove" }
   /** Refused for a model the voice settings use. */
   | { type: "voice.engine.remove-model"; model: string }
+  /** Only from Mirador's own pages. */
+  | ComputerSetupRequest
   /** Only Mirador's own pages may send it, as only they get the endpoints' API keys to send back. */
   | { type: "media.settings.save"; requestId: string; settings: MediaGenSettings }
   /** With `settings`, tests unsaved Settings dialog values; otherwise discovers from saved settings. */
@@ -959,6 +964,8 @@ export type ServerMessage =
   | { type: "voice.settings"; settings: VoiceSettings }
   /** Sent after the snapshot, on every change and, while setting up, on its progress. */
   | { type: "voice.engine"; engine: VoiceEngineStatus }
+  /** How far this computer is set up for agents to control it: sent after the snapshot, on every change and, while downloading, on its progress. */
+  | { type: "computer.status"; status: ComputerStatus }
   | { type: "media.settings"; settings: MediaGenSettings; models: MediaModelsSnapshot | null; requestId?: string }
   | { type: "media.models"; models: MediaModelsSnapshot; requestId?: string }
   | { type: "media.audio.voices"; requestId: string; model: string; voices: string[]; error?: string }

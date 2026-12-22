@@ -14,6 +14,7 @@ import {
   type DelegatedReply,
   type HarnessId,
   type JobWait,
+  type ComputerRequest,
   type PendingPermissionRequest,
   type Person,
   type PlanUsageAlert,
@@ -40,7 +41,10 @@ import type { ClientMessage } from "../shared/protocol.ts";
 import { parseAnsi, plainTextOf } from "./ansi.ts";
 import { ESC_AGAIN_MS, escapeAction, useEscStops, type EscStops } from "./esc-stop.ts";
 import { harnessSteers, useEnterWhileBusy, type EnterWhileBusy } from "./busy-sending.ts";
-import { connection } from "./connection.ts";
+import { besideThePage, connection } from "./connection.ts";
+import { useMayAskForComputer } from "./computer-control.ts";
+import { computerRequestTitle } from "./computer-request.ts";
+import { isComputerShotPath } from "../shared/computer.ts";
 import { setAgentUpdateNotices, useAgentsWithoutUpdateNotices } from "./agent-update-notices.ts";
 import { isUpdatableHarness } from "../shared/agent-updates.ts";
 import type { BroughtTaskWaiting } from "../shared/brought-agents.ts";
@@ -210,8 +214,9 @@ const mediaKindOfCommand = (name: string): MediaKind =>
 
 const STUDIO_MODE_OF_KIND: Record<MediaKind, MediaGenerationMode> = { image: "generate", video: "t2v", audio: "music", shape: "shape" };
 
-function HeaderIcon({ shape }: { shape: "find" | "clock" }) {
+function HeaderIcon({ shape }: { shape: "find" | "clock" | "computer" }) {
   const paths = {
+    computer: <path d="M2.75 3h10.5v7.5H2.75ZM8 10.5V13M5.5 13h5" />,
     find: <path d="M7 2.5a4.5 4.5 0 1 1 0 9a4.5 4.5 0 0 1 0-9ZM10.3 10.3L13.5 13.5" />,
     clock: <path d="M8 2.25a5.75 5.75 0 1 1 0 11.5a5.75 5.75 0 0 1 0-11.5ZM8 5v3.25l2.25 1.5" />,
   };
@@ -263,6 +268,7 @@ function ChatHeader({
 }) {
   const statusDetail = statusDetailOf(conversation, sandbox.setup);
   const settings = useConversationSettings();
+  const mayAskForComputer = useMayAskForComputer(conversation);
   const fullscreen = usePaneFullscreen("conversation");
   const paneWords = t.shell.panes;
   const moreEntries: BarMenuEntry[] = [
@@ -309,6 +315,12 @@ function ChatHeader({
             {conversation.bypassPermissions && (
               <span className="yolo-on" data-hint={hints.yoloOn}>
                 YOLO
+              </span>
+            )}
+            {conversation.computerYolo && mayAskForComputer && (
+              <span className="yolo-on computer-yolo-on" data-hint={hints.computerYoloOn}>
+                <HeaderIcon shape="computer" />
+                <span className="computer-yolo-words">{t.computer.yolo}</span>
               </span>
             )}
             <button type="button" className="icon header-icon find-trigger" aria-label={words.header.find} data-hint={hints.find} data-shortcut={shortcutKeys().find} onClick={onFind}>
@@ -378,9 +390,18 @@ export function DiffView({ path, oldText, newText }: { path: string; oldText?: s
   );
 }
 
-function ToolContent({ content }: { content: ToolCallContent }) {
+/** A screenshot of the computer tools, which the host serves only until the turn that took it ends. */
+function ComputerShot({ uri, deleted }: { uri: string; deleted: boolean }) {
+  const [gone, setGone] = useState(false);
+  if (deleted || gone) return <p className="computer-shot-deleted">{words.tool.screenshotDeleted}</p>;
+  return <img className="computer-shot" src={besideThePage(uri).toString()} alt={words.tool.screenshot} onError={() => setGone(true)} />;
+}
+
+function ToolContent({ content, screenshotsDeleted = false }: { content: ToolCallContent; screenshotsDeleted?: boolean }) {
   switch (content.type) {
     case "content": {
+      const { content: block } = content;
+      if (block.type === "image" && !block.data && block.uri && isComputerShotPath(block.uri)) return <ComputerShot key={block.uri} uri={block.uri} deleted={screenshotsDeleted} />;
       const text = contentText(content.content);
       const unwrapped = text.match(/^<subagent[^>]*>\n?([\s\S]*?)\n?<\/subagent>$/)?.[1] ?? text;
       return <pre className="tool-output">{unwrapped}</pre>;
@@ -603,7 +624,7 @@ function ToolCard({ block, conversationId }: { block: ToolBlock; conversationId:
       {drawsWork && (
         <>
           {block.content.map((content, index) => (
-            <ToolContent key={index} content={content} />
+            <ToolContent key={index} content={content} screenshotsDeleted={block.screenshotsDeleted} />
           ))}
           <RawJson label={words.tool.input} value={block.rawInput} />
           <RawOutput block={block} conversationId={conversationId} />
@@ -807,7 +828,7 @@ function ApprovalsWaiting({ approvals, timeline, onShow }: { approvals: Permissi
         const facts = [asker && words.permission.askedBy(subagentTask(asker)), words.permission.waiting(formatDuration(now - approval.at))];
         return (
           <button key={approval.permissionId} type="button" className="approval-waiting" data-hint={hints.approvalWaiting} onClick={() => onShow(approval)}>
-            <span className="approval-subject">{words.permission.needed(permissionSubject(approval.toolCall))}</span>
+            <span className="approval-subject">{words.permission.needed(permissionSubject(approval))}</span>
             <span className="approval-facts">{facts.filter(Boolean).join(" · ")}</span>
           </button>
         );
@@ -816,7 +837,8 @@ function ApprovalsWaiting({ approvals, timeline, onShow }: { approvals: Permissi
   );
 }
 
-function permissionSubject(toolCall: PermissionBlock["toolCall"]) {
+function permissionSubject({ toolCall, computer }: Pick<PermissionBlock, "toolCall" | "computer">) {
+  if (computer) return computerRequestTitle(computer, t.computer.card);
   if (toolCall.kind !== "execute") return toolCall.title ?? words.permission.toolCall;
   const input = toolCall.rawInput as { description?: unknown; toolSummary?: unknown } | null | undefined;
   const description = input?.description ?? input?.toolSummary;
@@ -882,16 +904,34 @@ function AgentNoticeLine({ block }: { block: AgentNoticeBlock }) {
   );
 }
 
+const computerOptionNames: Record<string, string> = t.computer.card.options;
+
+/** The host's own request, so the page words its options by their ids; an agent's options come with their names. */
+const wordedOptions = ({ computer, options }: PermissionBlock) => (computer ? options.map((option) => ({ ...option, name: computerOptionNames[option.optionId] ?? option.name })) : options);
+
+function ComputerRequestDetails({ request: { wants, reach } }: { request: ComputerRequest }) {
+  const card = t.computer.card;
+  return (
+    <>
+      <p className="hint">{wants === "control" ? card.controlHint : card.foregroundHint}</p>
+      {reach && <p className="computer-reach">{card.reach[reach]}</p>}
+    </>
+  );
+}
+
 function PermissionCard({ block, conversationId }: { block: PermissionBlock; conversationId: string }) {
   const onlyReads = useContext(OnlyReadsTimeline);
   const editsInCanvas = useContext(CanvasShowsEdits) && block.edits?.length ? block.edits : null;
-  const chosen = block.options.find(({ optionId }) => optionId === block.chosenOptionId);
+  const options = wordedOptions(block);
+  const chosen = options.find(({ optionId }) => optionId === block.chosenOptionId);
   return (
-    <div className={`permission ${block.resolved ? "resolved" : "pending"}`} data-permission-id={block.permissionId}>
+    <div className={`permission ${block.resolved ? "resolved" : "pending"} ${block.computer ? "computer-request" : ""}`} data-permission-id={block.permissionId}>
       <div className="permission-title">
-        {(block.resolved ? words.permission.resolved : words.permission.needed)(permissionSubject(block.toolCall))}
+        {(block.resolved ? words.permission.resolved : words.permission.needed)(permissionSubject(block))}
       </div>
-      {block.toolCall.kind === "execute" ? (
+      {block.computer ? (
+        <ComputerRequestDetails request={block.computer} />
+      ) : block.toolCall.kind === "execute" ? (
         <div className="shell-body">
           <CommandLine command={commandLineOf(block.toolCall.rawInput, block.toolCall.title ?? "")} />
         </div>
@@ -909,7 +949,7 @@ function PermissionCard({ block, conversationId }: { block: PermissionBlock; con
       {block.resolved ? (
         <div className="permission-outcome">{chosen ? chosen.name : words.permission.cancelled}</div>
       ) : onlyReads ? null : (
-        <PermissionOptions options={block.options} onChoose={(optionId) => answerPermission(conversationId, block.permissionId, optionId)} />
+        <PermissionOptions options={options} onChoose={(optionId) => answerPermission(conversationId, block.permissionId, optionId)} />
       )}
     </div>
   );

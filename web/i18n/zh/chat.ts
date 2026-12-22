@@ -57,6 +57,8 @@ export const chat: Messages["chat"] = {
     stopped: "已停止",
     stop: "停止",
     terminal: (id) => `（终端 ${id}）`,
+    screenshot: "屏幕截图",
+    screenshotDeleted: "本轮结束时截图已删除。",
   },
   commandDelivery: {
     sent: "已随你的消息发给 Agent",

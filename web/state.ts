@@ -18,6 +18,7 @@ import { inSidebarOrder } from "../shared/sidebar-order.ts";
 import { withStreamedEvent } from "../shared/timeline.ts";
 import { defaultVoiceSettings, type VoiceSettings } from "../shared/voice.ts";
 import type { VoiceEngineStatus } from "../shared/voice-engine.ts";
+import type { ComputerStatus } from "../shared/computer-setup.ts";
 import { defaultMediaGenSettings, type MediaGeneration, type MediaGenSettings, type MediaModelsSnapshot } from "../shared/media-gen.ts";
 import { lastsUntilOpened } from "../shared/waiting.ts";
 import type { WorkspaceIcon } from "../shared/workspace-icon.ts";
@@ -94,7 +95,7 @@ export type Overlay =
   | { kind: "settings"; page?: SettingsPage };
 
 /** A part of Settings to open at, rather than at the top. */
-export type SettingsPage = "appearance" | "conversations" | "transcript" | "templates" | "files" | "host" | "voice" | "media" | "terminal" | "canvas" | "layout" | "devices" | "notifications" | "transfer" | "about";
+export type SettingsPage = "appearance" | "conversations" | "transcript" | "templates" | "files" | "host" | "computer" | "voice" | "media" | "terminal" | "canvas" | "layout" | "devices" | "notifications" | "transfer" | "about";
 
 export type DevicesListed = Extract<ServerMessage, { type: "devices.listed" }>;
 
@@ -263,6 +264,7 @@ export interface AppState {
   you: string | null;
   voiceSettings: VoiceSettings;
   voiceEngine: VoiceEngineStatus;
+  computerStatus: ComputerStatus;
   mediaGenSettings: MediaGenSettings;
   mediaModels: MediaModelsSnapshot | null;
   mediaGenerations: MediaGeneration[];
@@ -437,6 +439,7 @@ export const initialState: AppState = {
   you: null,
   voiceSettings: defaultVoiceSettings,
   voiceEngine: { setup: { state: "unsupported", reason: "" }, servers: { speech: "stopped", voiceModel: "stopped", speaking: "stopped" }, onDisk: [], memoryBytes: 0 },
+  computerStatus: { driver: { state: "unsupported" }, downloadBytes: 0, system: "linux", on: false, grants: null, grantsAddedByHand: false, problem: null },
   mediaGenSettings: defaultMediaGenSettings,
   mediaModels: null,
   mediaGenerations: [],
@@ -973,6 +976,8 @@ function applyServerMessage(state: AppState, message: ServerMessage): AppState {
       return { ...state, voiceSettings: message.settings };
     case "voice.engine":
       return { ...state, voiceEngine: message.engine };
+    case "computer.status":
+      return { ...state, computerStatus: message.status };
     case "prompt-template.deleted":
       return { ...state, promptTemplates: state.promptTemplates.filter(({ id }) => id !== message.templateId) };
     case "error":

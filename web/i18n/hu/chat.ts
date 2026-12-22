@@ -57,6 +57,8 @@ export const chat: Messages["chat"] = {
     stopped: "leállítva",
     stop: "Leállítás",
     terminal: (id) => `(terminál: ${id})`,
+    screenshot: "Képernyőkép",
+    screenshotDeleted: "A képernyőkép a kör végén törlődött.",
   },
   commandDelivery: {
     sent: "Az üzeneteddel együtt elment az ágensnek",

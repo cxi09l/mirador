@@ -590,11 +590,11 @@ async function sayCanvasMany(client: acp.AgentContext, sessionId: string, calls:
   return sayText(client, sessionId, results.at(-1) ?? "Done.");
 }
 
-/** Each tool call runs and ends as `status` says, completed unless told; one with a `toolCallId` is reported by it. */
+/** Each tool call runs and ends as `status` says, completed unless told; one with a `toolCallId` is reported by it, and one with `thenWaitFor` holds the turn until that file is there. */
 async function runTools(
   client: acp.AgentContext,
   sessionId: string,
-  tools: { title: string; kind: acp.ToolKind; rawInput: unknown; rawOutput?: unknown; locations?: { path: string; line?: number }[]; _meta?: Record<string, unknown>; toolCallId?: string; status?: "completed" | "failed" }[],
+  tools: { title: string; kind: acp.ToolKind; rawInput: unknown; rawOutput?: unknown; content?: acp.ToolCallContent[]; locations?: { path: string; line?: number }[]; _meta?: Record<string, unknown>; toolCallId?: string; status?: "completed" | "failed"; thenWaitFor?: string }[],
 ) {
   const folder = sessionFolders.get(sessionId) ?? "";
   const expand = (value: unknown): unknown => {
@@ -604,7 +604,7 @@ async function runTools(
     return value;
   };
   const notify = (update: acp.SessionUpdate) => client.notify(acp.methods.client.session.update, { sessionId, update });
-  for (const { title, kind, rawInput, rawOutput, locations, _meta, ...given } of tools) {
+  for (const { title, kind, rawInput, rawOutput, content, locations, _meta, thenWaitFor, ...given } of tools) {
     const toolCallId = given.toolCallId ?? `tool-${++nextToolCall}`;
     await notify({
       sessionUpdate: "tool_call",
@@ -616,7 +616,8 @@ async function runTools(
       ...(locations && { locations: expand(locations) as { path: string; line?: number }[] }),
       ...(_meta && { _meta: expand(_meta) as Record<string, unknown> }),
     });
-    await notify({ sessionUpdate: "tool_call_update", toolCallId, status: given.status ?? "completed", ...(rawOutput !== undefined && { rawOutput: expand(rawOutput) }) });
+    await notify({ sessionUpdate: "tool_call_update", toolCallId, status: given.status ?? "completed", ...(content && { content }), ...(rawOutput !== undefined && { rawOutput: expand(rawOutput) }) });
+    while (thenWaitFor && !existsSync(thenWaitFor)) await Bun.sleep(50);
   }
   return { stopReason: "end_turn" as const };
 }

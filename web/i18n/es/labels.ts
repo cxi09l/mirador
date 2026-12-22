@@ -46,6 +46,7 @@ export const labels: Messages["labels"] = {
     templates: "Plantillas",
     files: "Archivos y enlaces",
     host: "Host",
+    computer: "Equipo",
     voice: "Voz",
     media: "Medios",
     terminal: "Terminal",

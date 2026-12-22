@@ -24,6 +24,7 @@ import { connection } from "./connection.ts";
 import { hints } from "./hints.ts";
 import { t } from "./i18n/index.ts";
 import { conversationPluginOverrideCount, conversationPluginSummary, foldedGroupLead, hidesEffortMenu, ownChoicesOf, segmentedOptionsOf, settingBlocks, settingParts, visibleSettings } from "./plugin-rows.ts";
+import { useMayAskForComputer } from "./computer-control.ts";
 import { looksOfPlugins, titlesOfPlugins, useChoicesOf, usePluginSettings, usePluginsOff } from "./plugin-settings.ts";
 import { PluginIcon } from "./PluginIcon.tsx";
 import { ProfileDot } from "./ProfileDot.tsx";
@@ -144,6 +145,23 @@ function YoloSwitch({ conversation }: { conversation: Conversation }) {
         }
       />
       YOLO
+    </label>
+  );
+}
+
+/** The computer's own YOLO, there only where the agent can ask to control the computer. */
+function ComputerYoloSwitch({ conversation }: { conversation: Conversation }) {
+  const isOn = conversation.computerYolo === true;
+  if (!useMayAskForComputer(conversation)) return null;
+  return (
+    <label className={`config yolo ${isOn ? "on" : ""}`} data-hint={hints.computerYolo}>
+      <input
+        type="checkbox"
+        aria-label={t.computer.yolo}
+        checked={isOn}
+        onChange={(event) => connection.send({ type: "conversation.set-computer-yolo", conversationId: conversation.id, computerYolo: event.target.checked })}
+      />
+      {t.computer.yolo}
     </label>
   );
 }
@@ -683,6 +701,7 @@ export function ConversationSettingsPopover({
               <ProfilePicker conversation={conversation} profiles={profiles} begun={begun} />
               <ConfigControls conversation={conversation} />
               <YoloSwitch conversation={conversation} />
+              <ComputerYoloSwitch conversation={conversation} />
               <QuestionsMenu conversation={conversation} />
               {sandbox && <ConversationSandboxSwitch conversation={conversation} sandbox={sandbox} />}
               {extra}

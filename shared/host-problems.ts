@@ -196,6 +196,7 @@ export type HostProblem =
   | { code: "voice-engine-model-downloading"; model: string }
   | { code: "voice-engine-model-not-on-mac"; model: string }
   | { code: "voice-profile-has-no-key"; profile: string }
+  | { code: "no-desktop-session" }
   | { code: "speech-server-timed-out"; minutes: number }
   | { code: "voice-model-timed-out"; minutes: number; askNotToThink: boolean }
   | { code: "reply-voice-server-timed-out"; minutes: number }

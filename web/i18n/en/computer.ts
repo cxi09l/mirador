@@ -1,0 +1,52 @@
+import type { ComputerGrants } from "../../../shared/computer-setup.ts";
+
+export const computer = {
+  title: "Computer control",
+  intro:
+    "Agents see the apps open on this computer, and click and type in them in the background. They ask you once per app in each conversation. Agents working in a sandbox or a room don't get this.",
+  unsupported: "There is no version of cua-driver for this system, so agents can't control this computer.",
+  setUp: (megabytes: string) => `Set up (downloads ${megabytes} MB)`,
+  tryAgain: "Try again",
+  about: "Downloads cua-driver, an open source program. It sends no usage data and doesn't update by itself.",
+  settingUp: "Setting up computer control",
+  downloading: (done: string, total: string) => `Downloading: ${done} of ${total} MB`,
+  cancel: "Cancel",
+  grantsTitle: "Permissions in macOS",
+  grants: { accessibility: "Accessibility", screenRecording: "Screen recording" } satisfies Record<keyof ComputerGrants, string>,
+  grantsFor: { accessibility: "to click and type", screenRecording: "to see the windows" } satisfies Record<keyof ComputerGrants, string>,
+  given: "Allowed",
+  missing: "Missing",
+  openSystemSettings: "Open in System Settings",
+  openSystemSettingsFor: (grant: string) => `Open ${grant} in System Settings`,
+  addByHand: "Open the list with the button above and click +. macOS doesn't ask by itself, so you add it.",
+  chooseDriver: "Choose the CuaDriver app.",
+  showDriver: "Show in Finder",
+  turnOnDriver: "Open the list with the button above and turn on CuaDriver. If it isn't in the list, add it with +.",
+  movesOn: "This page moves on by itself once both are allowed.",
+  allow: "Agents may control this computer",
+  states: { ready: "Ready", checking: "Checking…", off: "Off", problem: "Doesn't work" },
+  caution:
+    "Asking you guards against mistakes. It isn't a security boundary: while this is set up, an agent that runs outside a sandbox can also reach it from its shell without Mirador asking you.",
+  remove: "Remove",
+  confirmRemove: "Remove?",
+  confirmRemoveHint: "Click again to remove it",
+  removeHint: "Deletes the downloaded program.",
+  removeHintMac: "Deletes the downloaded program. What you allowed it in macOS you can take back in System Settings.",
+  card: {
+    control: (app: string) => `Control ${app}`,
+    controlHint: "The agent sees the app's windows, and clicks and types in them in the background. You can go on working in other apps.",
+    reach: {
+      terminal: "This is a terminal, so the agent can run any command in it.",
+      browser: "This is a browser, so the agent can use the sites you are signed in to.",
+    },
+    foreground: (app: string) => `Bring ${app} to the front`,
+    foregroundHint: "This doesn't work in the background. The agent uses your mouse and keyboard, and the app comes to the front.",
+    options: {
+      conversation: "Allow in this conversation",
+      turn: "Allow until this turn ends",
+      once: "Allow once",
+      deny: "Deny",
+    },
+  },
+  yolo: "Computer YOLO",
+};

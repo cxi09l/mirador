@@ -32,6 +32,7 @@ import {
   type AskItem,
   type AskMode,
   type BusyWith,
+  type ComputerRequest,
   type ContextUsage,
   type Conversation,
   type ConversationEvent,
@@ -67,6 +68,8 @@ import {
   type WaitingFor,
   type Workspace,
 } from "../shared/model.ts";
+import { computerShotPath, computerYoloCovers } from "../shared/computer.ts";
+import type { EditDiff } from "../shared/review.ts";
 import { categoryChoices, chosenEffort, chosenModel, flatSelectOptions, offersValue, ranOnOf } from "../shared/config-options.ts";
 import { MIN_SEARCH_LENGTH } from "../shared/find.ts";
 import { causeOf, englishProblem, HostProblemError, problemOf, type AgentGone, type HostProblem } from "../shared/host-problems.ts";
@@ -165,8 +168,12 @@ import { environmentForSandbox, modelInSandbox } from "./sandbox/sandbox-control
 import { SANDBOX_SIGN_IN_COLUMNS, SANDBOX_SIGN_IN_KEY, sandboxSignInCommand, setupTokenCaught } from "./sandbox/sandbox-sign-in.ts";
 import { NO_SANDBOX, ownerKey, runsInSandbox, type SandboxOwner } from "../shared/sandbox.ts";
 import { awaitsItsInput, ToolCallReportsHeard, withReportedToolCall } from "./acp/reported-tool-call.ts";
-import { canvasToolAskedFor, isPreAllowedCanvasTool } from "./canvas/permission.ts";
-import { ROOM_CANVAS_TOOLS, ROOMS_WORKSPACE_CANVAS_TOOLS } from "./canvas/tool-names.ts";
+import { canvasToolAskedFor, canvasToolTitled, isPreAllowedCanvasTool } from "./canvas/permission.ts";
+import { COMPUTER_CANVAS_TOOLS, ROOM_CANVAS_TOOLS, ROOMS_WORKSPACE_CANVAS_TOOLS } from "./canvas/tool-names.ts";
+import { computerAnswerOf, computerPermissionOptions, computerToolCall, isSameComputerRequest } from "./computer-permission.ts";
+import { holdsPictures, withPicturesLinked } from "./computer-pictures.ts";
+import type { ComputerAnswer } from "./computer/computer-control.ts";
+import { ComputerShots, type Picture } from "./computer/computer-shots.ts";
 import { agentLogsDirectory, type HostConfig } from "./config.ts";
 import type { Hub } from "./hub.ts";
 import type { DroppedFiles } from "./dropped-files.ts";
@@ -323,14 +330,28 @@ const NO_NOTES: NotesForAgent = { commands: [], reverts: [], canvas: [] };
 const withNotes = ({ commands, reverts, canvas }: NotesForAgent, text: string) =>
   withCanvasNotes(canvas, withCommandOutputs(commands, withRevertNotes(reverts, text)));
 
+/** The switch of a conversation that answers a waiting request without the user. */
+type ApprovalSwitch = "yolo" | "computer-yolo";
+
 interface PendingPermission {
   settle: PermissionResolver;
   allowOptionId: string | null;
+  /** The only switch that may allow it once turned on; null when none may. */
+  approvedBy: ApprovalSwitch | null;
+  /** What a computer request asked again while this one waits is answered with. */
+  computerAnswer?: Promise<ComputerAnswer>;
   request: PendingPermissionRequest;
   asked: AskedPermission;
   /** When it began waiting. */
   at: number;
 }
+
+type PermissionToAsk = Pick<PendingPermission, "allowOptionId" | "approvedBy" | "computerAnswer" | "asked"> & {
+  toolCall: acp.ToolCallUpdate;
+  options: acp.PermissionOption[];
+  edits?: EditDiff[];
+  computer?: ComputerRequest;
+};
 
 export type WaitingPermission = Pick<PendingPermission, "request" | "asked" | "at">;
 
@@ -421,6 +442,8 @@ interface TurnInProgress {
   lastRequestAt?: number;
   /** The task of a room of another machine it works on. */
   broughtTaskId?: string;
+  /** The turn was told to stop; until the agent ends it, it can still ask for the computer. */
+  stopping?: boolean;
   /** The user stopped the turn before its prompt went out, as while the turn's files are kept. */
   stoppedBeforePrompt?: boolean;
   /**
@@ -726,6 +749,8 @@ export class ConversationService {
   private readonly jobWaits: JobWaits;
   private readonly planUsageAlerts: PlanUsageAlerts;
   private readonly asyncTasks = new AsyncTasks();
+  readonly computerShots = new ComputerShots();
+  private hearComputerWorkOver: (conversationId: string) => void = () => {};
   private readonly checkpoints: Checkpoints;
   private readonly worktrees: Worktrees;
   /** What each agent's feed last said its newest release is, for conversations' notices and Settings alike. */
@@ -1472,6 +1497,14 @@ export class ConversationService {
   hearRepliesWith(hearReply: HearReply, tellsItsCaller: (plugin: string) => boolean) {
     this.hearReply = hearReply;
     this.pluginTellsItsCaller = tellsItsCaller;
+  }
+
+  /**
+   * Hears that a conversation's work with the computer is over: its turn ended or was stopped, its agent's process or
+   * session is gone, or it is deleted. It may hear so more than once for one turn.
+   */
+  onComputerWorkOver(listener: (conversationId: string) => void) {
+    this.hearComputerWorkOver = listener;
   }
 
   /** Hears each turn as it starts, and as it ends while the host runs on, by the seq of the message that began it. */
@@ -2541,9 +2574,7 @@ export class ConversationService {
     const promoted = this.get(sideChatId);
     const inheritBypass = !permissionsRuledByRoom(promoted) && !promoted.bypassPermissions && Boolean(parent?.bypassPermissions ?? profile?.bypassPermissions);
     this.save(inheritBypass ? { ...promoted, bypassPermissions: true } : promoted);
-    if (inheritBypass) {
-      this.runtime(sideChatId).pendingPermissions.forEach(({ settle, allowOptionId }) => allowOptionId && settle(allowOptionId));
-    }
+    if (inheritBypass) this.approveWaiting(sideChatId, "yolo");
     const mode = this.parentModeFor(promoted, parent) ?? this.startingModeOf(promoted, profile);
     const modeOption = modeOptionOf(this.get(sideChatId));
     if (mode !== undefined && mode !== null && modeOption && offersValue(modeOption, mode)) await this.setConfigOption(sideChatId, modeOption.id, mode);
@@ -2756,6 +2787,7 @@ export class ConversationService {
    */
   delete(conversationId: string, { keepsUncommittedWork = false, keepsUnmergedBranch = true }: DeleteOptions = {}) {
     const conversation = this.get(conversationId);
+    this.endComputerWork(conversationId);
     this.deliverOwedReply(conversationId, "stopped");
     if (conversation.acpSessionId) {
       this.cancel(conversationId).catch(() => {});
@@ -3051,8 +3083,96 @@ export class ConversationService {
   setBypassPermissions(conversationId: string, bypassPermissions: boolean) {
     if (bypassPermissions && permissionsRuledByRoom(this.get(conversationId))) throw new Error("A conversation that works for a room always asks.");
     this.save({ ...this.get(conversationId), bypassPermissions });
-    if (!bypassPermissions) return;
-    this.runtime(conversationId).pendingPermissions.forEach(({ settle, allowOptionId }) => allowOptionId && settle(allowOptionId));
+    if (bypassPermissions) this.approveWaiting(conversationId, "yolo");
+  }
+
+  private approveWaiting(conversationId: string, turnedOn: ApprovalSwitch) {
+    this.runtime(conversationId).pendingPermissions.forEach(({ settle, allowOptionId, approvedBy }) => {
+      if (approvedBy === turnedOn && allowOptionId) settle(allowOptionId);
+    });
+  }
+
+  /** The computer's own YOLO. Switching it on also answers the waiting requests it covers. */
+  setComputerYolo(conversationId: string, computerYolo: boolean) {
+    const refusal = computerYolo ? this.lastingComputerRefusal(this.get(conversationId)) : null;
+    if (refusal) throw new Error(refusal);
+    this.store.setComputerYolo(conversationId, computerYolo);
+    this.republish(conversationId);
+    if (computerYolo) this.approveWaiting(conversationId, "computer-yolo");
+  }
+
+  /** Why the computer tools are refused now, in English for the agent; null where they may be used. */
+  computerRefusal(conversationId: string): string | null {
+    const lasting = this.lastingComputerRefusal(this.get(conversationId));
+    if (lasting) return lasting;
+    return this.answersAPrompt(conversationId) ? null : "The computer can only be used while you answer the user's message. Wait for your next turn.";
+  }
+
+  /** Whether the agent works on a message it was sent, rather than on Mirador's own upkeep or by itself between turns. */
+  private answersAPrompt(conversationId: string) {
+    const turn = this.runtimes.get(conversationId)?.turn;
+    return turn?.promptSent !== undefined && !turn.ended && !turn.stopping;
+  }
+
+  private lastingComputerRefusal(conversation: Conversation): string | null {
+    if (isToReadOnly(conversation)) return "This side chat may not change files, so it may not control the computer either.";
+    if (worksForARoom(conversation)) return "A conversation that works for a room may not control the computer.";
+    if (this.sandboxOf(conversation) !== null || this.runsInSandbox(conversation)) return "This conversation runs in a sandbox, so it may not control the computer outside it.";
+    return null;
+  }
+
+  /**
+   * Asks the user to let the agent use an app, unless the computer's YOLO covers it; `withdrawn` when nobody answered
+   * before the turn ended or was stopped, or the agent's process was gone. A conversation `computerRefusal` refuses is
+   * denied without asking.
+   */
+  async askForComputer(conversationId: string, request: ComputerRequest): Promise<ComputerAnswer> {
+    if (!this.store.hasConversation(conversationId)) return "withdrawn";
+    if (this.computerRefusal(conversationId) !== null) return "denied";
+    const coveredByYolo = computerYoloCovers(request);
+    if (coveredByYolo && this.get(conversationId).computerYolo) return "conversation";
+    const alreadyAsked = this.waitingComputerAnswer(conversationId, request);
+    if (alreadyAsked) return alreadyAsked;
+    const toolCall = computerToolCall(request);
+    const options = computerPermissionOptions(request);
+    const { promise: answer, resolve } = Promise.withResolvers<ComputerAnswer>();
+    this.waitForUser(
+      conversationId,
+      {
+        toolCall,
+        options,
+        computer: request,
+        asked: askedPermissionOf(toolCall, null),
+        allowOptionId: optionThatAllows(options),
+        approvedBy: coveredByYolo ? "computer-yolo" : null,
+        computerAnswer: answer,
+      },
+      (optionId) => resolve(computerAnswerOf(request, optionId)),
+    );
+    return answer;
+  }
+
+  private waitingComputerAnswer(conversationId: string, asked: ComputerRequest) {
+    const waiting = [...this.runtime(conversationId).pendingPermissions.values()];
+    return waiting.find(({ request }) => request.computer && isSameComputerRequest(request.computer, asked))?.computerAnswer;
+  }
+
+  /** Computer control was switched off, whatever turns are under way. */
+  endAllComputerWork() {
+    [...this.runtimes.keys()].forEach((conversationId) => this.endComputerWork(conversationId));
+  }
+
+  /** Withdraws the computer requests still waiting and forgets the screenshots; safe to do again for the same turn. */
+  private endComputerWork(conversationId: string) {
+    this.runtimes.get(conversationId)?.pendingPermissions.forEach(({ settle, request }) => {
+      if (request.computer) settle(null);
+    });
+    this.computerShots.forget(conversationId);
+    try {
+      this.hearComputerWorkOver(conversationId);
+    } catch (error) {
+      console.error(`could not end the computer work of conversation ${conversationId}: ${errorMessage(error)}`);
+    }
   }
 
   async setConfigOption(conversationId: string, configId: string, value: ConfigValue) {
@@ -3322,6 +3442,7 @@ export class ConversationService {
         this.planUsageAlerts.delivered(conversationId, heldAlerts);
         if (turn.stoppedBeforePrompt) this.cancel(conversationId).catch((error) => console.error(`stopping the turn of conversation ${conversationId} failed:`, error));
         response = await answered;
+        this.endComputerWork(conversationId);
         if (canvasGuidance.length > 0) runtime.owesCanvasGuidance = undefined;
         this.showHeldBackReply(conversationId);
         const conversation = this.store.findConversation(conversationId);
@@ -3347,6 +3468,7 @@ export class ConversationService {
         }
       }
     } catch (error) {
+      this.endComputerWork(conversationId);
       this.failOpenToolCalls(conversationId);
       if (runtime.killedOnPurpose) {
         this.append(conversationId, { type: "turn-end", stopReason: "cancelled", ...this.measuredTurn(conversationId, turn) });
@@ -3358,6 +3480,7 @@ export class ConversationService {
     } finally {
       this.showHeldBackReply(conversationId);
       turn.ended = true;
+      this.endComputerWork(conversationId);
       // Claude Code keeps streaming the reply of a turn its cancel cut short, when the stop found
       // its first request merged with a steer: a reply already streaming, or one the API has yet
       // to answer. A stop that interrupted the request may owe no reply, so a reply beginning in the
@@ -4201,6 +4324,9 @@ export class ConversationService {
 
   /** The stop reaches the process the turn runs on, which a sandbox turned on or off since no longer picks. */
   async cancel(conversationId: string, { force = false } = {}): Promise<void> {
+    const turn = this.runtimes.get(conversationId)?.turn;
+    if (turn) turn.stopping = true;
+    this.endComputerWork(conversationId);
     if (force) return this.forceCancel(conversationId);
     const runtime = this.runtime(conversationId);
     if (runtime.setupCommandId) this.commands.stop(runtime.setupCommandId);
@@ -5910,9 +6036,29 @@ export class ConversationService {
     const activityBefore = this.activity(conversationId);
     this.trackReplyProgress(conversationId, update);
     const annotated = this.withAntigravitySubagent(conversationId, this.withModeName(conversationId, update));
-    this.append(conversationId, { type: "acp", update: annotated });
+    this.append(conversationId, { type: "acp", update: this.withoutComputerPictures(conversationId, annotated) });
     if (update.sessionUpdate === "tool_call" || update.sessionUpdate === "tool_call_update") this.runtime(conversationId).toolCallReportsHeard.heard(update.toolCallId);
     this.followToolCalls(conversationId, update, activityBefore);
+  }
+
+  /** The screenshots of the computer tools never reach the events: what shows them gets a link that works until the turn ends. */
+  private withoutComputerPictures(conversationId: string, update: acp.SessionUpdate): acp.SessionUpdate {
+    if (update.sessionUpdate !== "tool_call" && update.sessionUpdate !== "tool_call_update") return update;
+    if (!holdsPictures(update) || !this.isOfComputerTool(conversationId, update)) return update;
+    return withPicturesLinked(update, (picture) => this.computerShotLink(conversationId, picture));
+  }
+
+  private isOfComputerTool(conversationId: string, update: acp.ToolCallUpdate) {
+    const tool = canvasToolTitled([update, ...this.store.toolCallReports(conversationId, update.toolCallId)]);
+    return tool !== null && COMPUTER_CANVAS_TOOLS.includes(tool);
+  }
+
+  /**
+   * Only the answer to a prompt brings new screenshots. History the agent replays to continue or fork a session holds
+   * old ones, which get a link to nothing.
+   */
+  private computerShotLink(conversationId: string, picture: Picture) {
+    return this.answersAPrompt(conversationId) ? this.computerShots.keep(conversationId, picture) : computerShotPath(conversationId, crypto.randomUUID());
   }
 
   private followSubagentTask(conversationId: string, update: acp.SessionUpdate) {
@@ -6510,23 +6656,8 @@ export class ConversationService {
     const { roomId } = conversation;
     const allowedByItself = this.worksFreelyInSandbox(conversation) || (roomId !== undefined && this.roomRules.allowsByItself(conversationId, asked));
     if (allowOptionId && allowedByItself) return { outcome: { outcome: "selected", optionId: allowOptionId } };
-    const permissionId = crypto.randomUUID();
-    if (runtime.turn && !runtime.turn.ended) runtime.turn.awaitedUser = true;
-    this.append(conversationId, {
-      type: "permission",
-      permissionId,
-      toolCall,
-      options: request.options,
-      ...(edits && { edits }),
-    });
-    const detail = permissionDetailOf(toolCall, asked, this.workspaceOf(conversationId).path);
-    this.notifications.notify(conversationId, { kind: "permission", tool: toolCall.title, ...(detail && { detail }) });
     return new Promise((resolve) => {
-      const settle: PermissionResolver = (optionId) => {
-        if (!runtime.pendingPermissions.delete(permissionId)) return;
-        this.append(conversationId, { type: "permission-resolved", permissionId, optionId });
-        if (this.store.hasConversation(conversationId)) this.publish(this.get(conversationId));
-        if (roomId) this.roomRules.waitingChanged(roomId);
+      const answered: PermissionResolver = (optionId) => {
         const writesSettingsOutsideSandbox =
           optionId !== null &&
           !this.runsInSandbox(conversation) &&
@@ -6540,11 +6671,39 @@ export class ConversationService {
         }
         resolve(optionId ? { outcome: { outcome: "selected", optionId } } : { outcome: { outcome: "cancelled" } });
       };
-      runtime.pendingPermissions.set(permissionId, { settle, allowOptionId, request: pendingPermission(permissionId, asked, { toolCall, options: request.options }), asked, at: Date.now() });
-      this.publish(this.get(conversationId));
-      if (roomId) this.roomRules.waitingChanged(roomId);
+      const settle = this.waitForUser(conversationId, { toolCall, options: request.options, edits, asked, allowOptionId, approvedBy: "yolo" }, answered);
       signal.addEventListener("abort", () => settle(null), { once: true });
     });
+  }
+
+  /** Puts a permission to the user and keeps it waiting; `answered` hears the chosen option as it settles, null when it is withdrawn. */
+  private waitForUser(conversationId: string, { toolCall, options, edits, computer, ...waiting }: PermissionToAsk, answered: PermissionResolver): PermissionResolver {
+    const runtime = this.runtime(conversationId);
+    const { roomId } = this.get(conversationId);
+    const permissionId = crypto.randomUUID();
+    if (runtime.turn && !runtime.turn.ended) runtime.turn.awaitedUser = true;
+    this.append(conversationId, {
+      type: "permission",
+      permissionId,
+      toolCall,
+      options,
+      ...(edits && { edits }),
+      ...(computer && { computer }),
+    });
+    const detail = permissionDetailOf(toolCall, waiting.asked, this.workspaceOf(conversationId).path);
+    this.notifications.notify(conversationId, { kind: "permission", tool: toolCall.title, ...(detail && { detail }), ...(computer && { computer }) });
+    const settle: PermissionResolver = (optionId) => {
+      if (!runtime.pendingPermissions.delete(permissionId)) return;
+      this.append(conversationId, { type: "permission-resolved", permissionId, optionId });
+      if (this.store.hasConversation(conversationId)) this.publish(this.get(conversationId));
+      if (roomId) this.roomRules.waitingChanged(roomId);
+      answered(optionId);
+    };
+    const request = pendingPermission(permissionId, waiting.asked, { toolCall, options, computer });
+    runtime.pendingPermissions.set(permissionId, { ...waiting, settle, request, at: Date.now() });
+    this.publish(this.get(conversationId));
+    if (roomId) this.roomRules.waitingChanged(roomId);
+    return settle;
   }
 
   /** The tool call a permission asks about, with what the agent reported of it, once the agent has reported an edit's input. */
@@ -6983,6 +7142,7 @@ export class ConversationService {
       this.append(conversationId, { type: "agent-process-ended" });
     }
     this.forgetAsyncTasks(conversationId);
+    this.endComputerWork(conversationId);
   }
 
   /**

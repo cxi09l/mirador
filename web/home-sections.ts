@@ -1,6 +1,8 @@
 import { lastActivityOf } from "../shared/conversation-order.ts";
 import type { Conversation, PendingAsk } from "../shared/model.ts";
 import { isPutAway } from "../shared/reminders.ts";
+import { computerRequestTitle } from "./computer-request.ts";
+import { t } from "./i18n/index.ts";
 import { conversationsWaitingForYou, isKeptInFold, type WaitingLists } from "./navigation.ts";
 
 const RECENT_SHOWN = 5;
@@ -45,7 +47,7 @@ export function waitingWordsOf({ pendingRequest, lastWords }: Pick<Conversation,
     case "ask":
       return pendingRequest.question;
     case "permission":
-      return pendingRequest.command ?? pendingRequest.title;
+      return pendingRequest.computer ? computerRequestTitle(pendingRequest.computer, t.computer.card) : (pendingRequest.command ?? pendingRequest.title);
     default:
       return lastWords;
   }
