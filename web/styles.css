@@ -9864,7 +9864,8 @@ button.statusline-mobile-bar:focus-visible {
   background: var(--row-hover);
 }
 
-.queued-grip {
+.queued-grip,
+.machine-grip {
   flex-shrink: 0;
   padding: 0 3px;
   cursor: grab;
@@ -11855,17 +11856,25 @@ body.reordering * {
   user-select: none;
 }
 
+body.reordering iframe {
+  pointer-events: none;
+}
+
 :is(.workspace, .rooms).dragged,
 .workspace-group.dragged,
 :is(.workspace, .rooms) li.dragged,
-.queued.dragged {
+.queued.dragged,
+.rail-machine.dragged,
+.machine-list li.dragged {
   opacity: 0.45;
 }
 
 :is(.workspace, .rooms).drop-before,
 :is(.workspace, .rooms).drop-after,
 .queued.drop-before,
-.queued.drop-after {
+.queued.drop-after,
+.machine-list li.drop-before,
+.machine-list li.drop-after {
   position: relative;
 }
 
@@ -11876,7 +11885,11 @@ body.reordering * {
 :is(.workspace, .rooms) li.drop-before::after,
 :is(.workspace, .rooms) li.drop-after::after,
 .queued.drop-before::after,
-.queued.drop-after::after {
+.queued.drop-after::after,
+.rail-machine.drop-before::after,
+.rail-machine.drop-after::after,
+.machine-list li.drop-before::after,
+.machine-list li.drop-after::after {
   content: "";
   position: absolute;
   left: 4px;
@@ -11911,6 +11924,22 @@ body.reordering * {
 :is(.workspace, .rooms) li.drop-after::after,
 .queued.drop-after::after {
   bottom: -1px;
+}
+
+.rail-machine.drop-before::after {
+  top: -6px;
+}
+
+.rail-machine.drop-after::after {
+  bottom: -6px;
+}
+
+.machine-list li.drop-before::after {
+  top: -5px;
+}
+
+.machine-list li.drop-after::after {
+  bottom: -5px;
 }
 
 .join-machine form {

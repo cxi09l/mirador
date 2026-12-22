@@ -280,6 +280,7 @@ const EVERY_CLIENT_MESSAGE: Record<ClientMessage["type"], true> = {
   "media.saveToWorkspace": true,
   "machine.add": true,
   "machine.rename": true,
+  "machine.move": true,
   "machine.remove": true,
   "machine.set-color": true,
   "machine.set-editor": true,

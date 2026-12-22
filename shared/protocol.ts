@@ -600,6 +600,8 @@ export type ClientMessage =
   /** address is what the user typed or pasted: a name on the network, an address, or an invite link; name may be empty. */
   | { type: "machine.add"; requestId: string; name: string; address: string }
   | { type: "machine.rename"; machineId: string; name: string }
+  /** Moves a machine to just before another in the order machines are listed in; null puts it last. */
+  | { type: "machine.move"; machineId: string; beforeMachineId: string | null }
   | { type: "machine.remove"; machineId: string }
   | { type: "machine.set-color"; machineId: string; color: Pastel | null }
   /** How this computer opens files of this machine in an editor here (over SSH or with a custom command); null clears it. */

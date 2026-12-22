@@ -568,6 +568,29 @@ describe("Store", () => {
     expect(store.listMachines()[0]?.name).toBe("Studio");
   });
 
+  test("lists machines by name until they are moved, then in the order set, also after reopening, with a new one last", () => {
+    const path = join(mkdtempSync(join(tmpdir(), "mirador-store-")), "state.sqlite");
+    const addMachine = (to: Store, id: string, name: string) => to.insertMachine({ id, name, origin: `https://${id}.example`, createdAt: 1 });
+    const listedNames = (of: Store) => of.listMachines().map(({ name }) => name);
+    const store = new Store(path);
+    addMachine(store, "m1", "Studio");
+    addMachine(store, "m2", "home server");
+    addMachine(store, "m3", "Laptop");
+    expect(listedNames(store)).toEqual(["home server", "Laptop", "Studio"]);
+    store.setMachineOrder(["m1", "m3", "m2"]);
+    expect(listedNames(store)).toEqual(["Studio", "Laptop", "home server"]);
+    store.close();
+    const reopened = new Store(path);
+    expect(listedNames(reopened)).toEqual(["Studio", "Laptop", "home server"]);
+    addMachine(reopened, "m4", "Zulu");
+    addMachine(reopened, "m5", "Aardvark");
+    expect(listedNames(reopened)).toEqual(["Studio", "Laptop", "home server", "Zulu", "Aardvark"]);
+    reopened.renameMachine("m3", "Attic");
+    reopened.renameMachine("m5", "Aaron");
+    expect(listedNames(reopened)).toEqual(["Studio", "Attic", "home server", "Zulu", "Aaron"]);
+    reopened.close();
+  });
+
   test("keeps the id a machine's Mirador goes by, once this host has heard it", () => {
     const store = new Store(":memory:");
     store.insertMachine({ id: "m1", name: "Home server", origin: "https://home-server.example", createdAt: 1 });

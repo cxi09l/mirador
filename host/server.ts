@@ -72,7 +72,7 @@ import { saveExportedSettings } from "./settings-file/save-export.ts";
 import { OutsideWorkspace } from "./changes.ts";
 import { extensionFor, isImageId } from "../shared/images.ts";
 import { DEFLATED_MESSAGES_HEADER, type LowDataSubscription } from "../shared/low-data.ts";
-import { sidebarIdsAfterMove } from "../shared/sidebar-order.ts";
+import { movedBefore, sidebarIdsAfterMove } from "../shared/sidebar-order.ts";
 import { checkGroupMove, checkLanding, type SidebarNow } from "./sidebar-moves.ts";
 import { withChunksCoalesced } from "../shared/timeline.ts";
 import { authorityFingerprint as fingerprintOf, type ServingCertificate } from "./certificates.ts";
@@ -1190,6 +1190,14 @@ export function startServer(services: HostServices) {
     store.renameMachine(machineId, shown);
     broadcastMachines();
     broughtAgents.relabeled();
+  }
+
+  function moveMachine(machineId: string, beforeMachineId: string | null) {
+    const ids = store.listMachines().map(({ id }) => id);
+    const moved = movedBefore(ids, machineId, beforeMachineId);
+    if (moved.join() === ids.join()) return;
+    store.setMachineOrder(moved);
+    broadcastMachines();
   }
 
   /** It stays out of the rail too, where it would come back while another machine has joined it. */
@@ -3486,6 +3494,8 @@ export function startServer(services: HostServices) {
       }
       case "machine.rename":
         return renameMachine(message.machineId, message.name);
+      case "machine.move":
+        return moveMachine(message.machineId, message.beforeMachineId);
       case "machine.remove":
         return removeMachine(message.machineId);
       case "machine.set-color":

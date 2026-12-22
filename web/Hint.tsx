@@ -1,4 +1,5 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
+import { isReordering } from "./drag-to-reorder.ts";
 
 const SHOW_DELAY_MS = 700;
 const GAP = 6;
@@ -75,7 +76,7 @@ export function HintLayer() {
     const reveal = (element: HTMLElement, described: HTMLElement) => {
       const text = element.dataset.hint ?? "";
       const shortcut = element.dataset.shortcut ?? null;
-      if ((!text && !shortcut) || !element.isConnected) return;
+      if ((!text && !shortcut) || !element.isConnected || isReordering()) return;
       visible = true;
       shownLong = isLong(element);
       setHint({ text, shortcut, long: shownLong, anchor: element.getBoundingClientRect(), described });

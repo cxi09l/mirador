@@ -95,6 +95,7 @@ export const hints = {
   thisComputer: "This computer's own workspaces and conversations",
   manageMachines: "Add or remove machines",
   machineColor: "Give this machine a colour, to tell it apart. Kept on this computer.",
+  machineGrip: "Drag to change the order machines are listed in, here and in the rail.",
   machineEditor: "Choose how Open in editor opens this machine's files on this computer, over SSH or with a command of your own.",
   machineColorStyle:
     "Where a machine you gave a colour shows it: on its rail button only, or also as a strip along the top of its view, so you can tell at a glance which machine you work on. Give a machine a colour in Machines….",

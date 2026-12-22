@@ -101,6 +101,7 @@ export const hints: Messages["hints"] = {
   thisComputer: "Los espacios de trabajo y conversaciones de este equipo",
   manageMachines: "Agregar o quitar máquinas",
   machineColor: "Dale un color a esta máquina para distinguirla. Se guarda en este equipo.",
+  machineGrip: "Arrastra para cambiar el orden de las máquinas, aquí y en la barra.",
   machineEditor: "Elige cómo Abrir en el editor abre los archivos de esta máquina en este equipo, por SSH o con un comando propio.",
   machineColorStyle:
     "Dónde muestra su color una máquina a la que se lo diste: solo en su botón de la barra, o también como una franja en la parte superior de su vista, para ver de un vistazo en qué máquina trabajas. Dale un color a una máquina en Máquinas….",

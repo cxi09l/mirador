@@ -414,6 +414,7 @@ const admissions: { [K in ClientMessage["type"]]: K extends PersonMessageType ? 
   "media.saveToWorkspace": OWNER_ONLY,
   "machine.add": OWNER_ONLY,
   "machine.rename": OWNER_ONLY,
+  "machine.move": OWNER_ONLY,
   "machine.remove": OWNER_ONLY,
   "machine.set-color": OWNER_ONLY,
   "machine.set-editor": OWNER_ONLY,

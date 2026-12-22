@@ -509,6 +509,7 @@ const addedColumns = [
   { table: "conversations", column: "owned_by_plugin", definition: "TEXT" },
   { table: "conversations", column: "held_turn_end", definition: "INTEGER NOT NULL DEFAULT 0" },
   { table: "rooms", column: "started_from_in_room", definition: "INTEGER NOT NULL DEFAULT 0" },
+  { table: "machines", column: "position", definition: "INTEGER" },
 ];
 
 /** An external session being continued or forked until `loadSession` finishes replaying it into the conversation. */
@@ -3739,7 +3740,11 @@ export class Store {
   }
 
   listMachines(): Machine[] {
-    return this.db.query(`${MACHINE_COLUMNS} ORDER BY name COLLATE NOCASE`).all().map(toMachine);
+    return this.db.query(`${MACHINE_COLUMNS} ORDER BY position, name COLLATE NOCASE`).all().map(toMachine);
+  }
+
+  setMachineOrder(machineIds: string[]) {
+    this.setPositions("machines", machineIds);
   }
 
   findMachine(id: string): Machine | undefined {
@@ -3752,8 +3757,11 @@ export class Store {
     return row ? toMachine(row) : undefined;
   }
 
+  /** Adds the machine last once the machines were put in an order; until then none has a position, and they are listed by name. */
   insertMachine({ id, name, origin, createdAt }: Pick<Machine, "id" | "name" | "origin" | "createdAt">) {
-    this.db.query("INSERT INTO machines (id, name, origin, created_at) VALUES (?, ?, ?, ?)").run(id, name, origin, createdAt);
+    this.db
+      .query("INSERT INTO machines (id, name, origin, created_at, position) VALUES (?, ?, ?, ?, (SELECT MAX(position) + 1 FROM machines))")
+      .run(id, name, origin, createdAt);
   }
 
   /** Where the machine is in its own tunnel, from the invite this host was given and then from the machine's own answer; its key names the machine for good. */
@@ -4893,7 +4901,7 @@ export class Store {
       .filter((item) => item.status === status);
   }
 
-  private setPositions(table: "workspaces" | "workspace_groups" | "conversations", ids: string[]) {
+  private setPositions(table: "workspaces" | "workspace_groups" | "conversations" | "machines", ids: string[]) {
     const setPosition = this.db.query(`UPDATE ${table} SET position = ? WHERE id = ?`);
     this.db.transaction(() => ids.forEach((id, position) => setPosition.run(position, id)))();
   }
