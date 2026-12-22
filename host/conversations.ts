@@ -240,6 +240,7 @@ const CONTINUE_AFTER_INTERRUPTION = "Continue where you left off.";
 const NO_FILES_KEPT: HostProblem = { code: "no-files-kept" };
 const FILES_NO_LONGER_KEPT: HostProblem = { code: "files-no-longer-kept", turns: SNAPSHOTS_KEPT };
 const TURN_STOP_TIMEOUT_MS = 10_000;
+const TURNS_END_AFTER_THEIR_AGENT_WITHIN_MS = 1_000;
 /** A keep-alive goes from the conversation's requests of this long back: the hour it is kept warm, and an hour to spare. */
 const RECENT_REQUESTS_FOR_KEEP_ALIVES_MS = 2 * 60 * 60_000;
 /** A keep-alive is a short answer, and a compaction a longer one: either still unanswered after this long is stopped, so messages queued behind it go on. */
@@ -4697,13 +4698,20 @@ export class ConversationService {
     this.announceWaiting();
   }
 
-  shutdown() {
+  async shutdown() {
     this.stopping = true;
     this.saveRestartBackgroundTasksOnce();
     clearTimeout(this.reminderTimer);
     this.jobWaits.stopAll();
     this.antigravityQuotas.stopAll();
-    return Promise.all([this.commands.shutdown(), ...[...this.agentProcesses.values()].map((harness) => harness.stop({ kind: "stopped" }))]);
+    await Promise.all([this.commands.shutdown(), ...[...this.agentProcesses.values()].map((harness) => harness.stop({ kind: "stopped" }))]);
+    await this.turnsOfStoppedAgentsEnded();
+  }
+
+  /** Such a turn first reads the agent's transcript for the messages that joined it, then writes how it ended to the store. */
+  private async turnsOfStoppedAgentsEnded() {
+    const endings = [...this.runtimes.values()].filter(({ running }) => running).map(({ turnEnded }) => turnEnded);
+    await Promise.race([Promise.all(endings), Bun.sleep(TURNS_END_AFTER_THEIR_AGENT_WITHIN_MS)]);
   }
 
   /** An open that fails after another has replaced it, as when the agent it was on is stopped, leaves the newer one be. */
