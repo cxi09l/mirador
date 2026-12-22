@@ -1,5 +1,6 @@
 import type { ComputerLeave } from "../../shared/computer.ts";
 import type { ComputerRequest } from "../../shared/model.ts";
+import { displayAwakeCommand, holdAwakeWithSystemCommand, KeepAwakeHold, type HoldAwake } from "../keep-awake.ts";
 import type { CallOptions, DriverResult } from "./computer-driver.ts";
 import { appOfListed, appOfWindow, appsMeant, isMiradors, isSameListing, isWindowOf, isWorkWindow, reachOf, type DesktopApp, type DesktopWindow, type ListedApp } from "./desktop-apps.ts";
 import { ActionProblem, driverCallFor, inAgentsWords, type WindowAction } from "./window-actions.ts";
@@ -43,6 +44,7 @@ export interface ComputerControlOptions {
   isOn: () => boolean;
   platform?: NodeJS.Platform;
   newWindowWaitMs?: number;
+  holdDisplayAwake?: HoldAwake;
 }
 
 export interface CallerLimits {
@@ -72,6 +74,8 @@ interface Work {
   session: string;
   /** What the user allowed for less than the conversation. */
   leaves: Map<string, "once" | "turn">;
+  /** Permission cards this turn is currently waiting on, during which the display may sleep. */
+  waitingForUser: number;
 }
 
 interface FoundWindow {
@@ -108,9 +112,15 @@ export class ComputerControl {
   private readonly work = new Map<string, Work>();
   /** Which window each snapshot is of: an element's name alone would reach any window the driver ever showed. */
   private readonly snapshots = new Map<string, { session: string; windowId: number }>();
+  private readonly displayAwake: KeepAwakeHold;
   private sessionsStarted = 0;
 
-  constructor(private readonly options: ComputerControlOptions) {}
+  constructor(private readonly options: ComputerControlOptions) {
+    this.displayAwake = new KeepAwakeHold(
+      "while-working",
+      options.holdDisplayAwake ?? holdAwakeWithSystemCommand(displayAwakeCommand(this.platform, process.pid)),
+    );
+  }
 
   isOn() {
     return this.options.isOn();
@@ -180,9 +190,16 @@ export class ComputerControl {
     const work = this.work.get(conversationId);
     if (!work) return;
     this.work.delete(conversationId);
+    this.syncDisplayAwake();
     [...this.snapshots].filter(([, { session }]) => session === work.session).forEach(([snapshot]) => this.snapshots.delete(snapshot));
     work.stop.abort(new ComputerRefused(this.options.isOn() ? "The turn ended, and the work on the computer with it." : SWITCHED_OFF));
     void this.options.driver.endSession(work.session).catch(() => {});
+  }
+
+  /** Ends all computer work and lets the display sleep again. */
+  stop() {
+    [...this.work.keys()].forEach((conversationId) => this.workOver(conversationId));
+    this.displayAwake.stop();
   }
 
   private get platform() {
@@ -196,9 +213,14 @@ export class ComputerControl {
     const underWay = this.work.get(conversationId);
     if (underWay) return underWay;
     const session = `mirador-${conversationId.slice(0, 8)}-${++this.sessionsStarted}`;
-    const work: Work = { conversationId, stop: new AbortController(), session, leaves: new Map() };
+    const work: Work = { conversationId, stop: new AbortController(), session, leaves: new Map(), waitingForUser: 0 };
     this.work.set(conversationId, work);
+    this.syncDisplayAwake();
     return work;
+  }
+
+  private syncDisplayAwake() {
+    this.displayAwake.setRunningTurns([...this.work.values()].filter((work) => work.waitingForUser === 0).length);
   }
 
   private assertOn() {
@@ -287,10 +309,17 @@ export class ComputerControl {
 
   private async askUser(work: Work, app: DesktopApp, wants: ComputerRequest["wants"]) {
     const reach = wants === "control" ? reachOf(app) : null;
-    const answer = await this.options.permissions.ask(work.conversationId, { app: app.name, wants, ...(reach && { reach }) });
-    if (answer === "conversation") this.options.permissions.allow(work.conversationId, leaveFor(app, wants));
-    if (answer === "turn" || answer === "once") work.leaves.set(leaveFor(app, wants), answer);
-    return answer;
+    work.waitingForUser++;
+    this.syncDisplayAwake();
+    try {
+      const answer = await this.options.permissions.ask(work.conversationId, { app: app.name, wants, ...(reach && { reach }) });
+      if (answer === "conversation") this.options.permissions.allow(work.conversationId, leaveFor(app, wants));
+      if (answer === "turn" || answer === "once") work.leaves.set(leaveFor(app, wants), answer);
+      return answer;
+    } finally {
+      work.waitingForUser--;
+      this.syncDisplayAwake();
+    }
   }
 
   private async appMeant(work: Work, asked: string): Promise<FoundApp> {

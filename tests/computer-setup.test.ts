@@ -34,19 +34,24 @@ function setupOn(platform: NodeJS.Platform, { dataDir = mkdtempSync(join(root, "
   const allow = (accessibility: boolean, screen_recording: boolean) => writeFileSync(grantsFile, JSON.stringify({ accessibility, screen_recording }));
   const seen: ComputerStatus[] = [];
   const opened: string[][] = [];
+  const displayEvents: string[] = [];
   const setup: ComputerSetup = new ComputerSetup({
     open: (args) => opened.push(args),
     systemVersion,
     dataDir,
     platform,
     release,
+    holdDisplayAwake: () => {
+      displayEvents.push("held");
+      return { release: () => displayEvents.push("released") };
+    },
     permissions: { refusal: () => null, allowsWithoutAsking: () => true, ask: async () => "denied", allowed: () => [], allow() {} },
     switchedOn: { get: () => on, set: (now) => (on = now) },
     onChange: () => seen.push(setup.status()),
   });
   running.push(setup);
   const starts = () => readFileSync(logFile, "utf8").split("\n").filter((line) => line.includes('"mode":"mcp"') && line.includes('"cwd"')).length;
-  return { setup, seen, allow, dataDir, starts, opened };
+  return { setup, seen, allow, dataDir, starts, opened, displayEvents };
 }
 
 describe.skipIf(onWindows)("on macOS", () => {
@@ -204,4 +209,36 @@ test("a system the driver has no version for offers nothing", async () => {
   await setup.setUp();
   expect(setup.status()).toMatchObject({ driver: { state: "unsupported" }, downloadBytes: 0 });
   expect(setup.isOn()).toBe(false);
+});
+
+describe("keeping the display awake", () => {
+  test.each<NodeJS.Platform>(onWindows ? ["linux"] : ["linux", "darwin"])("setting up and checking never hold the display awake (%s)", async (platform) => {
+    const { setup, allow, displayEvents } = setupOn(platform);
+    allow(true, true);
+    await setup.setUp();
+    await setup.check();
+    expect(displayEvents).toEqual([]);
+  });
+
+  test("active work holds the display awake, and switching off, removing, and stopping each release it", async () => {
+    const { setup, displayEvents } = setupOn("linux");
+    await setup.setUp();
+    expect(displayEvents).toEqual([]);
+
+    await setup.control!.apps("a");
+    expect(displayEvents).toEqual(["held"]);
+    await setup.switchTo(false);
+    expect(displayEvents).toEqual(["held", "released"]);
+
+    await setup.switchTo(true);
+    await setup.control!.apps("a");
+    expect(displayEvents).toEqual(["held", "released", "held"]);
+    await setup.stop();
+    expect(displayEvents).toEqual(["held", "released", "held", "released"]);
+
+    await setup.control!.apps("a");
+    expect(displayEvents).toEqual(["held", "released", "held", "released", "held"]);
+    await setup.remove();
+    expect(displayEvents).toEqual(["held", "released", "held", "released", "held", "released"]);
+  });
 });

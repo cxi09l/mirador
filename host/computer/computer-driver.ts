@@ -193,6 +193,8 @@ function driverEnvironment(inherited: Record<string, string | undefined>, home: 
     DO_NOT_TRACK: "1",
     /** Without it, the driver takes no screenshot on macOS until its own command, which only works in cua's app, has had macOS ask. */
     CUA_DRIVER_ALLOW_CAPTURE_CONSENT_ALERT: "1",
+    /** The driver's own 10-minute hold starts on setup checks and end_session too; ComputerControl holds the display only while a turn uses it. */
+    CUA_DRIVER_KEEP_DISPLAY_AWAKE: "0",
     CUA_DRIVER_RS_HOME: home,
     CUA_DRIVER_TELEMETRY_HOME: home,
   };

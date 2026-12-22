@@ -1,6 +1,7 @@
 import { release as systemRelease } from "node:os";
 import { isEveryGrantGiven, type ComputerGrants, type ComputerSetupRequest, type ComputerStatus } from "../../shared/computer-setup.ts";
 import type { HostProblem } from "../../shared/host-problems.ts";
+import type { HoldAwake } from "../keep-awake.ts";
 import { ComputerControl, type ComputerPermissions } from "./computer-control.ts";
 import { ComputerDriver, NoDesktopSessionError } from "./computer-driver.ts";
 import { DriverInstaller } from "./driver-installer.ts";
@@ -19,6 +20,7 @@ export interface ComputerSetupOptions {
   open?: (args: string[]) => void;
   /** Darwin's version, such as "27.3.0". */
   systemVersion?: string;
+  holdDisplayAwake?: HoldAwake;
 }
 
 const GRANT_LISTS: Record<keyof ComputerGrants, string> = {
@@ -54,7 +56,7 @@ export class ComputerSetup {
     this.platform = options.platform ?? process.platform;
     this.installer = new DriverInstaller({ dataDir, platform: this.platform, release, onChange: () => this.changed() });
     this.driver = this.installer.program ? new ComputerDriver({ dataDir, program: this.installer.program, platform: this.platform }) : null;
-    this.control = this.driver && new ComputerControl({ driver: this.driver, permissions, platform: this.platform, isOn: () => this.isOn() });
+    this.control = this.driver && new ComputerControl({ driver: this.driver, permissions, platform: this.platform, isOn: () => this.isOn(), holdDisplayAwake: options.holdDisplayAwake });
   }
 
   status(): ComputerStatus {
@@ -107,7 +109,10 @@ export class ComputerSetup {
   async switchTo(on: boolean) {
     this.options.switchedOn.set(on);
     this.changed();
-    if (!on) return this.driver?.stop();
+    if (!on) {
+      this.control?.stop();
+      return this.driver?.stop();
+    }
     await this.checking;
     await this.check();
   }
@@ -124,6 +129,7 @@ export class ComputerSetup {
   }
 
   async stop() {
+    this.control?.stop();
     this.installer.cancel();
     await this.driver?.stop();
   }
@@ -131,6 +137,7 @@ export class ComputerSetup {
   private async takeAway() {
     this.options.switchedOn.set(false);
     this.changed();
+    this.control?.stop();
     await this.driver?.stop();
     await this.installer.remove();
     this.grants = null;

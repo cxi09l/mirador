@@ -18,11 +18,16 @@ function computer({ platform = "darwin", answers = async (request) => yes(reques
   const allowed = new Map<string, Set<string>>();
   const allowedIn = (conversationId: string) => allowed.get(conversationId) ?? allowed.set(conversationId, new Set()).get(conversationId)!;
   const state = { on: true, refusal: null as string | null, yolo: false };
+  const displayEvents: string[] = [];
   const control = new ComputerControl({
     driver: desktop,
     platform,
     newWindowWaitMs: 600,
     isOn: () => state.on,
+    holdDisplayAwake: () => {
+      displayEvents.push("held");
+      return { release: () => displayEvents.push("released") };
+    },
     permissions: {
       refusal: () => state.refusal,
       allowsWithoutAsking: (_conversationId, { wants }) => state.yolo && wants === "control",
@@ -34,7 +39,7 @@ function computer({ platform = "darwin", answers = async (request) => yes(reques
       allow: (conversationId, what) => void allowedIn(conversationId).add(what),
     },
   });
-  return { desktop, control, asked, allowedIn, state };
+  return { desktop, control, asked, allowedIn, state, displayEvents };
 }
 
 const elementIn = (text: string) => `${/s[0-9a-f]{8}/.exec(text)![0]}:1`;
@@ -332,6 +337,53 @@ describe("the turn's end", () => {
     const { control, desktop } = computer();
     control.workOver("a");
     expect(desktop.endedSessions).toEqual([]);
+  });
+});
+
+describe("keeping the display awake", () => {
+  test("is not held before work starts or when computer control is off or refused", async () => {
+    const { control, state, displayEvents } = computer();
+    expect(displayEvents).toEqual([]);
+    state.on = false;
+    await expect(control.apps("a")).rejects.toThrow("Computer control is off");
+    expect(displayEvents).toEqual([]);
+    state.on = true;
+    state.refusal = "Read-only side chat.";
+    await expect(control.apps("a")).rejects.toThrow("Read-only side chat.");
+    expect(displayEvents).toEqual([]);
+  });
+
+  test("is held once from the first active conversation until the last one ends", async () => {
+    const { control, displayEvents } = computer();
+    await control.apps("a");
+    expect(displayEvents).toEqual(["held"]);
+    await control.apps("b");
+    expect(displayEvents).toEqual(["held"]);
+    control.workOver("a");
+    expect(displayEvents).toEqual(["held"]);
+    control.workOver("b");
+    expect(displayEvents).toEqual(["held", "released"]);
+  });
+
+  test("is released immediately when stopped", async () => {
+    const { control, displayEvents } = computer();
+    await control.apps("a");
+    await control.apps("b");
+    control.stop();
+    expect(displayEvents).toEqual(["held", "released"]);
+  });
+
+  test("lets the display sleep while waiting for the user to answer a permission card, and holds again once answered", async () => {
+    const answer = Promise.withResolvers<ComputerAnswer>();
+    const { control, displayEvents } = computer({ answers: () => answer.promise });
+    const look = control.look("a", 1);
+    await Bun.sleep(5);
+    expect(displayEvents).toEqual(["held", "released"]);
+    answer.resolve("conversation");
+    await look;
+    expect(displayEvents).toEqual(["held", "released", "held"]);
+    control.workOver("a");
+    expect(displayEvents).toEqual(["held", "released", "held", "released"]);
   });
 });
 
