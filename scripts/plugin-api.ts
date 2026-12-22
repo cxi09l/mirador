@@ -1,6 +1,6 @@
 import { join } from "node:path";
 
-const SOURCES = ["shared/apps.ts", "shared/canvas-plugins.ts", "shared/canvas-document.ts", "shared/model.ts"];
+export const SOURCES = ["shared/apps.ts", "shared/canvas-plugins.ts", "shared/canvas-document.ts", "shared/model.ts"];
 const PUBLISHED = ["PluginManifest", "AppHost", "AppViewBridge", "CanvasHost", "PluginViewBridge"];
 
 export const PLUGIN_API_FILE = "docs/plugin-api.ts";
@@ -43,9 +43,12 @@ function publishedAmong(declarations: Declaration[]): Declaration[] {
   return published;
 }
 
+/** Git on Windows can check files out with CRLF line ends. */
+export const readWithUnixLineEnds = async (path: string) => (await Bun.file(path).text()).replaceAll("\r\n", "\n");
+
 /** The types a plugin is written against, as one file without imports, from the sources under `root`. */
 export async function pluginApi(root: string): Promise<string> {
-  const sources = await Promise.all(SOURCES.map((path) => Bun.file(join(root, path)).text()));
+  const sources = await Promise.all(SOURCES.map((path) => readWithUnixLineEnds(join(root, path))));
   const version = /APP_PLUGIN_API = (\d+);/.exec(sources[0]!)![1];
   const header = `/**
  * Mirador's plugin API, version ${version}: what plugin.json holds (PluginManifest), what an app's host code exports (AppHost)

@@ -1,17 +1,29 @@
 import { describe, expect, test } from "bun:test";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { declarationsIn, PLUGIN_API_FILE, pluginApi } from "../scripts/plugin-api.ts";
+import { declarationsIn, PLUGIN_API_FILE, pluginApi, readWithUnixLineEnds, SOURCES } from "../scripts/plugin-api.ts";
 import { APP_PLUGIN_API } from "../shared/apps.ts";
 import { appViewPage, pluginItemPage, pluginWindowPage, roomTabPage, workspaceTabPage, type AppViewBridge, type PluginViewBridge } from "../shared/canvas-document.ts";
 
 const ROOT = join(import.meta.dir, "..");
 
 test("the plugin API's types that plugins copy are Mirador's own, as they are now", async () => {
-  const published = await Bun.file(join(ROOT, PLUGIN_API_FILE)).text();
+  const published = await readWithUnixLineEnds(join(ROOT, PLUGIN_API_FILE));
   expect(published, `${PLUGIN_API_FILE}: run bun scripts/plugin-api.ts`).toBe(await pluginApi(ROOT));
   expect(published).toContain(`Mirador's plugin API, version ${APP_PLUGIN_API}:`);
   expect(published).not.toMatch(/^import /m);
   expect(new Bun.Transpiler({ loader: "ts" }).transformSync(published).trim(), "types only: nothing of it reaches a plugin's build").toBe("");
+});
+
+test("sources checked out with Windows line ends give the same types", async () => {
+  const windowsCheckout = mkdtempSync(join(tmpdir(), "mirador-plugin-api-"));
+  try {
+    for (const path of SOURCES) await Bun.write(join(windowsCheckout, path), (await readWithUnixLineEnds(join(ROOT, path))).replaceAll("\n", "\r\n"));
+    expect(await pluginApi(windowsCheckout)).toBe(await pluginApi(ROOT));
+  } finally {
+    rmSync(windowsCheckout, { recursive: true, force: true });
+  }
 });
 
 test("a declaration is read whole, and one whose end can't be told is refused rather than left out with what follows it", () => {
