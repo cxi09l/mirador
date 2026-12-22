@@ -1,7 +1,7 @@
 import { cpSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, test, type Page } from "@playwright/test";
-import { primaryModifier, signIn } from "./helpers.ts";
+import { primaryModifier, signIn, untilFramePainted } from "./helpers.ts";
 import { TestHost } from "./test-host.ts";
 
 const host = new TestHost();
@@ -36,7 +36,8 @@ test.afterAll(async () => {
   await host.cleanUp();
 });
 
-const toolFrame = (page: Page) => page.frameLocator(".plugin-tool-pane:visible .canvas-frame.plugin iframe");
+const toolIframe = (page: Page) => page.locator(".plugin-tool-pane:visible .canvas-frame.plugin iframe");
+const toolFrame = (page: Page) => toolIframe(page).contentFrame();
 const toolsSection = (page: Page) => page.locator("section.tools");
 const pluginTools = (page: Page) => toolsSection(page).locator("li.tool-row[data-tool-plugin]");
 const mediaStudio = (page: Page) => toolsSection(page).locator("li.tool-row", { hasText: "Media Studio" });
@@ -55,6 +56,7 @@ test("Tools section is collapsible, customizable, and opens global plugins inlin
     await expect(toolFrame(page).locator("#place")).toHaveText("Drawn in the window");
 
     // Actions work inline just like in a pop-out window.
+    await untilFramePainted(page, toolIframe(page));
     await toolFrame(page).getByRole("button", { name: "Forget" }).click();
     await expect(toolFrame(page).locator("#reply")).toHaveText("Forgot");
 
@@ -73,6 +75,7 @@ test("Tools section is collapsible, customizable, and opens global plugins inlin
   });
 
   await test.step("switching to another tool and back finds the tool's page as it was, not loaded again", async () => {
+    await untilFramePainted(page, toolIframe(page));
     await toolFrame(page).getByRole("button", { name: "Forget" }).click();
     await expect(toolFrame(page).locator("#reply")).toHaveText("Forgot");
 
