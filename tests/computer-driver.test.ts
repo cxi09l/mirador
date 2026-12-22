@@ -38,7 +38,10 @@ function fakeDriverFor({ environment = {}, ...options }: Partial<ComputerDriverO
   return { driver, dataDir, log, entry };
 }
 
-/** What a call rejects with, awaited only later: `expect().rejects` would block until the call settles. */
+/**
+ * What a call rejects with. `expect().rejects` blocks until the call settles, so nothing else can be awaited meanwhile, and
+ * right after another reply it blocks inside the read that brought it, where Windows never reads the next one.
+ */
 const failureOf = (call: Promise<unknown>) =>
   call.then(
     () => null,
@@ -75,7 +78,7 @@ describe("calling tools", () => {
     const { driver } = fakeDriverFor();
 
     expect(await driver.call("refuse")).toEqual({ isError: true, text: "no such window", images: [], data: {} });
-    await expect(driver.call("unheard-of")).rejects.toThrow("Unknown tool: unheard-of");
+    expect(await failureOf(driver.call("unheard-of"))).toMatchObject({ message: "Unknown tool: unheard-of" });
   });
 
   test("the driver is greeted as MCP asks, its requests are refused and its noise ignored", async () => {

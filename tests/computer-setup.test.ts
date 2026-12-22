@@ -1,4 +1,4 @@
-import { afterAll, afterEach, expect, test } from "bun:test";
+import { afterAll, afterEach, describe, expect, test } from "bun:test";
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -6,6 +6,7 @@ import { ComputerSetup } from "../host/computer/computer-setup.ts";
 import type { ComputerStatus } from "../shared/computer-setup.ts";
 import { serveFakeDriverRelease } from "./fake-driver-release.ts";
 
+const onWindows = process.platform === "win32";
 const root = mkdtempSync(join(tmpdir(), "computer-setup-"));
 const download = await serveFakeDriverRelease(join(root, "release"));
 afterAll(async () => {
@@ -48,50 +49,52 @@ function setupOn(platform: NodeJS.Platform, { dataDir = mkdtempSync(join(root, "
   return { setup, seen, allow, dataDir, starts, opened };
 }
 
-test("setting it up on macOS downloads the driver, then waits for what macOS has to allow", async () => {
-  const { setup, seen, allow, starts } = setupOn("darwin");
-  allow(false, false);
-  expect(setup.status()).toMatchObject({ driver: { state: "not-installed" }, on: false, system: "macos", downloadBytes: download.release.size, grants: null });
-  expect(setup.isOn()).toBe(false);
-  await setup.setUp();
-  expect(seen.map(({ driver }) => driver.state)).toContain("installing");
-  expect(setup.status()).toMatchObject({ driver: { state: "installed" }, on: true, grants: { accessibility: false, screenRecording: false }, problem: null });
-  allow(true, true);
-  await setup.check();
-  expect(setup.status().grants).toEqual({ accessibility: true, screenRecording: true });
-  expect(starts()).toBe(2);
-  await setup.check();
-  expect(starts()).toBe(2);
-});
+describe.skipIf(onWindows)("on macOS", () => {
+  test("setting it up downloads the driver, then waits for what macOS has to allow", async () => {
+    const { setup, seen, allow, starts } = setupOn("darwin");
+    allow(false, false);
+    expect(setup.status()).toMatchObject({ driver: { state: "not-installed" }, on: false, system: "macos", downloadBytes: download.release.size, grants: null });
+    expect(setup.isOn()).toBe(false);
+    await setup.setUp();
+    expect(seen.map(({ driver }) => driver.state)).toContain("installing");
+    expect(setup.status()).toMatchObject({ driver: { state: "installed" }, on: true, grants: { accessibility: false, screenRecording: false }, problem: null });
+    allow(true, true);
+    await setup.check();
+    expect(setup.status().grants).toEqual({ accessibility: true, screenRecording: true });
+    expect(starts()).toBe(2);
+    await setup.check();
+    expect(starts()).toBe(2);
+  });
 
-test("the page can open the macOS lists and show the driver to add to them", async () => {
-  const { setup, opened, dataDir } = setupOn("darwin");
-  await setup.handle({ type: "computer.show-driver" });
-  expect(opened).toEqual([]);
-  await setup.handle({ type: "computer.set-up" });
-  await setup.handle({ type: "computer.show-grant", grant: "accessibility" });
-  await setup.handle({ type: "computer.show-grant", grant: "screenRecording" });
-  await setup.handle({ type: "computer.show-driver" });
-  expect(opened.map((args) => args.join(" "))).toEqual([expect.stringContaining("?Privacy_Accessibility"), expect.stringContaining("?Privacy_ScreenCapture"), `-R ${join(dataDir, "computer", "driver", "cua-driver")}`]);
-  const onLinux = setupOn("linux");
-  await onLinux.setup.handle({ type: "computer.show-grant", grant: "accessibility" });
-  expect(onLinux.opened).toEqual([]);
+  test("the page can open its lists and show the driver to add to them", async () => {
+    const { setup, opened, dataDir } = setupOn("darwin");
+    await setup.handle({ type: "computer.show-driver" });
+    expect(opened).toEqual([]);
+    await setup.handle({ type: "computer.set-up" });
+    await setup.handle({ type: "computer.show-grant", grant: "accessibility" });
+    await setup.handle({ type: "computer.show-grant", grant: "screenRecording" });
+    await setup.handle({ type: "computer.show-driver" });
+    expect(opened.map((args) => args.join(" "))).toEqual([expect.stringContaining("?Privacy_Accessibility"), expect.stringContaining("?Privacy_ScreenCapture"), `-R ${join(dataDir, "computer", "driver", "cua-driver")}`]);
+    const onLinux = setupOn("linux");
+    await onLinux.setup.handle({ type: "computer.show-grant", grant: "accessibility" });
+    expect(onLinux.opened).toEqual([]);
+  });
+
+  test("asking again while nothing changes tells the page nothing", async () => {
+    const { setup, seen, allow } = setupOn("darwin");
+    allow(true, false);
+    await setup.setUp();
+    const told = seen.length;
+    await Promise.all([setup.check(), setup.check()]);
+    await setup.check();
+    expect(seen).toHaveLength(told);
+  });
 });
 
 test("only a newer macOS leaves adding the driver to its lists to the user", () => {
   expect(setupOn("darwin").setup.status().grantsAddedByHand).toBe(true);
   expect(setupOn("darwin", { systemVersion: "25.1.0" }).setup.status().grantsAddedByHand).toBe(false);
   expect(setupOn("linux").setup.status().grantsAddedByHand).toBe(false);
-});
-
-test("asking again while nothing changes tells the page nothing", async () => {
-  const { setup, seen, allow } = setupOn("darwin");
-  allow(true, false);
-  await setup.setUp();
-  const told = seen.length;
-  await Promise.all([setup.check(), setup.check()]);
-  await setup.check();
-  expect(seen).toHaveLength(told);
 });
 
 test("agents can use it once it is set up, until it is switched off or removed", async () => {
@@ -109,8 +112,8 @@ test("agents can use it once it is set up, until it is switched off or removed",
   expect(setup.isOn()).toBe(false);
 });
 
-test("removed while it is set up or checked, nothing of it comes back", async () => {
-  const { setup, dataDir, allow } = setupOn("darwin");
+test.each<NodeJS.Platform>(onWindows ? ["linux"] : ["linux", "darwin"])("removed while it is set up or checked, nothing of it comes back (%s)", async (platform) => {
+  const { setup, dataDir, allow } = setupOn(platform);
   allow(false, false);
   await setup.setUp();
   const checked = setup.check();

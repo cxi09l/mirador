@@ -8,7 +8,10 @@ import { computerHost, hostWithARunningTurn, inside, removeScratch, until } from
 import { removeOnceFree } from "./remove-once-free.ts";
 
 const databases = mkdtempSync(join(tmpdir(), "computer-yolo-"));
+const databaseFile = join(databases, "state.sqlite");
+const storeOnDisk = new Store(databaseFile);
 afterAll(async () => {
+  storeOnDisk.close();
   await removeScratch();
   await removeOnceFree(databases);
 });
@@ -124,13 +127,12 @@ describe("the computer's YOLO", () => {
   });
 
   test("survives a reload of the store and a move to another profile", async () => {
-    const path = join(databases, "state.sqlite");
-    const { conversations, conversation } = computerHost({ store: new Store(path) });
+    const { conversations, conversation } = computerHost({ store: storeOnDisk });
     conversations.setComputerYolo(conversation.id, true);
     await conversations.setProfile(conversation.id, "p2");
     expect(conversations.get(conversation.id).computerYolo).toBe(true);
 
-    const reloaded = new Store(path);
+    const reloaded = new Store(databaseFile);
 
     expect(reloaded.findConversation(conversation.id)?.computerYolo).toBe(true);
     reloaded.close();
