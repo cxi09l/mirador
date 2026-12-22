@@ -2001,10 +2001,10 @@ export function startServer(services: HostServices) {
     store.sharesOf(conversationId).forEach(({ id }) => deleteRoom(id));
     const startedFromRooms = store.roomsStartedFrom(conversationId);
     canvas.withdrawWaitingAsks(conversationId);
-    terminals.closeConversation(conversationId);
+    const terminalsClosed = terminals.closeConversation(conversationId).catch(() => {});
     apps.forgetConversation(conversationId);
     fileGrants.forgetConversation(conversationId);
-    conversations.delete(conversationId, worktree);
+    conversations.delete(conversationId, { ...worktree, beforeRemovingWorktree: terminalsClosed });
     startedFromRooms.forEach((roomId) => {
       if (store.findRoom(roomId)) rooms.publishRoom(roomId);
     });

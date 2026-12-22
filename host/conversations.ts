@@ -287,6 +287,8 @@ type PermissionResolver = (optionId: string | null) => void;
 export interface DeleteOptions {
   keepsUncommittedWork?: boolean;
   keepsUnmergedBranch?: boolean;
+  /** Settled once anything still holding the conversation's worktree open, such as its terminals, has gone. */
+  beforeRemovingWorktree?: Promise<void>;
 }
 
 export type HearReply = (started: StartedConversation, startedBy: StartedBy, reply: ConversationReply, onPrompted?: () => void) => void | Promise<void>;
@@ -765,6 +767,8 @@ export class ConversationService {
   readonly agentReleases: AgentReleases;
   private readonly worktreesBeingMade = new Map<string, Promise<void>>();
   private readonly worktreeSetupCommands = new Map<string, string>();
+  /** Closing terminals of conversations deleted from a worktree, awaited once the last conversation in it leaves. */
+  private readonly worktreeCloses = new Map<string, Promise<void>[]>();
   readonly changes: Changes;
   private readonly keepingFilesOfTurn = new Map<string, Promise<void>>();
   /** While the host stops or restarts, messages wait in the queue for the next host, and turns it ends are not the agent's failures. */
@@ -2797,7 +2801,7 @@ export class ConversationService {
    * Its branch goes too unless it holds commits the workspace's branch lacks, which git keeps; `keepsUnmergedBranch`
    * false deletes it even then.
    */
-  delete(conversationId: string, { keepsUncommittedWork = false, keepsUnmergedBranch = true }: DeleteOptions = {}) {
+  delete(conversationId: string, { keepsUncommittedWork = false, keepsUnmergedBranch = true, beforeRemovingWorktree }: DeleteOptions = {}) {
     const conversation = this.get(conversationId);
     this.endComputerWork(conversationId);
     this.deliverOwedReply(conversationId, "stopped");
@@ -2840,15 +2844,45 @@ export class ConversationService {
     this.hub.broadcast({ type: "conversation.deleted", conversationId });
     this.announceWaiting();
     if (wasRunning) this.announceRunningTurnsCount();
-    if (conversation.worktree && this.store.conversationsInWorktree(conversation.worktree.id).length === 0) {
-      const setupCommandId = this.worktreeSetupCommands.get(conversation.worktree.id);
-      if (setupCommandId) this.commands.stop(setupCommandId);
-      if (workspace)
-        this.removeWorktree(workspace, conversation.worktree, keepsUncommittedWork, keepsUnmergedBranch).catch((error: unknown) => console.error(`could not remove the worktree ${conversation.worktree?.root}:`, error));
+    if (conversation.worktree) {
+      if (beforeRemovingWorktree) this.noteWorktreeClosing(conversation.worktree.id, beforeRemovingWorktree);
+      if (this.store.conversationsInWorktree(conversation.worktree.id).length === 0) {
+        const setupCommandId = this.worktreeSetupCommands.get(conversation.worktree.id);
+        if (setupCommandId) this.commands.stop(setupCommandId);
+        const waiting = this.worktreeCloses.get(conversation.worktree.id);
+        this.worktreeCloses.delete(conversation.worktree.id);
+        const beforeRemoving = waiting?.length ? Promise.all(waiting).then(() => {}) : undefined;
+        if (workspace)
+          this.removeWorktree(workspace, conversation.worktree, keepsUncommittedWork, keepsUnmergedBranch, beforeRemoving).catch((error: unknown) =>
+            console.error(`could not remove the worktree ${conversation.worktree?.root}:`, error),
+          );
+      }
     }
   }
 
-  private async removeWorktree(workspace: Workspace, worktree: ConversationWorktree, keepsUncommittedWork: boolean, keepsUnmergedBranch: boolean) {
+  private noteWorktreeClosing(worktreeId: string, closing: Promise<void>) {
+    const list = this.worktreeCloses.get(worktreeId) ?? [];
+    this.worktreeCloses.set(worktreeId, list);
+    const tracked = closing
+      .catch(() => {})
+      .finally(() => {
+        const current = this.worktreeCloses.get(worktreeId);
+        if (!current) return;
+        const index = current.indexOf(tracked);
+        if (index >= 0) current.splice(index, 1);
+        if (current.length === 0) this.worktreeCloses.delete(worktreeId);
+      });
+    list.push(tracked);
+  }
+
+  private async removeWorktree(
+    workspace: Workspace,
+    worktree: ConversationWorktree,
+    keepsUncommittedWork: boolean,
+    keepsUnmergedBranch: boolean,
+    beforeRemoving?: Promise<void>,
+  ) {
+    await beforeRemoving?.catch(() => {});
     if (keepsUncommittedWork && (await this.worktrees.uncommittedFiles(worktree)) > 0) return;
     await this.worktrees.remove(workspace, worktree, { keepsUnmergedBranch });
     await this.checkpoints.forget(workingCopyOf(workspace, { worktree }), workspace);

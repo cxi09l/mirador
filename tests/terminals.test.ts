@@ -905,3 +905,16 @@ test.skipIf(process.platform === "win32")("terminal tabs use the shell stored in
   store.setTerminalShellSetting(null);
   expect(store.terminalShellSetting()).toBeNull();
 });
+
+test("closing a conversation's terminals settles only once its shells have exited", async () => {
+  const watching = fakeBrowser();
+  terminals.attach(watching.socket, "c1");
+  [terminals.open("c1", 80, 24), terminals.open("c1", 80, 24)].forEach(({ terminalId }) => typing(terminalId, `echo shell-${shell.pid}-up`));
+  const shellsUp = () => new Set(outputOf(watching.received).match(/shell-\d+-up/g));
+  const pids = [...(await eventually(shellsUp, (up) => up.size === 2))].map((up) => Number(up.split("-")[1]));
+  expect(pids).toHaveLength(2);
+
+  await terminals.closeConversation("c1");
+
+  expect(pids.filter(isRunning)).toEqual([]);
+});
