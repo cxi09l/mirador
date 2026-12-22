@@ -15,6 +15,7 @@ import type { NotificationReason } from "../shared/system-notifications.ts";
 import type { SessionConfigOption } from "@agentclientprotocol/sdk/unstable";
 import starter from "./fixtures/background-plugins/starter/host.ts";
 import { canvasPluginHost, storeWithConversation } from "./canvas-plugin-host.ts";
+import { until } from "./until.ts";
 
 const FIXTURES = join(import.meta.dir, "fixtures", "background-plugins");
 const FIXTURES_NAMING_PROFILES = join(import.meta.dir, "fixtures", "plugins-naming-profiles");
@@ -141,6 +142,7 @@ describe("a plugin's workspace context", () => {
     const { plugins, toPluginTabs } = await starterHost();
     await Promise.all(plugins.workspaceTabStateMessages("w1"));
     plugins.profilesChanged();
+    await until(() => toPluginTabs.length >= 1);
     await settled();
     expect(toPluginTabs).toEqual([
       expect.objectContaining({ type: "plugin-tab.state", plugin: "starter", workspaceId: "w1", state: { profiles: [{ id: "p1", name: "Claude" }, { id: "p2", name: "Night runs" }] } }),

@@ -8,6 +8,7 @@ import type { ServerMessage } from "../shared/protocol.ts";
 import { initialStateFor, reducer, type AppState } from "../web/state.ts";
 import { canvasPluginHost, storeWithConversation } from "./canvas-plugin-host.ts";
 import tally from "./fixtures/workspace-tab-plugins/tally/host.ts";
+import { until } from "./until.ts";
 
 const FIXTURES = join(import.meta.dir, "fixtures", "conversation-tab-plugins");
 const TALLY_FIXTURES = join(import.meta.dir, "fixtures", "workspace-tab-plugins");
@@ -51,6 +52,7 @@ describe("a workspace tab with a state per conversation", () => {
     const { plugins, toPluginTabs, conversationsShowingPluginTabs, pluginTabsReachedIn } = await canvasPluginHost(FIXTURES, storeWithTwoConversations());
     conversationsShowingPluginTabs.push("c1", null, "deleted since");
     await plugins.actInWorkspaceTab("notebook", "w1", "milk", "c1");
+    await until(() => toPluginTabs.length >= 2);
     await settled();
     expect(toPluginTabs).toEqual([notebookState("c1", ["milk"]), notebookState(null, [])]);
     expect(pluginTabsReachedIn).toEqual(["c1", null]);
@@ -90,6 +92,7 @@ describe("a plugin's activity", () => {
     });
     plugins.activity("c1", { kind: "turn-started" });
     plugins.activity("c3", { kind: "turn-started" });
+    await until(() => heard.length >= 2);
     await settled();
     expect(heard).toEqual(["c1 in w1", "c3 in w2"]);
   });

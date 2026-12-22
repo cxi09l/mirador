@@ -8,6 +8,7 @@ import { Hub, socketData, type BrowserSocket } from "../host/hub.ts";
 import { SystemNotifications } from "../host/system-notifications.ts";
 import { Store } from "../host/store.ts";
 import type { ServerMessage } from "../shared/protocol.ts";
+import { until } from "./until.ts";
 
 const scratch = mkdtempSync(join(tmpdir(), "mirador-delegated-turn-"));
 afterAll(() => rmSync(scratch, { recursive: true, force: true }));
@@ -298,6 +299,7 @@ describe("a caller ending its turn while delegated tasks are running or reportin
     expect(store.listHeldTurnEnds()).toEqual(["c0"]);
 
     driver.deliverOwedReply("c1", "finished");
+    await until(() => needsTheUser("c0").length > 0);
     await flush();
 
     expect(needsTheUser("c0")).toEqual(["finished"]);
@@ -335,6 +337,7 @@ describe("a caller ending its turn while delegated tasks are running or reportin
     expect(conversations.get("c0").waitingFor).toBeNull();
 
     resolveFirst();
+    await until(() => needsTheUser("c0").length > 0);
     await flush();
 
     expect(needsTheUser("c0")).toEqual(["finished"]);
@@ -359,6 +362,7 @@ describe("a caller ending its turn while delegated tasks are running or reportin
       expect(needsTheUser("c0")).toEqual([]);
 
       driver.deliverOwedReply("c1", "finished");
+      await until(() => needsTheUser("c0").length > 0);
       await flush();
 
       expect(needsTheUser("c1")).toEqual(["finished"]);
@@ -468,6 +472,7 @@ describe("a caller ending its turn while delegated tasks are running or reportin
     expect(store.listHeldTurnEnds()).toEqual(["c0"]);
 
     driver.deliverOwedReply("c1", "finished");
+    await until(() => needsTheUser("c0").length > 0);
     await flush();
 
     expect(needsTheUser("c0")).toEqual(["finished"]);
@@ -542,6 +547,7 @@ describe("a caller ending its turn while delegated tasks are running or reportin
 
     rt.outsideTurn = undefined;
     driver.sendQueueAfterPromptsThatWaited("c0");
+    await until(() => needsTheUser("c0").length > 0);
     await flush();
 
     expect(needsTheUser("c0")).toEqual(["finished"]);
@@ -608,6 +614,7 @@ describe("a caller ending its turn while delegated tasks are running or reportin
     expect(store.listHeldTurnEnds()).toEqual(["c0"]);
 
     driver.deliverOwedReply("c1", "finished");
+    await until(() => needsTheUser("c0").length > 0);
     await flush();
 
     expect(needsTheUser("c0")).toEqual(["finished"]);
@@ -631,6 +638,7 @@ describe("a caller ending its turn while delegated tasks are running or reportin
     expect(conversations.get("c0").waitingFor).toBe("unread");
 
     driver.deliverOwedReply("c1", "finished");
+    await until(() => needsTheUser("c0").length > 0);
     await flush();
 
     expect(needsTheUser("c0")).toEqual(["finished"]);
@@ -651,6 +659,7 @@ describe("a caller ending its turn while delegated tasks are running or reportin
     expect(store.listHeldTurnEnds()).toEqual(["c0"]);
 
     conversations.delete("c1");
+    await until(() => needsTheUser("c0").length > 0);
     await flush();
 
     expect(needsTheUser("c0")).toEqual(["finished"]);

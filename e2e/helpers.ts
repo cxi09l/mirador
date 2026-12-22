@@ -43,6 +43,7 @@ async function canvasRequest(host: TestHost, conversationId: string, method: str
 
 export async function callCanvasTool(host: TestHost, conversationId: string, name: string, args: Record<string, unknown>) {
   const message = await canvasRequest(host, conversationId, "tools/call", { name, arguments: args });
+  if (message.error) throw new Error(`${name} failed: ${message.error.message}`);
   return message.result.content[0].text as string;
 }
 
@@ -347,6 +348,12 @@ export async function startConversation(page: Page, { withModels = true } = {}) 
   return page.url().match(/#\/c\/(.+)$/)![1]!;
 }
 
+/**
+ * The sidebar lists this many conversations at rest. Deleting several together, and the Older line, leave out one whose
+ * agent still starts, which goes on for a moment after its models are known: long enough on a loaded machine to be missed.
+ */
+export const conversationsAtRest = (page: Page, count: number) => expect(page.locator(".workspace li .dot.status-idle")).toHaveCount(count);
+
 /** The view of the code review plugin's review or tour on the canvas, in its frame. */
 export const walkthroughView = (page: Page) => page.frameLocator(".canvas-panel:visible .canvas-body > .canvas-frame.plugin iframe");
 
@@ -564,6 +571,13 @@ export async function pasteImage(target: Locator, { width, height, color = "#5b5
     },
     { width, height, color },
   );
+}
+
+/** Sends what the message box holds with Enter, once the images pasted into it are uploaded: until then Enter does nothing. */
+export async function pressEnterOnceUploaded(composer: Locator) {
+  await expect(composer.page().locator(".pasted-images:visible .uploading")).toHaveCount(0);
+  await expect(composer.page().locator(".pasted-images:visible .thumbnail").first()).toBeVisible();
+  await composer.press("Enter");
 }
 
 /** Pastes HTML on the element as the browser does when copying from a web page or an editor, with `text` as the plain version, by default the HTML's text. */

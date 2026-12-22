@@ -74,6 +74,13 @@ function watchErrors(page: Page) {
   };
 }
 
+/** The stage shows the last result, ready, until the new one starts, so ready counts only on the card of what was asked for. */
+async function expectOnStage(studio: Locator, prompt: string, timeout: number) {
+  const card = studio.locator(".media-studio-stage-card");
+  await expect(card.locator(".media-canvas-prompt")).toHaveText(prompt);
+  await expect(card).toHaveAttribute("data-media-state", "ready", { timeout });
+}
+
 async function expectImageLoaded(image: Locator) {
   await expect(image).toBeVisible();
   await expect
@@ -758,7 +765,7 @@ test.describe.serial("Media generation workflows", () => {
     await studio.getByRole("button", { name: "Generate", exact: true }).click();
 
     const stage = studio.locator(".media-studio-stage-card");
-    await expect(stage).toHaveAttribute("data-media-state", "ready", { timeout: 20_000 });
+    await expectOnStage(studio, "A sunset lighthouse", 20_000);
     await expectImageLoaded(stage.locator("img.media-canvas-image"));
     await expect(studio.locator(".media-studio-gallery .media-studio-tile")).toHaveCount(1);
 
@@ -889,7 +896,7 @@ test.describe.serial("Media generation workflows", () => {
         // Fast mocks can advance straight into generating before the first assertion runs.
         await expect(stage).toHaveAttribute("data-media-state", /^(queued|generating|ready)$/);
       });
-    await expect(stage).toHaveAttribute("data-media-state", "ready", { timeout: 25_000 });
+    await expectOnStage(studio, "Waves crashing gently", 25_000);
 
     const video = stage.locator("video.media-canvas-video");
     await expect(video).toBeVisible();
@@ -1129,7 +1136,7 @@ test.describe.serial("Media generation workflows", () => {
     await studio.getByRole("textbox", { name: "Lyrics" }).fill("Hush now");
     await studio.getByRole("button", { name: "Generate", exact: true }).click();
     await expect(studio.locator(".media-studio-gallery .media-studio-tile[title='A calm lullaby']")).toHaveCount(1);
-    await expect(stage).toHaveAttribute("data-media-state", "ready", { timeout: 20_000 });
+    await expectOnStage(studio, "A calm lullaby", 20_000);
     await expect(stage.locator(".media-canvas-lyrics")).toHaveText("Hush now");
     const studioStageBox = (await stage.locator(".media-canvas-stage").boundingBox())!;
     expect(studioStageBox.height).toBeLessThan(140);
@@ -1227,7 +1234,7 @@ test.describe.serial("Media generation workflows", () => {
     await studio.getByRole("button", { name: "Generate", exact: true }).click();
 
     const stage = studio.locator(".media-studio-stage-card");
-    await expect(stage).toHaveAttribute("data-media-state", "ready", { timeout: 20_000 });
+    await expectOnStage(studio, "Gemini glass prism", 20_000);
     await expectImageLoaded(stage.locator("img.media-canvas-image"));
     expect(geminiSeenKeys.some((key) => key === "test-gemini-key")).toBe(true);
     await expect(studio.locator(".media-studio-gallery .media-studio-tile")).toHaveCount(tilesBefore + 1);
@@ -1238,7 +1245,7 @@ test.describe.serial("Media generation workflows", () => {
     await studio.locator(".media-studio-prompt").fill("Veo clouds drifting");
     await studio.getByRole("button", { name: "Generate", exact: true }).click();
 
-    await expect(stage).toHaveAttribute("data-media-state", "ready", { timeout: 25_000 });
+    await expectOnStage(studio, "Veo clouds drifting", 25_000);
     const veoVideo = stage.locator("video.media-canvas-video");
     await expect(veoVideo).toBeVisible();
     expect(await veoVideo.getAttribute("src")).toContain("media-library/");
@@ -1307,7 +1314,7 @@ test.describe.serial("Media generation workflows", () => {
     await studio.locator(".media-studio-prompt").fill("primary image");
     await studio.getByRole("button", { name: "Generate", exact: true }).click();
     await expect.poll(() => radianceRequests.filter((request) => request.method === "POST" && request.path === "/v1/images/generations").length).toBe(1);
-    await expect(studio.locator(".media-studio-stage-card")).toHaveAttribute("data-media-state", "ready", { timeout: 20_000 });
+    await expectOnStage(studio, "primary image", 20_000);
 
     await studio.getByRole("tab", { name: "Video", exact: true }).click();
     await studio.getByRole("tab", { name: "Text to video", exact: true }).click();
@@ -1318,7 +1325,7 @@ test.describe.serial("Media generation workflows", () => {
     await studio.locator(".media-studio-prompt").fill("video server video");
     await studio.getByRole("button", { name: "Generate", exact: true }).click();
     await expect.poll(() => geminiRequests.filter((request) => request.method === "POST" && request.path.endsWith(":predictLongRunning")).length).toBe(1);
-    await expect(studio.locator(".media-studio-stage-card")).toHaveAttribute("data-media-state", "ready", { timeout: 25_000 });
+    await expectOnStage(studio, "video server video", 25_000);
     expect(radianceRequests.some((request) => request.method === "POST" && request.path === "/v1/videos")).toBe(false);
 
     // A size and length only the old video server offers don't follow to Gemini.
@@ -1353,7 +1360,7 @@ test.describe.serial("Media generation workflows", () => {
     await expect.poll(() => geminiVideoBodies.at(-1)).toContain("no leftovers");
     expect(geminiVideoBodies.at(-1)).not.toMatch(/durationSeconds|aspectRatio|1280x704/);
     const leftoverTile = studio.locator(".media-studio-gallery .media-studio-tile[title='no leftovers']");
-    await expect(studio.locator(".media-studio-stage-card")).toHaveAttribute("data-media-state", "ready", { timeout: 25_000 });
+    await expectOnStage(studio, "no leftovers", 25_000);
     await studio.locator(".media-studio-stage-card").getByRole("button", { name: "Delete", exact: true }).click();
     await studio.locator(".media-studio-stage-card").getByRole("button", { name: "Delete?", exact: true }).click();
     await expect(leftoverTile).toHaveCount(0);
@@ -1399,7 +1406,8 @@ test.describe.serial("Media generation workflows", () => {
     await expect
       .poll(() => geminiRequests.filter((request) => request.method === "POST" && request.path.endsWith(":predictLongRunning")).length)
       .toBe(videoPostsBeforeReuse + 1);
-    await expect(videoOnlyStudio.locator(".media-studio-stage-card")).toHaveAttribute("data-media-state", "ready", { timeout: 25_000 });
+    await expect(videoOnlyStudio.locator(".media-studio-stage-card")).toHaveAttribute("data-media-kind", "video");
+    await expectOnStage(videoOnlyStudio, "primary image", 25_000);
     errors.assertNone();
   });
 
@@ -1457,7 +1465,7 @@ test.describe.serial("Media generation workflows", () => {
     const stage = studio.locator(".media-studio-stage-card");
     await studio.locator(".media-studio-prompt").fill("imagen only image");
     await studio.getByRole("button", { name: "Generate", exact: true }).click();
-    await expect(stage).toHaveAttribute("data-media-state", "ready", { timeout: 20_000 });
+    await expectOnStage(studio, "imagen only image", 20_000);
     await expect(stage.getByRole("button", { name: "Edit image", exact: true })).toHaveCount(0);
 
     geminiIncludeNativeImage = true;
@@ -1541,7 +1549,7 @@ test.describe.serial("Media generation workflows", () => {
       await studio.locator(".media-studio-prompt").fill(prompt);
       await studio.getByRole("button", { name: "Generate", exact: true }).click();
       await expect.poll(() => imageRequests().length).toBe(before + 1);
-      await expect(studio.locator(".media-studio-stage-card")).toHaveAttribute("data-media-state", "ready", { timeout: 20_000 });
+      await expectOnStage(studio, prompt, 20_000);
       return imageRequests().at(-1)!;
     };
     const expectNoReference = (request: (typeof radianceRequests)[number]) => {
@@ -1714,7 +1722,7 @@ test.describe.serial("Media generation workflows", () => {
     const lastVideoReq = radianceRequests.filter((r) => r.method === "POST" && r.path === "/v1/videos").at(-1)!;
     expect(lastVideoReq.body).toContain("first_frame");
     expect(lastVideoReq.body).not.toContain("input_reference");
-    await expect(studio.locator(".media-studio-stage-card")).toHaveAttribute("data-media-state", "ready", { timeout: 25_000 });
+    await expectOnStage(studio, "minimax keyframe pan", 25_000);
 
     // Multi-ref image editing in Media Studio sends image[].
     await modalityTabs.getByRole("tab", { name: "Image", exact: true }).click();
@@ -1734,7 +1742,7 @@ test.describe.serial("Media generation workflows", () => {
       .toBe(editPostsBefore + 1);
     const lastEditReq = radianceRequests.filter((r) => r.method === "POST" && r.path === "/v1/images/edits").at(-1)!;
     expect(lastEditReq.body).toContain("image[]");
-    await expect(studio.locator(".media-studio-stage-card")).toHaveAttribute("data-media-state", "ready", { timeout: 20_000 });
+    await expectOnStage(studio, "blend two refs", 20_000);
 
     // Typing a model's name keeps the images added for it, though the first model takes fewer.
     radianceImageMaxRefImages = 2;
@@ -1810,7 +1818,7 @@ test.describe.serial("Media generation workflows", () => {
     await expect
       .poll(() => radianceRequests.filter((r) => r.method === "POST" && r.path === "/v1/images/generations").at(-1)?.body)
       .toMatchObject({ rebalance: "balanced" });
-    await expect(studio.locator(".media-studio-stage-card")).toHaveAttribute("data-media-state", "ready", { timeout: 20_000 });
+    await expectOnStage(studio, "rebalanced image", 20_000);
 
     // Video T2V mode: sampler dropdown, guide audio with negative frame input, and Reference media toggle (plain wording).
     await studio.getByRole("tab", { name: "Video", exact: true }).click();
@@ -1892,8 +1900,7 @@ test.describe.serial("Media generation workflows", () => {
     await studio.locator(".media-studio-param", { hasText: "Size" }).locator("select").selectOption("1024x1024");
     await studio.locator(".media-studio-prompt").fill("base portrait");
     await studio.getByRole("button", { name: "Generate", exact: true }).click();
-    await expect(studio.locator(".media-studio-stage-card .media-canvas-prompt")).toHaveText("base portrait");
-    await expect(studio.locator(".media-studio-stage-card")).toHaveAttribute("data-media-state", "ready", { timeout: 20_000 });
+    await expectOnStage(studio, "base portrait", 20_000);
     expect(radianceRequests.filter((r) => r.method === "POST" && r.path === "/v1/images/generations").at(-1)?.body).toMatchObject({
       size: "1024x1024",
     });
@@ -2114,7 +2121,7 @@ test.describe.serial("Media generation workflows", () => {
     // Generate a video first via Text to video.
     await studio.locator(".media-studio-prompt").fill("mountain ridge timelapse");
     await studio.getByRole("button", { name: "Generate", exact: true }).click();
-    await expect(studio.locator(".media-studio-stage-card")).toHaveAttribute("data-media-state", "ready", { timeout: 20_000 });
+    await expectOnStage(studio, "mountain ridge timelapse", 20_000);
 
     // One-click Upscale button in Studio switches to Video -> Upscale, promptless, preloaded, with capability pills.
     await studio.locator(".media-studio-stage-card").getByRole("button", { name: "Upscale", exact: true }).click();
@@ -2182,7 +2189,7 @@ test.describe.serial("Media generation workflows", () => {
     radianceServeWebm = true;
     await studio.locator(".media-studio-prompt").fill("webm test clip");
     await studio.getByRole("button", { name: "Generate", exact: true }).click();
-    await expect(studio.locator(".media-studio-stage-card")).toHaveAttribute("data-media-state", "ready", { timeout: 20_000 });
+    await expectOnStage(studio, "webm test clip", 20_000);
     await expect(studio.locator(".media-studio-stage-card")).toContainText("webm test clip");
     await expect(studio.locator(".media-studio-stage-card").getByRole("button", { name: "Upscale", exact: true })).toHaveCount(0);
     await mediaTab.click();
@@ -2424,7 +2431,7 @@ test.describe.serial("Media generation workflows", () => {
     await studio.getByRole("tablist", { name: "Generation mode" }).getByRole("tab", { name: "Generate", exact: true }).click();
     await studio.locator(".media-studio-prompt").fill("ceramic vase");
     await studio.getByRole("button", { name: "Generate", exact: true }).click();
-    await expect(studio.locator(".media-studio-stage-card")).toHaveAttribute("data-media-state", "ready", { timeout: 20_000 });
+    await expectOnStage(studio, "ceramic vase", 20_000);
 
     await studio.locator(".media-studio-stage-card").getByRole("button", { name: "Make 3D", exact: true }).click();
     await expect(modalities.getByRole("tab", { name: "3D", exact: true })).toHaveAttribute("aria-selected", "true");
@@ -2463,7 +2470,7 @@ test.describe.serial("Media generation workflows", () => {
     });
     expect(radianceRequests.some((r) => r.path === "/send")).toBe(true);
     expect(radianceRequests.some((r) => r.path === "/v1/send")).toBe(false);
-    expect(radianceRequests.some((r) => r.path === "/status/shape_1")).toBe(true);
+    await expect.poll(() => radianceRequests.some((r) => r.path === "/status/shape_1")).toBe(true);
     expect(radianceRequests.some((r) => r.path.includes("?model="))).toBe(false);
 
     await expect(studio.locator(".media-studio-stage-card")).toHaveAttribute("data-media-kind", "shape");
@@ -2612,7 +2619,7 @@ test.describe.serial("Media generation workflows", () => {
       await studio.locator(".media-studio-prompt").fill("ltx fallback source");
       await studio.getByRole("button", { name: "Generate", exact: true }).click();
       const stage = studio.locator(".media-studio-stage-card");
-      await expect(stage).toHaveAttribute("data-media-state", "ready", { timeout: 20_000 });
+      await expectOnStage(studio, "ltx fallback source", 20_000);
 
       // Drop Qwen-Image so server is LTX-only; refreshing while on Generate must redirect to Video -> Text to video.
       radianceHasImage = false;
