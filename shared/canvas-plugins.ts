@@ -611,11 +611,12 @@ export interface WorkspaceTabContext extends ReadsTimes {
    */
   usageOf(conversationId: string): ConversationUsage | null;
   /**
-   * Stops the turn of a conversation this plugin started in this workspace, as the user's Stop does; `activity` then
-   * hears it end as "stopped". Does nothing for one that isn't at work yet or any more, or that the user has written in,
-   * which made it theirs. Throws for one the plugin didn't start here. Plugin API 42 brought it.
+   * Stops the turn of a conversation this plugin started in this workspace, as the user's Stop does, or keeps one whose
+   * worktree is still being made from starting; `activity` then hears it end as "stopped". Resolves to whether it stops:
+   * false for one whose work ended, or that the user has written in, which made it theirs. Throws for one the plugin
+   * didn't start here. Plugin API 42 brought it.
    */
-  stopConversation(conversationId: string): Promise<void>;
+  stopConversation(conversationId: string): Promise<boolean>;
 }
 
 /** What a plugin's notification says: a line for its title, and a sentence or two under it. */

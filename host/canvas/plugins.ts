@@ -163,7 +163,7 @@ export type StartInWorkspace = (workspaceId: string, pluginTitle: string, start:
 /** Moves a conversation the plugin named keeps in a sidebar fold of the workspace into the list. */
 export type BringUp = (workspaceId: string, plugin: string, conversationId: string) => void;
 
-export type StopInWorkspace = (workspaceId: string, plugin: string, conversationId: string) => Promise<void>;
+export type StopInWorkspace = (workspaceId: string, plugin: string, conversationId: string) => Promise<boolean>;
 
 export type ReadWorkspaceUsage = (workspaceId: string, plugin: string, conversationId: string) => ConversationUsage | null;
 

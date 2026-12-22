@@ -549,6 +549,8 @@ interface Runtime {
   setupCommandId?: string;
   /** What a plugin chose for the conversation it started, until a session opens on them: a failed open's retry takes them too. */
   startChoices?: ConversationChoices;
+  /** Its first message goes once its worktree is made. */
+  waitsForItsWorktree?: boolean;
   /** The plugin that started it stopped it while its worktree was being made, so its first message never goes. */
   stoppedBeforeItsFirstTurn?: boolean;
   /** The reply the last stopped turn still owes: its late chunks are dropped, or held back until another reply's id or the next turn's end tells whether they were the orphan or that turn's answer. */
@@ -1095,13 +1097,24 @@ export class ConversationService {
     opened.then(() => this.idleUnlessBusyByNow(conversation.id)).catch(() => {});
     if (prompt?.trim()) {
       const startTurn = () => this.prompt(conversation.id, prompt, { startsTurn: true, ...writtenBy });
-      if (worktree) opened.then(startTurn).catch(() => {});
+      if (worktree) this.startOnceInItsWorktree(conversation.id, opened, startTurn).catch(() => {});
       else {
         opened.catch(() => {});
         startTurn().catch(() => {});
       }
     } else opened.catch(() => {});
     return conversation;
+  }
+
+  /** The plugin that started it of its own hears its work end when its first turn never begins, as no turn's end tells it. */
+  private async startOnceInItsWorktree(conversationId: string, opened: Promise<unknown>, startTurn: () => Promise<unknown>) {
+    const runtime = this.runtime(conversationId);
+    runtime.waitsForItsWorktree = true;
+    const couldOpen = await opened.then(() => true, () => false);
+    runtime.waitsForItsWorktree = false;
+    if (couldOpen && !runtime.stoppedBeforeItsFirstTurn) return void (await startTurn());
+    if (!this.store.findConversation(conversationId)?.ownedByPlugin) return;
+    this.hearActivity(conversationId, { kind: "turn-ended", ended: runtime.stoppedBeforeItsFirstTurn ? "stopped" : "failed" });
   }
 
   /** A new conversation whose session opened goes idle, unless a turn or other work that says so itself began meanwhile. */
@@ -1245,10 +1258,28 @@ export class ConversationService {
     this.republish(conversationId);
   }
 
-  /** For a plugin's own work: stops the turn of a conversation it started in the workspace, unless the user wrote there since, which makes it theirs. */
-  async stopForPlugin(workspaceId: string, plugin: string, conversationId: string): Promise<void> {
-    const conversation = this.startedForPlugin(workspaceId, plugin, conversationId);
-    if (conversation && this.runtime(conversationId).running && !this.userWroteIn(conversationId)) await this.stopForGood(conversationId);
+  /**
+   * For a plugin's own work: stops the turn of a conversation it started in the workspace, or keeps it from its first
+   * turn while its worktree is being made. Resolves to whether it stops: not once its work ended, nor once the user wrote
+   * there, which makes it theirs.
+   */
+  async stopForPlugin(workspaceId: string, plugin: string, conversationId: string): Promise<boolean> {
+    if (!this.startedForPlugin(workspaceId, plugin, conversationId)) return false;
+    const { running, waitsForItsWorktree } = this.runtime(conversationId);
+    if (!running && waitsForItsWorktree) {
+      this.stopBeforeItsFirstTurn(conversationId);
+      return true;
+    }
+    if (!running || this.userWroteIn(conversationId)) return false;
+    await this.stopForGood(conversationId);
+    return true;
+  }
+
+  /** Its worktree's setup command is cut short, and its first message never goes. */
+  private stopBeforeItsFirstTurn(conversationId: string) {
+    const runtime = this.runtime(conversationId);
+    runtime.stoppedBeforeItsFirstTurn = true;
+    if (runtime.setupCommandId) this.commands.stop(runtime.setupCommandId);
   }
 
   private userWroteIn(conversationId: string): boolean {
@@ -1305,7 +1336,7 @@ export class ConversationService {
   /**
    * For a plugin's tool or action: stops the turn of a conversation it started from the caller's, as the user's Stop does,
    * so the plugin's `replied` hears it end as "stopped", and no job it left running wakes it any more; one still waiting
-   * for its worktree ends so once that is made, without starting. One that no longer exists, or whose work already ended,
+   * for its worktree ends so without starting, the worktree's setup command cut short. One that no longer exists, or whose work already ended,
    * is let be, whatever the user does there since, unless a plugin wrote there last; one this plugin didn't start from
    * that conversation throws.
    */
@@ -1322,7 +1353,7 @@ export class ConversationService {
     if (this.resumedByAJob(conversationId)) {
       this.deliverOwedReply(conversationId, "stopped");
       this.stopJobsWakingIt(conversationId);
-    } else if (!startedBy.reply) runtime.stoppedBeforeItsFirstTurn = true;
+    } else if (!startedBy.reply) this.stopBeforeItsFirstTurn(conversationId);
   }
 
   /** Stops the turn at work, with the jobs that would wake its agent again and the questions it asked. */
@@ -4629,6 +4660,7 @@ export class ConversationService {
     let setupCommandId: string | undefined;
     let succeeded = false;
     const runtime = this.runtimes.get(setupOwner.id);
+    if (runtime?.stoppedBeforeItsFirstTurn) return;
     try {
       await this.commands.run(workspace.worktreeSetup, worktree.folder, environment, (event) => {
         if (event.type === "user-command") {

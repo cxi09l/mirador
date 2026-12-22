@@ -257,14 +257,14 @@ describe("a conversation a plugin started in a workspace", () => {
     const usage = { inputTokens: 1, outputTokens: 2, cachedReadTokens: 0, cachedWriteTokens: 0, cost: null, turns: 1 };
     let handed: PluginBackgroundContext | undefined;
     const { plugins } = await starterHost({ starter: { ...starter, background: (context) => void (handed = context) } });
-    plugins.stopsWorkspaceConversationsWith(async (...names) => void asked.push(["stop", ...names]));
+    plugins.stopsWorkspaceConversationsWith(async (...names) => asked.push(["stop", ...names]) > 0);
     plugins.readsWorkspaceUsageWith((...names) => {
       asked.push(["usage", ...names]);
       return usage;
     });
     plugins.startBackgroundWork();
     const workspace = handed!.inWorkspace("w1");
-    await workspace.stopConversation("run-1");
+    expect(await workspace.stopConversation("run-1")).toBe(true);
     expect(workspace.usageOf("run-1")).toEqual(usage);
     expect(asked).toEqual([["stop", "w1", "starter", "run-1"], ["usage", "w1", "starter", "run-1"]]);
   });

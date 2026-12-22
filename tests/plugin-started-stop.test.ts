@@ -244,12 +244,12 @@ test("a plugin stops the run it started in a workspace, which its activity hears
   const { agent, prompted, cancels } = hangingAgent();
   const { conversations, run, ended } = await routineRunOn(agent);
   await prompted;
-  await conversations.stopForPlugin("w1", "routines", run.id);
+  expect(await conversations.stopForPlugin("w1", "routines", run.id)).toBe(true);
   expect(cancels()).toBe(1);
   while (ended.length === 0) await Bun.sleep(5);
   expect(ended).toEqual([`${run.id} stopped`]);
-  await conversations.stopForPlugin("w1", "routines", run.id);
-  expect(cancels(), "its work has ended").toBe(1);
+  expect(await conversations.stopForPlugin("w1", "routines", run.id), "its work has ended").toBe(false);
+  expect(cancels()).toBe(1);
 });
 
 test("a run the user wrote in is theirs, so its plugin no longer stops it", async () => {
@@ -257,7 +257,7 @@ test("a run the user wrote in is theirs, so its plugin no longer stops it", asyn
   const { conversations, run } = await routineRunOn(agent);
   await prompted;
   void conversations.send(run.id, "Look at the weekend too").catch(() => {});
-  await conversations.stopForPlugin("w1", "routines", run.id);
+  expect(await conversations.stopForPlugin("w1", "routines", run.id)).toBe(false);
   expect(cancels()).toBe(0);
   await conversations.cancel(run.id);
 });
