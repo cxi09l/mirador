@@ -146,6 +146,41 @@ test("stopping one whose turn already ended, or an unknown conversation, resolve
   expect(cancels()).toBe(0);
 });
 
+/** An agent whose first turn ends by itself at once, and whose later ones run until cancelled. */
+function agentHangingFromItsSecondTurn() {
+  const { agent, prompted, cancels } = hangingAgent();
+  let turns = 0;
+  return { agent: { ...agent, prompt: async () => ((turns += 1) === 1 ? { stopReason: "end_turn" } : agent.prompt()) }, promptedAgain: prompted, cancels };
+}
+
+test("once its work has ended, a stop leaves alone the turn the user started there", async () => {
+  const { agent, promptedAgain, cancels } = agentHangingFromItsSecondTurn();
+  const { conversations, callerId, replied } = callerBesideHelper(agent);
+  const started = conversations.startBeside(callerId, "board", "Helper", "Review the change");
+  await replied;
+
+  const turn = conversations.send(started.id, "And the tests?");
+  await promptedAgain;
+  await conversations.stopStarted(callerId, "board", started.id);
+
+  expect(cancels()).toBe(0);
+  await conversations.cancel(started.id);
+  await turn;
+});
+
+test("once its work has ended, a stop still ends the turn the plugin itself started there", async () => {
+  const { agent, promptedAgain, cancels } = agentHangingFromItsSecondTurn();
+  const { conversations, callerId, replied } = callerBesideHelper(agent);
+  const started = conversations.startBeside(callerId, "board", "Helper", "Review the change");
+  await replied;
+
+  void conversations.promptStarted(callerId, "board", "Board", started.id, "The check failed: try again");
+  await promptedAgain;
+  await conversations.stopStarted(callerId, "board", started.id);
+
+  expect(cancels()).toBe(1);
+});
+
 const QUESTION_CALL = "toolu_question";
 
 /**

@@ -52,9 +52,10 @@ import { quoted } from "./quoted.ts";
  * line the agent hears with each message the user sends (`reminder`); API 38 lets a profile setting's `shownWhen` name a
  * choice and the value it must hold (`{ setting, is }`), a choice of two or three values ask to be drawn as a switch
  * (`display: "segmented"`), and the host module say what the settings will do (`describeSettings`); API 39 lets a
- * canvas host module export and import per-workspace plugin data through Mirador's settings transfer (`workspaceTransfer`).
+ * canvas host module export and import per-workspace plugin data through Mirador's settings transfer (`workspaceTransfer`);
+ * API 40 tells a plugin's `replied` why a conversation it started failed (`problem`).
  */
-export const APP_PLUGIN_API = 39;
+export const APP_PLUGIN_API = 40;
 
 /** The first plugin API whose canvas host module may export and import per-workspace plugin data through settings transfer. */
 export const PLUGIN_TRANSFER_API = 39;

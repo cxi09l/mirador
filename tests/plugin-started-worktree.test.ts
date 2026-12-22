@@ -213,7 +213,7 @@ test("a worktree that can't be made ends the started conversation's work as fail
   const started = await conversations.startInOwnWorktree(callerId, "race", "Helper", "Fix the bug");
 
   await replied(1);
-  expect(replies).toEqual([{ started: { id: started.id, profile: "Helper", worktree: started.worktree }, reply: { text: null, ended: "failed" } }]);
+  expect(replies).toEqual([{ started: { id: started.id, profile: "Helper", worktree: started.worktree }, reply: { text: null, ended: "failed", problem: expect.stringContaining("worktrees") } }]);
   expect(prompted).toEqual([]);
 });
 

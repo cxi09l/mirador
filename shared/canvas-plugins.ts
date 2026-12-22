@@ -238,11 +238,14 @@ export interface RanOn {
  * which plugin API 8 brought, is what the conversation ran on: the model that answered last, where the agent says so, as
  * Claude Code does; otherwise the one chosen in the conversation, or the model Claude Code's default stands for. It is
  * absent when the agent named no model, and when the turn stopped or failed before the agent answered anything.
+ * `problem`, which plugin API 40 brought, is why a failed turn failed, in English, with what looks like a secret masked;
+ * absent when nothing says why.
  */
 export interface ConversationReply {
   text: string | null;
   ended: "finished" | "stopped" | "failed";
   ranOn?: RanOn;
+  problem?: string;
 }
 
 /** The tokens a conversation's turns took, summed, and its cost where its agent reports one. */

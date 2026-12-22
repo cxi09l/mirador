@@ -104,6 +104,7 @@ import { allowsMode, askingDefaultModeOf, permissionsRuledByRoom, presetModeOf, 
 import { END_OF_OTHERS_WORDS, PROFILES_MODEL, type Room, type RoomAgentModel } from "../shared/rooms.ts";
 import { newestWaitingAsk, writtenPast, wroteInChatAt } from "../shared/ask.ts";
 import { launchEditor } from "./editor.ts";
+import { masked } from "./secret-masking.ts";
 import { openAsText, openWithSystemDefault } from "./system-open.ts";
 import { mentionSuggestions } from "./mentions.ts";
 import { AntigravityQuotaReader, readAntigravityQuotas, type ModelIdentity } from "./antigravity-quotas.ts";
@@ -1181,7 +1182,7 @@ export class ConversationService {
     this.ensureSession(conversation.id)
       .then(
         () => (this.runtime(conversation.id).stoppedBeforeItsFirstTurn ? this.deliverOwedReply(conversation.id, "stopped") : this.prompt(conversation.id, prompt, { startsTurn: true })),
-        () => this.deliverOwedReply(conversation.id, "failed"),
+        (error: unknown) => this.deliverOwedReply(conversation.id, "failed", error),
       )
       .catch(() => {});
     return this.startedOf(conversation);
@@ -1280,7 +1281,8 @@ export class ConversationService {
    * For a plugin's tool or action: stops the turn of a conversation it started from the caller's, as the user's Stop does,
    * so the plugin's `replied` hears it end as "stopped", and no job it left running wakes it any more; one still waiting
    * for its worktree ends so once that is made, without starting. One that no longer exists, or whose work already ended,
-   * is let be; one this plugin didn't start from that conversation throws.
+   * is let be, whatever the user does there since, unless a plugin wrote there last; one this plugin didn't start from
+   * that conversation throws.
    */
   async stopStarted(callerId: string, plugin: string, conversationId: string): Promise<void> {
     const conversation = this.store.findConversation(conversationId);
@@ -1289,6 +1291,7 @@ export class ConversationService {
     if (!this.startedFromCallerBy(startedBy, callerId, plugin)) {
       throw new Error(`Conversation ${conversationId} wasn't started by the ${plugin} plugin from this conversation, so it can't be stopped here.`);
     }
+    if (startedBy.reply && !this.lastWrittenInByAPlugin(conversationId)) return;
     const runtime = this.runtime(conversationId);
     if (runtime.running) {
       this.stopJobsWakingIt(conversationId);
@@ -1355,6 +1358,14 @@ export class ConversationService {
   /** Whether this plugin's tool or action started the conversation from the caller's. */
   private startedFromCallerBy(startedBy: StartedBy | undefined, callerId: string, plugin: string): startedBy is StartedBy {
     return startedBy?.conversationId === callerId && startedBy.plugin === plugin;
+  }
+
+  /** The last message there that isn't Mirador's own or a script's came from a plugin rather than a person. */
+  private lastWrittenInByAPlugin(conversationId: string) {
+    const last = this.store
+      .listEventsOfTypes(conversationId, ["user-message"])
+      .findLast(({ event }) => event.type === "user-message" && !event.fromScript && !event.fromMirador && !event.continuesTurn)?.event;
+    return last?.type === "user-message" && last.fromPlugin !== undefined;
   }
 
   /** Mirador stops waiting for the jobs that would wake its agent, as the user stopping each wait does. */
@@ -1505,16 +1516,19 @@ export class ConversationService {
    * Once, when the work of a conversation a plugin's tool or action started ends. The reply is kept before the plugin hears it, so
    * a crash in between can't tell it twice; a caller deleted since hears nothing. What it ran on is read as it ended.
    * A turn that ends waiting for a job that will wake the agent isn't that end: the turn after the wake-up is.
+   * `cause` is why it failed, when that came before a turn could tell.
    */
-  private deliverOwedReply(conversationId: string, endedAs?: ConversationReply["ended"]) {
+  private deliverOwedReply(conversationId: string, endedAs?: ConversationReply["ended"], cause?: unknown) {
     const conversation = this.store.findConversation(conversationId);
     const startedBy = conversation?.startedBy;
     if (!conversation || !startedBy || startedBy.reply) return;
     if (!endedAs && this.resumedByAJob(conversationId)) return;
     const turnStart = this.store.latestTurnStart(conversationId)?.seq ?? 0;
     const turn = this.store.listEventsFrom(conversationId, turnStart);
-    const reply = replyOf(turn);
-    const told = endedAs ? { ...reply, ended: endedAs } : reply;
+    const { problem: turnsProblem, ...reply } = replyOf(turn);
+    const ended = endedAs ?? reply.ended;
+    const problem = cause === undefined ? turnsProblem : errorMessage(cause);
+    const told: ConversationReply = { ...reply, ended, ...(ended === "failed" && problem && { problem: masked(problem) }) };
     const tellsCaller = this.pluginTellsItsCaller(startedBy.plugin);
     const hasCaller = this.store.hasConversation(startedBy.conversationId);
     const untrack = () => this.untrackReplyBeingDelivered(startedBy.conversationId, conversationId);
@@ -2851,10 +2865,10 @@ export class ConversationService {
         runtime.holdingQueue = false;
         this.sendNextQueuedMessage(conversationId);
       })
-      .catch(() => {
+      .catch((error: unknown) => {
         runtime.holdingQueue = false;
         if (interrupted) {
-          this.deliverOwedReply(conversationId, "failed");
+          this.deliverOwedReply(conversationId, "failed", error);
           this.broughtTasks.settleLost(conversationId);
         }
         this.sendNextQueuedMessage(conversationId);
@@ -4650,7 +4664,7 @@ export class ConversationService {
     runtime.holdingQueue = true;
     const continuation = await this.continuationOf(conversationId, stoppedSessionId, request).catch((error: unknown) => {
       runtime.holdingQueue = false;
-      this.deliverOwedReply(conversationId, "failed");
+      this.deliverOwedReply(conversationId, "failed", error);
       this.broughtTasks.settleLost(conversationId);
       this.sendNextQueuedMessage(conversationId);
       throw error;
