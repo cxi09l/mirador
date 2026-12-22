@@ -1,5 +1,4 @@
 import type { AppDocumentState, InstalledApp, OpenApp } from "../shared/apps.ts";
-import { isComputerShot } from "../shared/computer.ts";
 import { englishProblem, type HostProblem } from "../shared/host-problems.ts";
 import type { Activity, CanvasItem, Conversation, ConversationEvent, Profile, ShownProfile, StoredEvent } from "../shared/model.ts";
 import { DEFAULT_CONVERSATIONS_SHOWN, DEFAULT_OLDER_AFTER, DEFAULT_SIDE_CHAT_ACCESS } from "../shared/model.ts";
@@ -190,15 +189,6 @@ const WORK_SESSION_UPDATES = new Set<Extract<ConversationEvent, { type: "acp" }>
   "notice",
 ]);
 
-type AcpUpdate = Extract<ConversationEvent, { type: "acp" }>["update"];
-
-/** The screenshots of the owner's computer are the owner's alone: others don't even get the link to one. */
-function withoutComputerShots(update: AcpUpdate): AcpUpdate {
-  if ((update.sessionUpdate !== "tool_call" && update.sessionUpdate !== "tool_call_update") || !update.content) return update;
-  const content = update.content.filter((item) => !isComputerShot(item));
-  return content.length === update.content.length ? update : { ...update, content };
-}
-
 type ConversationError = Extract<ConversationEvent, { type: "error" }>;
 
 /** Any other error is about the owner's setup, and may hold what the owner's commands printed. */
@@ -232,7 +222,7 @@ const EVENT_VIEWS: { [K in ConversationEvent["type"]]: EventView<K> } = {
     ...(fromPlugin !== undefined && { fromPlugin }),
     ...(roomMessageId !== undefined && { roomMessageId }),
   }),
-  acp: (event) => (WORK_SESSION_UPDATES.has(event.update.sessionUpdate) ? { type: "acp", update: withoutComputerShots(event.update) } : null),
+  acp: (event) => (WORK_SESSION_UPDATES.has(event.update.sessionUpdate) ? { type: "acp", update: event.update } : null),
   permission: ({ permissionId, toolCall, options, edits }) => ({
     type: "permission",
     permissionId,

@@ -22,7 +22,7 @@ import type { ComputerRequest, ConversationEvent, StoredEvent } from "./model.ts
 import { englishNoticeText, MODE_NAME_META_KEY, turnRecapOf, type NoticeAbout } from "./notices.ts";
 import type { EditDiff } from "./review.ts";
 import { turnTitle } from "./reverts.ts";
-import { mcpToolNameOf } from "./tool-title.ts";
+import { mcpToolNameOf, titleWithoutChildSession } from "./tool-title.ts";
 import { leavesFailedTurnBehind, offersTryAgain } from "./try-again.ts";
 import { UserCommandLog, type UserCommand } from "./user-commands.ts";
 
@@ -429,16 +429,10 @@ function opencodeChildMeta(update: { _meta?: { [key: string]: unknown } | null }
   return session ? { id: session } : null;
 }
 
-/** opencode puts the title of the child session that made a call before the call's own title. */
 /** codex-acp calls an MCP tool's call a command; it shows as the MCP call it is, titled as Claude Code's are. */
 const kindOf = (update: ToolUpdate) => (mcpToolNameOf(update) ? "other" : update.kind);
 
-function ownTitle(update: ToolUpdate) {
-  const mcpTool = mcpToolNameOf(update);
-  if (mcpTool) return mcpTool;
-  const childTitle = opencodeChildMeta(update)?.title;
-  return childTitle && update.title?.startsWith(`${childTitle}: `) ? update.title.slice(childTitle.length + 2) : update.title;
-}
+const ownTitle = (update: ToolUpdate) => mcpToolNameOf(update) ?? titleWithoutChildSession(update);
 
 const toolNameIn = (update: ToolUpdate, title = ownTitle(update)) =>
   typeof update.name === "string" ? update.name : title && SUBAGENT_TOOLS.has(title) ? title : undefined;

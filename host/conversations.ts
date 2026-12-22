@@ -68,7 +68,7 @@ import {
   type WaitingFor,
   type Workspace,
 } from "../shared/model.ts";
-import { computerShotPath, computerYoloCovers } from "../shared/computer.ts";
+import { COMPUTER_TOOL_META_KEY, computerShotPath, computerYoloCovers } from "../shared/computer.ts";
 import type { EditDiff } from "../shared/review.ts";
 import { categoryChoices, chosenEffort, chosenModel, flatSelectOptions, offersValue, ranOnOf } from "../shared/config-options.ts";
 import { MIN_SEARCH_LENGTH } from "../shared/find.ts";
@@ -330,6 +330,11 @@ const NO_NOTES: NotesForAgent = { commands: [], reverts: [], canvas: [] };
 const withNotes = ({ commands, reverts, canvas }: NotesForAgent, text: string) =>
   withCanvasNotes(canvas, withCommandOutputs(commands, withRevertNotes(reverts, text)));
 
+function namesComputerTool(reports: acp.ToolCallUpdate[]) {
+  const tool = canvasToolTitled(reports);
+  return tool !== null && COMPUTER_CANVAS_TOOLS.includes(tool);
+}
+
 /** The switch of a conversation that answers a waiting request without the user. */
 type ApprovalSwitch = "yolo" | "computer-yolo";
 
@@ -558,6 +563,8 @@ interface Runtime {
   steerInFlight?: boolean;
   openToolCalls: OpenToolCalls;
   toolCallReportsHeard: ToolCallReportsHeard;
+  /** Whether each tool call reported in this turn is of a computer tool. */
+  computerToolCalls: Map<string, boolean>;
   antigravitySubagents?: AntigravitySubagentLinks;
   usageLimit?: { wait: UsageLimitWait; timer?: ReturnType<typeof setTimeout> };
   /** How often in a row the agent continued by itself after a usage limit's reset, without a turn that succeeded. */
@@ -3168,6 +3175,7 @@ export class ConversationService {
       if (request.computer) settle(null);
     });
     this.computerShots.forget(conversationId);
+    this.runtimes.get(conversationId)?.computerToolCalls.clear();
     try {
       this.hearComputerWorkOver(conversationId);
     } catch (error) {
@@ -6036,21 +6044,30 @@ export class ConversationService {
     const activityBefore = this.activity(conversationId);
     this.trackReplyProgress(conversationId, update);
     const annotated = this.withAntigravitySubagent(conversationId, this.withModeName(conversationId, update));
-    this.append(conversationId, { type: "acp", update: this.withoutComputerPictures(conversationId, annotated) });
+    this.append(conversationId, { type: "acp", update: this.withComputerToolMarked(conversationId, annotated) });
     if (update.sessionUpdate === "tool_call" || update.sessionUpdate === "tool_call_update") this.runtime(conversationId).toolCallReportsHeard.heard(update.toolCallId);
     this.followToolCalls(conversationId, update, activityBefore);
   }
 
-  /** The screenshots of the computer tools never reach the events: what shows them gets a link that works until the turn ends. */
-  private withoutComputerPictures(conversationId: string, update: acp.SessionUpdate): acp.SessionUpdate {
+  /**
+   * A computer tool's call is marked, for its readers to get only which step it was. Its screenshots never reach the
+   * events: what shows them gets a link that works until the turn ends.
+   */
+  private withComputerToolMarked(conversationId: string, update: acp.SessionUpdate): acp.SessionUpdate {
     if (update.sessionUpdate !== "tool_call" && update.sessionUpdate !== "tool_call_update") return update;
-    if (!holdsPictures(update) || !this.isOfComputerTool(conversationId, update)) return update;
-    return withPicturesLinked(update, (picture) => this.computerShotLink(conversationId, picture));
+    if (!this.isOfComputerTool(conversationId, update)) return update;
+    const marked = { ...update, _meta: { ...update._meta, [COMPUTER_TOOL_META_KEY]: true } };
+    return holdsPictures(marked) ? withPicturesLinked(marked, (picture) => this.computerShotLink(conversationId, picture)) : marked;
   }
 
+  /** The call's stored reports are read once, for a call that began before this turn or this start of the host. */
   private isOfComputerTool(conversationId: string, update: acp.ToolCallUpdate) {
-    const tool = canvasToolTitled([update, ...this.store.toolCallReports(conversationId, update.toolCallId)]);
-    return tool !== null && COMPUTER_CANVAS_TOOLS.includes(tool);
+    const { computerToolCalls } = this.runtime(conversationId);
+    const { toolCallId } = update;
+    const isKnown = computerToolCalls.has(toolCallId);
+    const isComputers = computerToolCalls.get(toolCallId) || namesComputerTool(isKnown ? [update] : [update, ...this.store.toolCallReports(conversationId, toolCallId)]);
+    computerToolCalls.set(toolCallId, isComputers);
+    return isComputers;
   }
 
   /**
@@ -6946,7 +6963,7 @@ export class ConversationService {
     let runtime = this.runtimes.get(conversationId);
     if (!runtime) {
       const queuedMessages = this.store.findConversation(conversationId)?.queuedMessages ?? [];
-      runtime = { running: false, holdingQueue: false, pendingPermissions: new Map(), subagentTasksAtWork: new Set(), queuedMessages, openToolCalls: new OpenToolCalls(), toolCallReportsHeard: new ToolCallReportsHeard(), automaticContinues: 0, stallNudges: 0 };
+      runtime = { running: false, holdingQueue: false, pendingPermissions: new Map(), subagentTasksAtWork: new Set(), queuedMessages, openToolCalls: new OpenToolCalls(), toolCallReportsHeard: new ToolCallReportsHeard(), computerToolCalls: new Map(), automaticContinues: 0, stallNudges: 0 };
       this.runtimes.set(conversationId, runtime);
     }
     return runtime;

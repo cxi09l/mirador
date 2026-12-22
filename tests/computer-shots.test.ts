@@ -7,6 +7,7 @@ import { lowDataEvents } from "../host/low-data.ts";
 import { eventSeen } from "../host/person-view.ts";
 import { roomEventsSeen, SharedStream, sharedEventsSeen } from "../host/shared-view.ts";
 import { isComputerShotPath } from "../shared/computer.ts";
+import type { StoredEvent } from "../shared/model.ts";
 import { SHARE_VISIBILITIES } from "../shared/shares.ts";
 import { computerHost, inside, removeScratch } from "./computer-conversation.ts";
 
@@ -34,7 +35,32 @@ const AGENTS: Record<string, ToolUpdate[]> = {
       _meta: { claudeCode: { toolResponse: [{ type: "text", text: "Safari's window" }, anthropicImage()] } },
     },
   ],
+  "Claude Code, by the server's name": [
+    {
+      sessionUpdate: "tool_call",
+      toolCallId: "look",
+      title: "canvas: computer_look",
+      name: "mcp__canvas__computer_look",
+      kind: "other",
+      status: "pending",
+      rawInput: {},
+      _meta: { claudeCode: { toolName: "mcp__canvas__computer_look" } },
+    } as ToolUpdate,
+    { sessionUpdate: "tool_call_update", toolCallId: "look", status: "completed", content: [shownImage()], rawOutput: [anthropicImage()] },
+  ],
   opencode: [{ sessionUpdate: "tool_call", toolCallId: "look", title: "canvas_computer_look", kind: "other", status: "completed", content: [shownImage()], rawOutput: mcpResult }],
+  "a subagent of opencode 2": [
+    {
+      sessionUpdate: "tool_call",
+      toolCallId: "look",
+      title: "Look around: canvas_computer_look",
+      kind: "other",
+      status: "pending",
+      rawInput: {},
+      _meta: { "opencode/child-session": { id: "ses_child", parentID: "ses_root", depth: 1, title: "Look around" } },
+    },
+    { sessionUpdate: "tool_call_update", toolCallId: "look", status: "completed", content: [shownImage()], rawOutput: mcpResult },
+  ],
   "an agent that calls it a read": [{ sessionUpdate: "tool_call", toolCallId: "look", title: "canvas_computer_look", kind: "read", status: "completed", content: [shownImage()] }],
   Copilot: [{ sessionUpdate: "tool_call", toolCallId: "look", title: "canvas-computer_look", kind: "other", status: "completed", content: [shownImage()] }],
   Codex: [
@@ -62,11 +88,37 @@ const AGENTS: Record<string, ToolUpdate[]> = {
   Antigravity: [
     { sessionUpdate: "tool_call", toolCallId: "look", title: "Run mcp_canvas_computer_look", name: "mcp_canvas_computer_look", kind: "execute", status: "completed", content: [shownImage()] } as ToolUpdate,
   ],
+  "Antigravity, by its lazy tool": [
+    {
+      sessionUpdate: "tool_call",
+      toolCallId: "look",
+      title: "MCP Tool computer_look",
+      name: "call_mcp_tool",
+      kind: "execute",
+      status: "in_progress",
+      rawInput: { ServerName: "canvas", ToolName: "computer_look", Arguments: {} },
+    } as ToolUpdate,
+    { sessionUpdate: "tool_call_update", toolCallId: "look", status: "completed", content: [shownImage()], rawOutput: mcpResult },
+  ],
   Vibe: [
     { sessionUpdate: "tool_call", toolCallId: "look", title: "mcp_canvas.computer_look", kind: "other", status: "pending", _meta: { tool_name: "mcp_canvas.computer_look", effect_kind: "tool" } },
     { sessionUpdate: "tool_call_update", toolCallId: "look", status: "completed", rawOutput: { output: `data:image/png;base64,${PNG}` } },
   ],
 };
+
+/** All that readers of a share, at each visibility, and the people of a room get of the events. */
+function seenByOthers(stored: StoredEvent[]) {
+  const nothingToScrub = () => ({ secrets: [], places: [] });
+  return JSON.stringify([
+    roomEventsSeen(stored, nothingToScrub()),
+    stored.flatMap((event) => eventSeen(event) ?? []),
+    ...SHARE_VISIBILITIES.flatMap((visibility) => [
+      sharedEventsSeen(stored, visibility, nothingToScrub()),
+      new SharedStream(visibility, nothingToScrub).history(stored),
+      stored.flatMap((event) => new SharedStream(visibility, nothingToScrub).next(event)),
+    ]),
+  ]);
+}
 
 async function lookingAtSafari(agent = "Claude Code") {
   const host = computerHost();
@@ -130,21 +182,9 @@ describe("a screenshot of the computer tools", () => {
 
   test("shows no one but the owner, not even as a link", async () => {
     const { events, store, conversation, end } = await lookingAtSafari();
-    const stored = store.listEvents(conversation.id);
-    const nothingToScrub = () => ({ secrets: [], places: [] });
     expect(JSON.stringify(events())).toContain("/computer-shots/");
 
-    const seen = [
-      roomEventsSeen(stored, nothingToScrub()),
-      stored.flatMap((event) => eventSeen(event) ?? []),
-      ...SHARE_VISIBILITIES.flatMap((visibility) => [
-        sharedEventsSeen(stored, visibility, nothingToScrub()),
-        new SharedStream(visibility, nothingToScrub).history(stored),
-        stored.flatMap((event) => new SharedStream(visibility, nothingToScrub).next(event)),
-      ]),
-    ];
-
-    const everything = JSON.stringify(seen);
+    const everything = seenByOthers(store.listEvents(conversation.id));
     expect(everything).toContain("computer_look");
     expect(everything).not.toContain("/computer-shots/");
     expect(everything).not.toContain("iVBORw0KGgo");
@@ -159,6 +199,39 @@ describe("a screenshot of the computer tools", () => {
     expect(JSON.stringify(lowData)).toContain(links()[0]!.uri!);
     expect(JSON.stringify(lowData)).not.toContain(`/conversations/${conversation.id}/events/`);
     await end();
+  });
+});
+
+describe("what an agent reads in an app and types into it", () => {
+  const read = (text: string) => ({ content: [{ type: "content" as const, content: { type: "text" as const, text } }], rawOutput: { content: [{ type: "text", text }] } });
+
+  test.each(Object.keys(AGENTS))("shows no one but the owner, as %s reports it", async (agent) => {
+    const { store, conversation, startTurn } = computerHost();
+    const { update, end } = await startTurn();
+    const [first] = AGENTS[agent]!;
+    const { toolCallId } = first!;
+    const named = { ...first!, content: [], rawOutput: undefined };
+
+    update({ ...named, rawInput: { ...(named.rawInput as object), text: "typed-words" }, locations: [{ path: "/apps/typed-words" }] });
+    update({ sessionUpdate: "tool_call_update", toolCallId, status: "in_progress", rawInput: { text: "typed-words" }, _meta: { terminal_output: { data: "read-words" } } });
+    update({ sessionUpdate: "tool_call_update", toolCallId, status: "completed", ...read("read-words") });
+    await end();
+    update({ sessionUpdate: "tool_call_update", toolCallId, status: "completed", ...read("read-words") });
+
+    const stored = store.listEvents(conversation.id);
+    for (const words of ["typed-words", "read-words"]) {
+      expect(JSON.stringify(stored)).toContain(words);
+      expect(seenByOthers(stored)).not.toContain(words);
+    }
+    expect(seenByOthers(stored)).toContain("computer_look");
+  });
+
+  test("leaves another tool's words in a share that shows everything", async () => {
+    const { store, conversation, startTurn } = computerHost();
+    const { update, end } = await startTurn();
+    update({ sessionUpdate: "tool_call", toolCallId: "run", title: "ls", kind: "execute", status: "completed", rawInput: { command: "ls" }, ...read("read-words") });
+    await end();
+    expect(JSON.stringify(sharedEventsSeen(store.listEvents(conversation.id), "everything", { secrets: [], places: [] }))).toContain("read-words");
   });
 });
 

@@ -1,5 +1,5 @@
 import type { ToolCallUpdate } from "@agentclientprotocol/sdk/unstable";
-import { mcpToolNameOf } from "../../shared/tool-title.ts";
+import { mcpToolNameOf, titleWithoutChildSession } from "../../shared/tool-title.ts";
 import { CANVAS_SERVER_NAME } from "../acp/harnesses.ts";
 import { UNPROMPTED_CANVAS_TOOLS } from "./tool-names.ts";
 
@@ -22,7 +22,7 @@ export function canvasToolAskedFor(request: ToolCallUpdate, reports: ToolCallUpd
 }
 
 /** The canvas tool a call names itself after, whatever kind it says it is: for what must not be missed, never for allowing it. */
-export const canvasToolTitled = (calls: ToolCallUpdate[]) => firstCanvasTool(calls, (call) => mcpToolNameOf(call) ?? call.title);
+export const canvasToolTitled = (calls: ToolCallUpdate[]) => firstCanvasTool(calls, (call) => mcpToolNameOf(call) ?? titleWithoutChildSession(call));
 
 const firstCanvasTool = (calls: ToolCallUpdate[], nameOf: (call: ToolCallUpdate) => string | null | undefined): string | null =>
   calls.map((call) => CANVAS_TOOL_TITLE.exec(nameOf(call) ?? "")?.[1]).find(Boolean) ?? null;
