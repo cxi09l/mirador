@@ -6,6 +6,7 @@ import * as acp from "@agentclientprotocol/sdk/unstable";
 import { HostProblemError, type AgentGone, type PrelaunchFailure } from "../../shared/host-problems.ts";
 import { quoteForWindowsBatch } from "./deepseek-program.ts";
 import type { HarnessId } from "../../shared/model.ts";
+import { isNewerVersion } from "../../shared/newer-version.ts";
 import { switchedOn } from "../../shared/room-agent-setup.ts";
 import { MIRADOR_VERSION } from "../../shared/version.ts";
 import { asyncTaskUpdateOf } from "../async-tasks.ts";
@@ -230,6 +231,16 @@ export interface HarnessListener {
 export const stopsSubagentsWhenSteered = (harness: HarnessId, environment: Record<string, string>) =>
   harness === "claude" && switchedOn(environment.CLAUDE_CODE_DISABLE_BACKGROUND_TASKS);
 
+const LAST_OPENCODE_WITH_LATE_TOOLS = "2.2.5";
+const LATE_TOOLS_ARRIVE_WITHIN_MS = 1_000;
+
+/**
+ * Up to 2.2.5, opencode answers that a session is open a moment before it offers the MCP servers' tools to the model, and
+ * sends nothing once it does: a prompt sent at once goes to the model without the canvas.
+ */
+const offersToolsLate = (harness: HarnessId, version: string | undefined) =>
+  harness === "opencode" && version !== undefined && !isNewerVersion(version, LAST_OPENCODE_WITH_LATE_TOOLS);
+
 export class HarnessProcess {
   private child?: ChildProcess;
   private endInside?: () => Promise<void>;
@@ -243,6 +254,7 @@ export class HarnessProcess {
   private prelaunchProcess?: ChildProcess;
   private readingEnvironment?: AbortController;
   private environment: Record<string, string> = {};
+  private toolsOffered: Promise<void> = Promise.resolve();
 
   constructor(
     readonly spec: HarnessSpec,
@@ -264,19 +276,26 @@ export class HarnessProcess {
   }
 
   async newSession(request: acp.NewSessionRequest) {
-    return this.failingWithExitReason((agent) => agent.request(acp.methods.agent.session.new, request));
+    return this.notingWhenToolsAreOffered(this.failingWithExitReason((agent) => agent.request(acp.methods.agent.session.new, request)));
   }
 
   async resumeSession(request: acp.ResumeSessionRequest) {
-    return this.failingWithExitReason((agent) => agent.request(acp.methods.agent.session.resume, request));
+    return this.notingWhenToolsAreOffered(this.failingWithExitReason((agent) => agent.request(acp.methods.agent.session.resume, request)));
   }
 
   async loadSession(request: acp.LoadSessionRequest) {
-    return this.failingWithExitReason((agent) => agent.request(acp.methods.agent.session.load, request));
+    return this.notingWhenToolsAreOffered(this.failingWithExitReason((agent) => agent.request(acp.methods.agent.session.load, request)));
   }
 
   async forkSession(request: acp.ForkSessionRequest) {
-    return this.failingWithExitReason((agent) => agent.request(acp.methods.agent.session.fork, request));
+    return this.notingWhenToolsAreOffered(this.failingWithExitReason((agent) => agent.request(acp.methods.agent.session.fork, request)));
+  }
+
+  private async notingWhenToolsAreOffered<Session>(opening: Promise<Session>) {
+    const session = await opening;
+    const version = (await this.initialized)?.agentInfo?.version;
+    if (offersToolsLate(this.spec.id, version)) this.toolsOffered = Bun.sleep(LATE_TOOLS_ARRIVE_WITHIN_MS);
+    return session;
   }
 
   /** Lets go of a session so another agent process can take it over; a process that is not running holds none. */
@@ -305,7 +324,10 @@ export class HarnessProcess {
   }
 
   async prompt(sessionId: string, prompt: acp.ContentBlock[]) {
-    return this.failingWithExitReason((agent) => agent.request(acp.methods.agent.session.prompt, { sessionId, prompt }));
+    return this.failingWithExitReason(async (agent) => {
+      await this.toolsOffered;
+      return agent.request(acp.methods.agent.session.prompt, { sessionId, prompt });
+    });
   }
 
   /**
@@ -346,6 +368,7 @@ export class HarnessProcess {
   }
 
   async cancel(sessionId: string) {
+    await this.toolsOffered; // as the prompt does, which a cancel mustn't overtake
     await this.agent().notify(acp.methods.agent.session.cancel, { sessionId });
   }
 
