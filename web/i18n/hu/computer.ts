@@ -1,3 +1,4 @@
+import { MAC_DRIVER_APP } from "../../../shared/computer-setup.ts";
 import type { Messages } from "../en/index.ts";
 
 export const computer: Messages["computer"] = {
@@ -19,9 +20,9 @@ export const computer: Messages["computer"] = {
   openSystemSettings: "Megnyitás a Rendszerbeállításokban",
   openSystemSettingsFor: (grant) => `${grant} megnyitása a Rendszerbeállításokban`,
   addByHand: "Nyisd meg a listát a fenti gombbal, és kattints a + gombra. A macOS magától nem kérdez rá, ezért neked kell hozzáadnod.",
-  chooseDriver: "Válaszd ki a CuaDriver alkalmazást.",
+  chooseDriver: `Válaszd ki a ${MAC_DRIVER_APP} alkalmazást.`,
   showDriver: "Megmutatás a Finderben",
-  turnOnDriver: "Nyisd meg a listát a fenti gombbal, és kapcsold be a CuaDriver alkalmazást. Ha nincs a listában, add hozzá a + gombbal.",
+  turnOnDriver: `Nyisd meg a listát a fenti gombbal, és kapcsold be a ${MAC_DRIVER_APP} alkalmazást. Ha nincs a listában, add hozzá a + gombbal.`,
   movesOn: "Amint mindkét engedély megvan, ez az oldal magától továbblép.",
   allow: "Az ágensek irányíthatják ezt a gépet",
   states: { ready: "Kész", checking: "Ellenőrzés…", off: "Kikapcsolva", problem: "Nem működik" },

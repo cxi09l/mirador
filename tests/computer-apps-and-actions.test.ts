@@ -85,6 +85,7 @@ describe("Mirador's own windows", () => {
   test("its app, whatever its window's title", () => {
     expect(isMiradors({ key: "bundle:com.sodre90.mirador", name: "Mirador-dev" }, "x")).toBe(true);
     expect(isMiradors({ key: "name:mirador", name: "Mirador" }, "x")).toBe(true);
+    expect(isMiradors({ key: "bundle:com.sodre90.mirador.computer", name: "Mirador Computer Control" }, "")).toBe(true);
   });
 });
 

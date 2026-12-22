@@ -1,5 +1,8 @@
 import type { HostProblem } from "./host-problems.ts";
 
+/** The name cua-driver's app goes by on macOS, in System Settings and in what macOS asks. */
+export const MAC_DRIVER_APP = "Mirador Computer Control";
+
 /** The download of cua-driver, the program that sees and works the desktop for agents. */
 export type DriverStatus =
   | { state: "unsupported" }

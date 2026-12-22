@@ -1,5 +1,5 @@
 import { afterAll, afterEach, describe, expect, test } from "bun:test";
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ComputerSetup } from "../host/computer/computer-setup.ts";
@@ -78,6 +78,16 @@ describe.skipIf(onWindows)("on macOS", () => {
     const onLinux = setupOn("linux");
     await onLinux.setup.handle({ type: "computer.show-grant", grant: "accessibility" });
     expect(onLinux.opened).toEqual([]);
+
+    const appRelease = { ...download.release, executable: "Mirador Computer Control.app/Contents/MacOS/cua-driver" };
+    const withApp = setupOn("darwin", { release: appRelease });
+    const appDir = join(withApp.dataDir, "computer", "driver", "Mirador Computer Control.app");
+    mkdirSync(join(appDir, "Contents", "MacOS"), { recursive: true });
+    writeFileSync(join(appDir, "Contents", "MacOS", "cua-driver"), "");
+    writeFileSync(join(withApp.dataDir, "computer", "driver", ".mirador-release.json"), JSON.stringify({ version: appRelease.version, sha256: appRelease.sha256 }));
+    await withApp.setup.load();
+    await withApp.setup.handle({ type: "computer.show-driver" });
+    expect(withApp.opened).toEqual([["-R", appDir]]);
   });
 
   test("asking again while nothing changes tells the page nothing", async () => {

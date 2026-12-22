@@ -1,3 +1,4 @@
+import { MAC_DRIVER_APP } from "../../../shared/computer-setup.ts";
 import type { Messages } from "../en/index.ts";
 
 export const computer: Messages["computer"] = {
@@ -19,9 +20,9 @@ export const computer: Messages["computer"] = {
   openSystemSettings: "In den Systemeinstellungen öffnen",
   openSystemSettingsFor: (grant) => `${grant} in den Systemeinstellungen öffnen`,
   addByHand: "Öffne die Liste mit der Schaltfläche oben und klicke auf +. macOS fragt nicht von selbst, deshalb fügst du es hinzu.",
-  chooseDriver: "Wähle die App CuaDriver.",
+  chooseDriver: `Wähle die App ${MAC_DRIVER_APP}.`,
   showDriver: "Im Finder zeigen",
-  turnOnDriver: "Öffne die Liste mit der Schaltfläche oben und schalte CuaDriver ein. Fehlt es in der Liste, füge es mit + hinzu.",
+  turnOnDriver: `Öffne die Liste mit der Schaltfläche oben und schalte ${MAC_DRIVER_APP} ein. Fehlt es in der Liste, füge es mit + hinzu.`,
   movesOn: "Sobald beides erlaubt ist, geht es auf dieser Seite von selbst weiter.",
   allow: "Agenten dürfen diesen Computer steuern",
   states: { ready: "Bereit", checking: "Wird geprüft…", off: "Aus", problem: "Funktioniert nicht" },

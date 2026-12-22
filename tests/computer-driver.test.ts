@@ -239,6 +239,7 @@ describe("the driver's environment", () => {
       CUA_DRIVER_RS_TELEMETRY_ENABLED: "0",
       CUA_DRIVER_RS_UPDATE_CHECK: "0",
       DO_NOT_TRACK: "1",
+      CUA_DRIVER_ALLOW_CAPTURE_CONSENT_ALERT: "1",
       CUA_DRIVER_RS_HOME: home,
       CUA_DRIVER_TELEMETRY_HOME: home,
       CUA_DRIVER_RS_ENABLE_WAYLAND: "1",

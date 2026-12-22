@@ -86,6 +86,7 @@ test("an agent can't control the computer until it is set up in Settings, which 
     const accessibility = settings.locator("[data-grant=accessibility]");
     await expect(accessibility).toContainText("Missing");
     await expect(accessibility.getByRole("button", { name: "Open Accessibility in System Settings" })).toBeVisible();
+    await expect(settings.locator(".computer-steps")).toContainText("Mirador Computer Control");
     await expect(settings.getByRole("checkbox", { name: "Agents may control this computer" })).toHaveCount(0);
     allowInMacos(true);
   }

@@ -10,7 +10,7 @@ import type { DriverStatus } from "../shared/computer-setup.ts";
 const root = mkdtempSync(join(tmpdir(), "computer-installer-"));
 afterAll(() => rmSync(root, { recursive: true, force: true }));
 
-const MAC_EXECUTABLE = "CuaDriver.app/Contents/MacOS/cua-driver";
+const NESTED_EXECUTABLE = "Mirador Computer Control.app/Contents/MacOS/cua-driver";
 
 function archiveOf(files: Record<string, string>) {
   const content = mkdtempSync(join(root, "content-"));
@@ -25,7 +25,7 @@ function archiveOf(files: Record<string, string>) {
 
 const served = {
   "/flat": archiveOf({ "cua-driver": "flat driver", LICENSE: "MIT" }),
-  "/nested": archiveOf({ [`cua-driver-rs-2/${MAC_EXECUTABLE}`]: "mac driver", "cua-driver-rs-2/LICENSE": "MIT" }),
+  "/nested": archiveOf({ [`cua-driver-rs-2/${NESTED_EXECUTABLE}`]: "mac driver", "cua-driver-rs-2/LICENSE": "MIT" }),
   "/garbage": Buffer.from("not an archive ".repeat(100)),
 };
 
@@ -65,7 +65,7 @@ const releaseOf = (path: keyof typeof served, changes: Partial<DriverPackage> = 
   ...changes,
 });
 
-const nestedRelease = (changes: Partial<DriverPackage> = {}) => releaseOf("/nested", { version: "2.0.0", topFolders: 1, executable: MAC_EXECUTABLE, ...changes });
+const nestedRelease = (changes: Partial<DriverPackage> = {}) => releaseOf("/nested", { version: "2.0.0", topFolders: 1, executable: NESTED_EXECUTABLE, ...changes });
 
 function installerFor(release: DriverPackage | null, dataDir = mkdtempSync(join(root, "data-"))) {
   const statuses: DriverStatus[] = [];
@@ -97,10 +97,17 @@ describe("the pinned release", () => {
       return [file, topFolders, executable];
     };
 
-    expect(layoutOf("darwin", "arm64")).toEqual(["cua-driver-rs-0.84.1-darwin-arm64-cli.tar.gz", 1, MAC_EXECUTABLE]);
     expect(layoutOf("linux", "arm64")).toEqual(["cua-driver-rs-0.84.1-linux-arm64-cli.tar.gz", 0, "cua-driver"]);
     expect(layoutOf("linux", "x64")).toEqual(["cua-driver-rs-0.84.1-linux-x86_64-cli.tar.gz", 0, "cua-driver"]);
     expect(layoutOf("win32", "x64")).toEqual(["cua-driver-rs-0.84.1-windows-x86_64-cli.zip", 1, "cua-driver.exe"]);
+  });
+
+  test("is Mirador's own app on macOS, which asks for permissions in the app's name", () => {
+    const { url, sha256, size, topFolders, executable } = driverPackage("darwin", "arm64")!;
+    expect(url).toBe(`https://github.com/getmirador/mirador/releases/download/computer-control-0.84.1-${sha256.slice(0, 7)}/mirador-computer-control-0.84.1-darwin-arm64.tar.gz`);
+    expect(sha256).toMatch(/^[0-9a-f]{64}$/);
+    expect(size).toBeGreaterThan(1_000_000);
+    expect([topFolders, executable]).toEqual([0, "Mirador Computer Control.app/Contents/MacOS/cua-driver"]);
   });
 
   test("has none for other systems", () => {
@@ -244,7 +251,7 @@ describe("what is on disk", () => {
 
     await newer.install();
 
-    expect(newer.executable()).toBe(join(driverFolder(dataDir), MAC_EXECUTABLE));
+    expect(newer.executable()).toBe(join(driverFolder(dataDir), NESTED_EXECUTABLE));
     expect(existsSync(join(driverFolder(dataDir), "cua-driver"))).toBe(false);
     expect(readdirSync(join(dataDir, "computer")).sort()).toEqual(["download", "driver"]);
   });

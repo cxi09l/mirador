@@ -7,7 +7,7 @@ import { diskFullOr, downloadFile } from "../voice/engine/downloads.ts";
 import { driverPackage, type DriverPackage } from "./driver-release.ts";
 
 const PROGRESS_INTERVAL_MS = 250;
-/** At the root of the installed folder: a file added inside CuaDriver.app would break its signature. */
+/** At the root of the installed folder: a file added inside the macOS app would break its signature. */
 const MARKER = ".mirador-release.json";
 
 export interface DriverInstallerOptions {

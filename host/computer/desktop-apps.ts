@@ -1,4 +1,5 @@
 import type { ComputerRequest } from "../../shared/model.ts";
+import { MAC_BUNDLE_ID } from "./driver-release.ts";
 
 /** A window as cua-driver's `list_windows` gives it. */
 export interface DesktopWindow {
@@ -70,13 +71,13 @@ export function appsMeant(asked: string, apps: ListedApp[]): ListedApp[] {
   return running.length === 1 ? running : matching;
 }
 
-const MIRADOR_BUNDLE = "bundle:com.sodre90.mirador";
+const MIRADOR_BUNDLES = new Set(["bundle:com.sodre90.mirador", `bundle:${MAC_BUNDLE_ID}`]);
 
 /** As the page titles its tab and its windows: "Mirador", "(2) Mirador", "Mirador: a page", also with the browser's name after it. */
 const MIRADOR_TITLE = /^(\(\d+\) )?Mirador($|: | [-–—|] )/;
 
 /** Mirador's own windows, in its app or in a browser: an agent there could allow itself whatever it asks for. */
-export const isMiradors = (app: DesktopApp, title = "") => app.key === MIRADOR_BUNDLE || comparable(app.name) === "mirador" || MIRADOR_TITLE.test(title);
+export const isMiradors = (app: DesktopApp, title = "") => MIRADOR_BUNDLES.has(app.key) || comparable(app.name) === "mirador" || MIRADOR_TITLE.test(title);
 
 const TERMINALS = /\b(terminal|windowsterminal|iterm2?|konsole|alacritty|kitty|wezterm(-gui)?|ghostty|warp|xterm|tilix|terminator|cmd|powershell|pwsh|cmux|hyper|ptyxis)\b/i;
 const BROWSERS = /\b(chrome|chromium|firefox|safari|edge|msedge|brave|opera|vivaldi|arc|zen|librewolf|browser|epiphany)\b/i;

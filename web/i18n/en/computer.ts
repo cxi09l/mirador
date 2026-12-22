@@ -1,4 +1,4 @@
-import type { ComputerGrants } from "../../../shared/computer-setup.ts";
+import { MAC_DRIVER_APP, type ComputerGrants } from "../../../shared/computer-setup.ts";
 
 export const computer = {
   title: "Computer control",
@@ -19,9 +19,9 @@ export const computer = {
   openSystemSettings: "Open in System Settings",
   openSystemSettingsFor: (grant: string) => `Open ${grant} in System Settings`,
   addByHand: "Open the list with the button above and click +. macOS doesn't ask by itself, so you add it.",
-  chooseDriver: "Choose the CuaDriver app.",
+  chooseDriver: `Choose the ${MAC_DRIVER_APP} app.`,
   showDriver: "Show in Finder",
-  turnOnDriver: "Open the list with the button above and turn on CuaDriver. If it isn't in the list, add it with +.",
+  turnOnDriver: `Open the list with the button above and turn on ${MAC_DRIVER_APP}. If it isn't in the list, add it with +.`,
   movesOn: "This page moves on by itself once both are allowed.",
   allow: "Agents may control this computer",
   states: { ready: "Ready", checking: "Checking…", off: "Off", problem: "Doesn't work" },
