@@ -254,7 +254,8 @@ export class HarnessProcess {
   private prelaunchProcess?: ChildProcess;
   private readingEnvironment?: AbortController;
   private environment: Record<string, string> = {};
-  private toolsOffered: Promise<void> = Promise.resolve();
+  /** The sessions whose MCP tools the agent has yet to offer, each with the wait for them. */
+  private readonly lateTools = new Map<string, Promise<void>>();
 
   constructor(
     readonly spec: HarnessSpec,
@@ -276,26 +277,37 @@ export class HarnessProcess {
   }
 
   async newSession(request: acp.NewSessionRequest) {
-    return this.notingWhenToolsAreOffered(this.failingWithExitReason((agent) => agent.request(acp.methods.agent.session.new, request)));
+    const opening = this.failingWithExitReason((agent) => agent.request(acp.methods.agent.session.new, request));
+    return this.notingLateTools(opening, ({ sessionId }) => sessionId);
   }
 
   async resumeSession(request: acp.ResumeSessionRequest) {
-    return this.notingWhenToolsAreOffered(this.failingWithExitReason((agent) => agent.request(acp.methods.agent.session.resume, request)));
+    const opening = this.failingWithExitReason((agent) => agent.request(acp.methods.agent.session.resume, request));
+    return this.notingLateTools(opening, () => request.sessionId);
   }
 
   async loadSession(request: acp.LoadSessionRequest) {
-    return this.notingWhenToolsAreOffered(this.failingWithExitReason((agent) => agent.request(acp.methods.agent.session.load, request)));
+    const opening = this.failingWithExitReason((agent) => agent.request(acp.methods.agent.session.load, request));
+    return this.notingLateTools(opening, () => request.sessionId);
   }
 
   async forkSession(request: acp.ForkSessionRequest) {
-    return this.notingWhenToolsAreOffered(this.failingWithExitReason((agent) => agent.request(acp.methods.agent.session.fork, request)));
+    const opening = this.failingWithExitReason((agent) => agent.request(acp.methods.agent.session.fork, request));
+    return this.notingLateTools(opening, ({ sessionId }) => sessionId);
   }
 
-  private async notingWhenToolsAreOffered<Session>(opening: Promise<Session>) {
+  private async notingLateTools<Session>(opening: Promise<Session>, sessionIdOf: (session: Session) => string) {
     const session = await opening;
     const version = (await this.initialized)?.agentInfo?.version;
-    if (offersToolsLate(this.spec.id, version)) this.toolsOffered = Bun.sleep(LATE_TOOLS_ARRIVE_WITHIN_MS);
+    if (offersToolsLate(this.spec.id, version)) this.awaitLateTools(sessionIdOf(session));
     return session;
+  }
+
+  private awaitLateTools(sessionId: string) {
+    const offered = Bun.sleep(LATE_TOOLS_ARRIVE_WITHIN_MS).then(() => {
+      if (this.lateTools.get(sessionId) === offered) this.lateTools.delete(sessionId);
+    });
+    this.lateTools.set(sessionId, offered);
   }
 
   /** Lets go of a session so another agent process can take it over; a process that is not running holds none. */
@@ -325,7 +337,8 @@ export class HarnessProcess {
 
   async prompt(sessionId: string, prompt: acp.ContentBlock[]) {
     return this.failingWithExitReason(async (agent) => {
-      await this.toolsOffered;
+      const toolsOffered = this.lateTools.get(sessionId);
+      if (toolsOffered) await toolsOffered;
       return agent.request(acp.methods.agent.session.prompt, { sessionId, prompt });
     });
   }
@@ -368,8 +381,10 @@ export class HarnessProcess {
   }
 
   async cancel(sessionId: string) {
-    await this.toolsOffered; // as the prompt does, which a cancel mustn't overtake
-    await this.agent().notify(acp.methods.agent.session.cancel, { sessionId });
+    const agent = this.agent();
+    const toolsOffered = this.lateTools.get(sessionId);
+    if (toolsOffered) await toolsOffered; // as the prompt does, which a cancel mustn't overtake
+    await agent.notify(acp.methods.agent.session.cancel, { sessionId });
   }
 
   async setConfigOption(sessionId: string, configId: string, value: ConfigValue) {
