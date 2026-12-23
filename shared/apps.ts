@@ -56,9 +56,14 @@ import { quoted } from "./quoted.ts";
  * API 40 tells a plugin's `replied` why a conversation it started failed (`problem`); API 41 lets a workspace tab keep a
  * state of its own for each conversation it is open in (`perConversation`), and tells a plugin's `activity` which
  * workspace the conversation is in; API 42 lets a workspace tab and background work stop a conversation they started and
- * read its tokens and cost; API 43 tells an app's `describe` which part of its document the agent asked app_state for.
+ * read its tokens and cost; API 43 tells an app's `describe` which part of its document the agent asked app_state for;
+ * API 44 lets a plugin's workspace tab or own window start a native OS file drag in Mirador's desktop app with
+ * `mirador.startFileDrag`.
  */
-export const APP_PLUGIN_API = 43;
+export const APP_PLUGIN_API = 44;
+
+/** The first plugin API whose workspace tab or own window may start a native OS file drag in Mirador's desktop app. */
+export const START_FILE_DRAG_PLUGIN_API = 44;
 
 /** The first plugin API whose workspace tab may keep a state of its own for each conversation it is open in. */
 export const TAB_PER_CONVERSATION_API = 41;

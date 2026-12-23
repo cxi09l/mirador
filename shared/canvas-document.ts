@@ -90,6 +90,8 @@ export type CanvasFrameMessage =
   | { source: typeof CANVAS_MESSAGE_SOURCE; itemId: string; kind: "item-open-room-message"; requestId: string; messageId: unknown }
   /** From a plugin's workspace tab or window: open (and add if needed) the folder as a Mirador workspace. Answered as "item-send" is. */
   | { source: typeof CANVAS_MESSAGE_SOURCE; itemId: string; kind: "item-open-workspace"; requestId: string; path: unknown }
+  /** From a plugin's workspace tab or window in the desktop app: starts a native OS file drag for these local paths. */
+  | { source: typeof CANVAS_MESSAGE_SOURCE; itemId: string; kind: "item-start-file-drag"; paths: unknown }
   /** A message the user wrote in the view for the agent, sent as the composer sends; answered as "item-send" is. */
   | { source: typeof CANVAS_MESSAGE_SOURCE; itemId: string; kind: "item-prompt"; requestId: string; text: unknown }
   /** What the user marked on a page that takes marks, a PageMark as the page posted it, for the panel to ask the agent about. */
@@ -522,6 +524,12 @@ export interface PluginViewBridge<Data = unknown, State = unknown> {
    * not yet in Mirador) and jumps to its latest conversation or starts a new one. Plugin API 34 brought it.
    */
   openWorkspace?(path: string): Promise<void>;
+  /**
+   * In a plugin's workspace tab or own window inside Mirador's desktop app on this computer: starts a native OS file
+   * drag for existing local paths so the user can drop them onto other apps or browser tabs (such as Google Drive or
+   * Finder). Absent in a browser tab or remote machine frame. Plugin API 44 brought it.
+   */
+  startFileDrag?(paths: readonly string[]): void;
 }
 
 /** The plugin's reply to an action the view sent. */
@@ -540,6 +548,7 @@ interface BridgeAbilities {
   opensConversations?: boolean;
   opensRoomMessages?: boolean;
   opensWorkspaces?: boolean;
+  dragsFiles?: boolean;
   readOnly?: boolean;
 }
 
@@ -555,7 +564,7 @@ interface BridgeAbilities {
  */
 function pluginItemBridge(
   frameId: string,
-  { opensFiles = false, opensConversations = false, opensRoomMessages = false, opensWorkspaces = false, readOnly = false }: BridgeAbilities,
+  { opensFiles = false, opensConversations = false, opensRoomMessages = false, opensWorkspaces = false, dragsFiles = false, readOnly = false }: BridgeAbilities,
   place: PluginViewPlace,
 ) {
   return `(() => {
@@ -686,6 +695,15 @@ function pluginItemBridge(
     },`
         : ""
     }
+    ${
+      dragsFiles
+        ? `startFileDrag(paths) {
+      if (!Array.isArray(paths)) return;
+      const clean = paths.filter((path) => typeof path === "string" && path.length > 0);
+      if (clean.length > 0) post({ kind: "item-start-file-drag", paths: clean });
+    },`
+        : ""
+    }
   });
   post({ kind: "item-ready" });
 })();`;
@@ -700,8 +718,12 @@ export function pluginItemPage(viewUrl: string, frameId: string, { inTab = false
 }
 
 /** The page of a plugin's workspace tab: its canvas view, with the bridge for a tab, which has no item and opens no files. */
-export function workspaceTabPage(viewUrl: string, frameId: string, { opensConversations = false, opensWorkspaces = true }: Pick<BridgeAbilities, "opensConversations" | "opensWorkspaces"> = {}) {
-  return [`<script>${pluginItemBridge(frameId, { opensConversations, opensWorkspaces }, "tab")}</script>`, `<script type="module" src="${escapeAttribute(viewUrl)}"></script>`].join("\n");
+export function workspaceTabPage(
+  viewUrl: string,
+  frameId: string,
+  { opensConversations = false, opensWorkspaces = true, dragsFiles = false }: Pick<BridgeAbilities, "opensConversations" | "opensWorkspaces" | "dragsFiles"> = {},
+) {
+  return [`<script>${pluginItemBridge(frameId, { opensConversations, opensWorkspaces, dragsFiles }, "tab")}</script>`, `<script type="module" src="${escapeAttribute(viewUrl)}"></script>`].join("\n");
 }
 
 /** The page of a plugin's room tab: its canvas view, with the bridge for a room tab, readOnly when the viewer can only look, and openRoomMessage to jump to a post. */
@@ -710,8 +732,12 @@ export function roomTabPage(viewUrl: string, frameId: string, { readOnly = false
 }
 
 /** The page of a plugin's own window: its canvas view, with the bridge for a window, which has no item and opens no files. */
-export function pluginWindowPage(viewUrl: string, frameId: string, { opensWorkspaces = true }: Pick<BridgeAbilities, "opensWorkspaces"> = {}) {
-  return [`<script>${pluginItemBridge(frameId, { opensWorkspaces }, "window")}</script>`, `<script type="module" src="${escapeAttribute(viewUrl)}"></script>`].join("\n");
+export function pluginWindowPage(
+  viewUrl: string,
+  frameId: string,
+  { opensWorkspaces = true, dragsFiles = false }: Pick<BridgeAbilities, "opensWorkspaces" | "dragsFiles"> = {},
+) {
+  return [`<script>${pluginItemBridge(frameId, { opensWorkspaces, dragsFiles }, "window")}</script>`, `<script type="module" src="${escapeAttribute(viewUrl)}"></script>`].join("\n");
 }
 
 /** The page of an app's view: the bridge first, then the view's code, which the canvas assets serve. */

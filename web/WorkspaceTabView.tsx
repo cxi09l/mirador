@@ -11,6 +11,7 @@ import {
 import { useEnterWhileBusy } from "./busy-sending.ts";
 import { CanvasFrame } from "./Canvas.tsx";
 import { connection } from "./connection.ts";
+import { canStartNativeFileDrag, startNativeFileDrag } from "./desktop-bridge.ts";
 import { useFontScale } from "./font-scale.ts";
 import { showFramedHint } from "./Hint.tsx";
 import { KnownConversations } from "./known-conversations.ts";
@@ -64,8 +65,9 @@ export function WorkspaceTabView({
   const enterWhileBusy = useEnterWhileBusy();
   const conversations = useContext(KnownConversations);
   const opensConversations = conversations !== null;
+  const dragsFiles = canStartNativeFileDrag();
   const frameId = `tab-${tab.plugin}`;
-  const page = useMemo(() => workspaceTabPage(viewUrl, frameId, { opensConversations }), [viewUrl, frameId, opensConversations]);
+  const page = useMemo(() => workspaceTabPage(viewUrl, frameId, { opensConversations, dragsFiles }), [viewUrl, frameId, opensConversations, dragsFiles]);
   const post = (message: unknown) => frame.current?.contentWindow?.postMessage(message, "*");
   const postState = () => post(pluginWindowStateMessage(latest.current));
   const postTheme = () => {
@@ -110,6 +112,10 @@ export function WorkspaceTabView({
     }
   };
   const handleUnanswered = (message: CanvasFrameMessage) => {
+    if (message.kind === "item-start-file-drag" && dragsFiles && Array.isArray(message.paths)) {
+      startNativeFileDrag(message.paths);
+      return;
+    }
     if (message.kind === "item-hint" && typeof message.text === "string" && frame.current) {
       const anchor = onPage(frame.current, message.anchor);
       showFramedHint(anchor && { text: message.text, anchor });

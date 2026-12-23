@@ -83,12 +83,13 @@ describe("window.mirador holds what its type says", () => {
       openConversation: "somewhere",
       openRoomMessage: "somewhere",
       openWorkspace: "somewhere",
+      startFileDrag: "somewhere",
     };
     const pages = [
       pluginItemPage("view.js", "item-1", { opensFiles: true, opensConversations: true }),
-      workspaceTabPage("view.js", "tab-1", { opensConversations: true }),
+      workspaceTabPage("view.js", "tab-1", { opensConversations: true, dragsFiles: true }),
       roomTabPage("view.js", "room-tab-1"),
-      pluginWindowPage("view.js", "window-1"),
+      pluginWindowPage("view.js", "window-1", { dragsFiles: true }),
     ].map((page) => Object.keys(bridgeOf(page)));
     expect([...new Set(pages.flat())].sort()).toEqual(Object.keys(typed).sort());
     const everywhere = Object.entries(typed).flatMap(([member, where]) => (where === "everywhere" ? [member] : []));

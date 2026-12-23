@@ -26,6 +26,7 @@ import {
   TEXT_CONTRAST_SCRIPT,
   pluginItemPage,
   pluginWindowPage,
+  roomTabPage,
   workspaceTabPage,
   type AppViewBridge,
 } from "../shared/canvas-document.ts";
@@ -802,6 +803,15 @@ test("a plugin's workspace tab and own window expose openWorkspace by default, w
   expect(tab).toContain('typeof path !== "string" || !path.trim()');
   expect(win).toContain('kind: "item-open-workspace"');
   expect(pluginItemPage("https://assets/view.js", "item-1")).not.toContain("openWorkspace");
+});
+
+test("a plugin's workspace tab and own window expose startFileDrag only when enabled, and never in canvas items or room tabs", () => {
+  expect(workspaceTabPage("https://assets/view.js", "tab-1")).not.toContain("startFileDrag");
+  expect(pluginWindowPage("https://assets/view.js", "window-1")).not.toContain("startFileDrag");
+  expect(workspaceTabPage("https://assets/view.js", "tab-1", { dragsFiles: true })).toContain('kind: "item-start-file-drag"');
+  expect(pluginWindowPage("https://assets/view.js", "window-1", { dragsFiles: true })).toContain('kind: "item-start-file-drag"');
+  expect(pluginItemPage("https://assets/view.js", "item-1")).not.toContain("startFileDrag");
+  expect(roomTabPage("https://assets/view.js", "room-tab-1")).not.toContain("startFileDrag");
 });
 
 test("mouse back and forward buttons let a canvas view take them first via preventDefault before stepping canvas pages", () => {
