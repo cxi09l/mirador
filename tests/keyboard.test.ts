@@ -38,6 +38,14 @@ describe("commandFor", () => {
     expect(commandFor(press("Backslash", { metaKey: true }), "typing", true)).toEqual({ type: "toggle-canvas" });
   });
 
+  test("Ctrl+backslash toggles the canvas on both US and UK ISO layouts", () => {
+    const ctrl = { ctrlKey: true };
+    expect(commandFor(press("Backslash", ctrl, "\\"), "not-typing", false)).toEqual({ type: "toggle-canvas" });
+    expect(commandFor(press("IntlBackslash", ctrl, "\\"), "not-typing", false)).toEqual({ type: "toggle-canvas" });
+    expect(commandFor(press("IntlBackslash", ctrl, "|"), "not-typing", false)).toBeNull();
+    expect(commandFor(press("IntlBackslash", { ...ctrl, altKey: true }, "\\"), "not-typing", false)).toBeNull();
+  });
+
   test("Cmd+Shift+S (Ctrl+Shift+S elsewhere) toggles the sidebar, while typing and in a terminal too; plain Cmd+S does not", () => {
     expect(commandFor(press("KeyS", { metaKey: true, shiftKey: true }), "typing", true)).toEqual({ type: "toggle-sidebar" });
     expect(commandFor(press("KeyS", { metaKey: true, shiftKey: true }), "terminal", true)).toEqual({ type: "toggle-sidebar" });
