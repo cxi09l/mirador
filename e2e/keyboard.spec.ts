@@ -93,6 +93,16 @@ test("conversations, workspaces, the canvas and the dialogs are all reachable fr
   await expect(page.locator(".canvas-panel:visible .canvas-frame.show iframe")).toBeVisible();
   await page.keyboard.press(`${primary}+Backslash`);
   await expect(page.locator(".canvas-panel:visible")).toHaveCount(0);
+  // Playwright's keyboard uses the US mapping; send the event a UK ISO key produces.
+  await page.locator("body").dispatchEvent("keydown", {
+    key: "\\",
+    code: "IntlBackslash",
+    ctrlKey: primary === "Control",
+    metaKey: primary === "Meta",
+  });
+  await expect(page.locator(".canvas-panel:visible .canvas-frame.show iframe")).toBeVisible();
+  await page.keyboard.press(`${primary}+Backslash`);
+  await expect(page.locator(".canvas-panel:visible")).toHaveCount(0);
   await page.keyboard.press(`${primary}+Shift+ArrowRight`);
   await expect(page.locator(".canvas-panel:visible .canvas-frame.show iframe")).toBeVisible();
   await expect.poll(() => focusedTag(page)).toBe("IFRAME");
