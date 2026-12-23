@@ -16,6 +16,8 @@ export const settings: Messages["settings"] = {
     browserHint: "保存在这个浏览器中。",
     hostHint: "由 host 保存，对每个浏览器和设备生效。",
   },
+  experimental: "实验性",
+  experimentalHint: "仍在演进中，可能会有不完善之处。",
   fontRefused: "字体名称只能包含字母、数字、空格、引号、逗号、点和连字符。",
   resetFont: "重置字体",
   program: "程序",

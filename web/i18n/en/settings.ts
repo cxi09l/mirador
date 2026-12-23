@@ -18,6 +18,8 @@ export const settings = {
     browserHint: "Remembered in this browser.",
     hostHint: "Kept by the host for every browser and device.",
   },
+  experimental: "Experimental",
+  experimentalHint: "Still evolving and may have rough edges.",
   fontRefused: "A font name takes letters, digits, spaces, quotes, commas, dots and hyphens.",
   resetFont: "Reset font",
   program: "Program",

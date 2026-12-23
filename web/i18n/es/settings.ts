@@ -18,6 +18,8 @@ export const settings: Messages["settings"] = {
     browserHint: "Se recuerda en este navegador.",
     hostHint: "Lo guarda el host para todos los navegadores y dispositivos.",
   },
+  experimental: "Experimental",
+  experimentalHint: "Sigue evolucionando y puede tener fallos.",
   fontRefused: "El nombre de una fuente admite letras, dígitos, espacios, comillas, comas, puntos y guiones.",
   resetFont: "Restablecer la fuente",
   program: "Programa",

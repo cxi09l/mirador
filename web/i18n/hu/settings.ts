@@ -16,6 +16,8 @@ export const settings: Messages["settings"] = {
     browserHint: "Ez a böngésző megjegyzi.",
     hostHint: "A host őrzi meg minden böngészőnek és készüléknek.",
   },
+  experimental: "Kísérleti",
+  experimentalHint: "Még alakul, és lehetnek hibái.",
   fontRefused: "Egy betűtípus neve betűkből, számjegyekből, szóközökből, idézőjelekből, vesszőkből, pontokból és kötőjelekből állhat.",
   resetFont: "Betűtípus visszaállítása",
   program: "Program",

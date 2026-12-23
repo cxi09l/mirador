@@ -4,7 +4,7 @@ import type { Messages } from "../en/index.ts";
 export const computer: Messages["computer"] = {
   title: "Számítógép irányítása",
   intro:
-    "Az ágensek látják az ezen a gépen megnyitott alkalmazásokat, és a háttérben kattintanak és gépelnek bennük. Minden beszélgetésben alkalmazásonként egyszer kérnek engedélyt. A sandboxban vagy szobában dolgozó ágensek nem kapják meg.",
+    "Kísérleti funkció — még alakul, és lehetnek hibái. Az ágensek látják az ezen a gépen megnyitott alkalmazásokat, és a háttérben kattintanak és gépelnek bennük. Minden beszélgetésben alkalmazásonként egyszer kérnek engedélyt. A sandboxban vagy szobában dolgozó ágensek nem kapják meg.",
   unsupported: "Ehhez a rendszerhez nincs cua-driver, ezért az ágensek nem irányíthatják ezt a gépet.",
   setUp: (megabytes) => `Beállítás (${megabytes} MB letöltése)`,
   tryAgain: "Újra",

@@ -83,6 +83,13 @@ test("an agent can't control the computer until it is set up in Settings, which 
   await expect(lastReply()).toContainText("computer_look not found");
 
   const settings = await openSettings(page, "Computer");
+  const experimentalBadge = settings.getByRole("heading", { name: "Computer control" }).locator(".settings-experimental");
+  await expect(experimentalBadge).toHaveText("Experimental");
+  await expect(experimentalBadge).toHaveAttribute("data-hint", "Still evolving and may have rough edges.");
+  const searchBefore = settings.getByRole("searchbox", { name: "Search settings" });
+  await searchBefore.fill("experimental");
+  await expect(settings.getByRole("region", { name: "Settings found" }).getByRole("heading", { name: "Computer control" })).toBeVisible();
+  await searchBefore.fill("");
   await settings.getByRole("button", { name: /^Set up \(downloads .* MB\)$/ }).click();
   if (onNewMac) {
     const helper = settings.locator(".computer-app-helper");

@@ -484,6 +484,7 @@ A sandbox keeps an agent apart from the rest of your computer, so it can work fr
 - **Templates**: your prompt templates.
 - **Files and links**: the program scripts open in from file links, your editor (for *Open in…* links), and images from other sites.
 - **Host**: which Claude Code program the host runs when not the one it finds, keeping the computer awake while agents work, which sandbox engine to use, the default base image of sandboxes, and disk space kept for sandboxes (with removal of unused images and tools).
+- **Computer** (experimental): let agents see, click and type in desktop apps on this computer through a pinned open-source `cua-driver`, asking once per app in each conversation (and separately before taking over your mouse and keyboard). Off for sandboxed and room agents.
 - **Voice**: speech recognition, the voice model and the reply voice, each on this Mac, on a server of your own, or off (the voice model can also go through a profile); the language you speak, *Translate into English*, *Send right away* and *Keep talking*; the models on this Mac. See [Voice](#voice).
 - **Terminal**: colour preset, font, font size, copy on select, and reset to defaults; line height, letter spacing, cursor style and blink, bold weight and scrollback are under *Advanced*.
 - **Canvas**: how often Claude Code, pi, Codex, Copilot, Antigravity and DeepSeek Harness use it, whether edits waiting for approval show on it, keeping a deleted conversation's canvas, and libraries for copied and saved pages.

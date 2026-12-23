@@ -3,7 +3,7 @@ import { MAC_DRIVER_APP, type ComputerGrants } from "../../../shared/computer-se
 export const computer = {
   title: "Computer control",
   intro:
-    "Agents see the apps open on this computer, and click and type in them in the background. They ask you once per app in each conversation. Agents working in a sandbox or a room don't get this.",
+    "Experimental — still evolving and may have rough edges. Agents see the apps open on this computer, and click and type in them in the background. They ask you once per app in each conversation. Agents working in a sandbox or a room don't get this.",
   unsupported: "There is no version of cua-driver for this system, so agents can't control this computer.",
   setUp: (megabytes: string) => `Set up (downloads ${megabytes} MB)`,
   tryAgain: "Try again",

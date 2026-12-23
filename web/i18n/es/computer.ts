@@ -4,7 +4,7 @@ import type { Messages } from "../en/index.ts";
 export const computer: Messages["computer"] = {
   title: "Control del equipo",
   intro:
-    "Los agentes ven las aplicaciones abiertas en este equipo, y hacen clic y escriben en ellas en segundo plano. Te piden permiso una vez por aplicación en cada conversación. Los agentes que trabajan en un sandbox o en una sala no lo tienen.",
+    "Experimental: sigue evolucionando y puede tener fallos. Los agentes ven las aplicaciones abiertas en este equipo, y hacen clic y escriben en ellas en segundo plano. Te piden permiso una vez por aplicación en cada conversación. Los agentes que trabajan en un sandbox o en una sala no lo tienen.",
   unsupported: "No hay ninguna versión de cua-driver para este sistema, así que los agentes no pueden controlar este equipo.",
   setUp: (megabytes) => `Configurar (descarga ${megabytes} MB)`,
   tryAgain: "Reintentar",

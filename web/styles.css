@@ -10624,7 +10624,8 @@ button.statusline-mobile-bar:focus-visible {
   gap: 12px;
 }
 
-.settings-scope {
+.settings-scope,
+.settings-experimental {
   margin-left: 4px;
   padding: 1px 6px;
   border: 1px solid var(--border);
@@ -10636,7 +10637,15 @@ button.statusline-mobile-bar:focus-visible {
   vertical-align: middle;
 }
 
-div.settings-section-heading > .settings-scope {
+.settings-experimental {
+  border-color: color-mix(in srgb, var(--warn) 45%, transparent);
+  background: var(--warn-soft);
+  color: var(--warn-on-soft);
+  font-weight: 500;
+}
+
+div.settings-section-heading > .settings-scope:first-child,
+div.settings-section-heading > .settings-experimental:first-child {
   margin-left: 0;
 }
 

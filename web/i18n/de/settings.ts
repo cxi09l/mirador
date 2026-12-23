@@ -18,6 +18,8 @@ export const settings: Messages["settings"] = {
     browserHint: "Wird in diesem Browser gespeichert.",
     hostHint: "Vom Host für jeden Browser und jedes Gerät gespeichert.",
   },
+  experimental: "Experimentell",
+  experimentalHint: "Entwickelt sich noch weiter und hat möglicherweise noch Ecken und Kanten.",
   fontRefused: "Ein Schriftname darf Buchstaben, Ziffern, Leerzeichen, Anführungszeichen, Kommas, Punkte und Bindestriche enthalten.",
   resetFont: "Schrift zurücksetzen",
   program: "Programm",

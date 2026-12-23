@@ -3,7 +3,7 @@ import type { Messages } from "../en/index.ts";
 
 export const computer: Messages["computer"] = {
   title: "控制电脑",
-  intro: "Agent 可以看到这台电脑上打开的应用，并在后台点击和输入。在每个对话中，每个应用会征求你一次许可。在沙箱或房间中工作的 Agent 没有这项功能。",
+  intro: "实验性功能——仍在演进中，可能会有不完善之处。Agent 可以看到这台电脑上打开的应用，并在后台点击和输入。在每个对话中，每个应用会征求你一次许可。在沙箱或房间中工作的 Agent 没有这项功能。",
   unsupported: "cua-driver 没有适用于此系统的版本，因此 Agent 无法控制这台电脑。",
   setUp: (megabytes) => `设置（下载 ${megabytes} MB）`,
   tryAgain: "重试",

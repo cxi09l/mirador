@@ -207,7 +207,7 @@ function searchableWords(status: ComputerStatus): string[] {
 export function ComputerSettings({ status }: { status: ComputerStatus }) {
   useChecked(status);
   return (
-    <SettingsSection title={words.title} scope="host" hint={words.intro} foundAlsoBy={searchableWords(status)} className="computer-settings">
+    <SettingsSection title={words.title} scope="host" experimental hint={words.intro} foundAlsoBy={searchableWords(status)} className="computer-settings">
       <Setup status={status} />
     </SettingsSection>
   );

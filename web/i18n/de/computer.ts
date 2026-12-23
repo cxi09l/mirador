@@ -4,7 +4,7 @@ import type { Messages } from "../en/index.ts";
 export const computer: Messages["computer"] = {
   title: "Computersteuerung",
   intro:
-    "Agenten sehen die auf diesem Computer geöffneten Apps und klicken und tippen darin im Hintergrund. In jeder Unterhaltung fragen sie dich einmal pro App. Agenten, die in einer Sandbox oder einem Raum arbeiten, bekommen das nicht.",
+    "Experimentell – entwickelt sich noch weiter und hat möglicherweise noch Ecken und Kanten. Agenten sehen die auf diesem Computer geöffneten Apps und klicken und tippen darin im Hintergrund. In jeder Unterhaltung fragen sie dich einmal pro App. Agenten, die in einer Sandbox oder einem Raum arbeiten, bekommen das nicht.",
   unsupported: "Für dieses System gibt es keine Version von cua-driver, daher können Agenten diesen Computer nicht steuern.",
   setUp: (megabytes) => `Einrichten (lädt ${megabytes} MB herunter)`,
   tryAgain: "Erneut versuchen",
